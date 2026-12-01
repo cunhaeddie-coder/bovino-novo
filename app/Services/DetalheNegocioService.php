@@ -275,6 +275,29 @@ class DetalheNegocioService
      */
     private function canaisDasVendas(int $fazendaId, array $vendaIds): array
     {
+        return $this->canaisEmLote($fazendaId, $vendaIds);
+    }
+
+    /**
+     * Canal e comprador de cada venda da lista (T44): uma consulta por tipo
+     * de ligação, nunca uma por venda.
+     *
+     * @param  Collection<int,Venda>  $vendas
+     * @return array<int,array{canal:string,comprador:?string}> venda_id => canal e comprador
+     */
+    public function canaisDasVendasDaLista(int $fazendaId, Collection $vendas): array
+    {
+        $canais = $this->canaisEmLote($fazendaId, $vendas->pluck('id')->all());
+
+        return array_map(fn (array $c) => ['canal' => $c['canal'], 'comprador' => $c['comprador']], $canais);
+    }
+
+    private function canaisEmLote(int $fazendaId, array $vendaIds): array
+    {
+        if (! $vendaIds) {
+            return [];
+        }
+
         // venda -> raiz, andando venda_original_id até o começo.
         $raizDe = [];
         $paiDe = [];

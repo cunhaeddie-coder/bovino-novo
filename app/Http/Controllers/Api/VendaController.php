@@ -47,6 +47,13 @@ class VendaController extends Controller
                 ->all())
         ));
 
+        // T44 — canal e comprador de cada venda, calculados em lote.
+        $canais = $this->detalhes->canaisDasVendasDaLista((int) $dados['fazenda_id'], $vendas);
+        $vendas->each(function (Venda $v) use ($canais) {
+            $v->setAttribute('canal', $canais[$v->id]['canal']);
+            $v->setAttribute('comprador', $canais[$v->id]['comprador']);
+        });
+
         return response()->json(['vendas' => $vendas]);
     }
 

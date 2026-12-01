@@ -313,4 +313,55 @@ class VendaDetalheHttpTest extends TestCase
         $r = $this->como($this->tokenA)->getJson("/api/vendas/{$inexistente}?fazenda_id={$this->fazendaA}")->assertStatus(422);
         $this->assertSame("Venda #{$inexistente} não encontrada nesta fazenda.", $r->json('mensagem'));
     }
+
+    public function test_lista_de_vendas_traz_canal_e_comprador_de_cada_venda_sem_outro_dado_da_compradora(): void
+    {
+        $servicoVenda = app(VendaService::class);
+
+        $direta = $this->vender([$this->animal($this->fazendaA, 1450)], 2000, '2026-11-10 08:00:00', 'lista-direta');
+        $corrigida = $this->vender([$this->animal($this->fazendaA, 1110), $a2 = $this->animal($this->fazendaA, 1220)], 3000, '2026-11-11 08:00:00', 'lista-corrigida');
+        $corrigida = $servicoVenda->corrigir($this->donoA, $corrigida->id, [$a2->id], 1500, 'lista-corr')['correcao'];
+
+        $gta = app(GtaService::class)->registrar($this->donoA, $this->fazendaA, [$this->animal($this->fazendaA, 2210)->id], 'Frigorífico Boa Carne', 1, 3500, '2026-11-12 08:00:00', 'lista-gta')['gta'];
+        $vendaGta = app(GtaService::class)->concluir($this->donoA, $gta->id)['venda'];
+
+        $sep = app(SeparacaoVendaService::class)->registrar($this->donoA, $this->fazendaA, [$this->animal($this->fazendaA, 2890)->id], 4100, '2026-11-13 08:00:00', 'lista-sep')['separacao'];
+        $vendaSep = app(SeparacaoVendaService::class)->concluir($this->donoA, $sep->id)['venda'];
+
+        $forma = $this->contaPendente('a_pagar', 2750, 'Parcela do trator');
+        $this->como($this->tokenA)->postJson("/api/formas-pagamento/{$forma->id}/liquidar", ['meio' => 'especie', 'animal_id' => $this->animal($this->fazendaA, 1900)->id])->assertOk();
+        $vendaPagamento = Venda::where('chave_idempotencia', "forma-pagamento-{$forma->id}:especie")->sole();
+
+        // Marketplace: a B vende para a A
+        $animaisB = collect([2137.00, 2311.00, 2459.00])->map(fn ($c) => $this->animal($this->fazendaB, $c))->all();
+        $anuncio = Anuncio::create(['fazenda_id' => $this->fazendaB, 'preco_total' => 10500.00, 'status' => 'ativo', 'publicado_em' => '2026-11-01']);
+        $anuncio->animais()->attach(array_map(fn ($a) => $a->id, $animaisB));
+        $negociador = app(NegociacaoService::class);
+        $negociacao = $negociador->propor($this->donoA, $anuncio->id, $this->fazendaA, 10000.01, 'neg-lista')['negociacao'];
+        $negociador->aceitar($this->donoB, $negociacao->id);
+        $negociador->confirmarVendedor($this->donoB, $negociacao->id);
+        $negociador->confirmarComprador($this->donoA, $negociacao->id);
+        $vendaMarketplace = Venda::findOrFail($negociacao->fresh()->venda_id);
+
+        $lista = fn (string $token, int $fazenda) => collect(
+            $this->como($token)->getJson("/api/vendas?fazenda_id={$fazenda}")->assertOk()->json('vendas')
+        )->keyBy('id');
+
+        $daA = $lista($this->tokenA, $this->fazendaA);
+        $this->assertSame(['direta', null], [$daA[$direta->id]['canal'], $daA[$direta->id]['comprador']]);
+        $this->assertSame(['direta', null], [$daA[$corrigida->id]['canal'], $daA[$corrigida->id]['comprador']]);
+        $this->assertSame(['gta', null], [$daA[$vendaGta->id]['canal'], $daA[$vendaGta->id]['comprador']]);
+        $this->assertSame(['separacao', null], [$daA[$vendaSep->id]['canal'], $daA[$vendaSep->id]['comprador']]);
+        $this->assertSame(['pagamento_em_animal', null], [$daA[$vendaPagamento->id]['canal'], $daA[$vendaPagamento->id]['comprador']]);
+
+        $respostaB = $this->como($this->tokenB)->getJson("/api/vendas?fazenda_id={$this->fazendaB}")->assertOk();
+        $daB = collect($respostaB->json('vendas'))->keyBy('id');
+        $this->assertSame(['marketplace', 'Sítio Primavera'], [$daB[$vendaMarketplace->id]['canal'], $daB[$vendaMarketplace->id]['comprador']]);
+
+        $corpo = $respostaB->getContent();
+        foreach (['compra_id', 'fazenda_compradora', 'negociacao', 'anuncio'] as $proibido) {
+            $this->assertStringNotContainsString($proibido, $corpo);
+        }
+        $this->assertStringNotContainsString('3333', $corpo);
+    }
 }
