@@ -13,6 +13,7 @@ class FormaPagamento extends Model
     protected $fillable = [
         'obrigacao_financeira_id', 'nome', 'unidade', 'valor', 'data', 'vencimento',
         'pago_em', 'meio_liquidacao', 'cotacao_arroba_na_liquidacao', 'valor_liquidado_reais', 'animal_id',
+        'valor_troca', 'diferenca_de_forma_pagamento_id',
     ];
 
     protected $casts = [
@@ -22,6 +23,7 @@ class FormaPagamento extends Model
         'pago_em' => 'date',
         'cotacao_arroba_na_liquidacao' => 'decimal:2',
         'valor_liquidado_reais' => 'decimal:2',
+        'valor_troca' => 'decimal:2',
     ];
 
     protected static function booted(): void
@@ -64,6 +66,31 @@ class FormaPagamento extends Model
             // derivar valor_liquidado_reais; nunca digitado direto (§2).
             if ($forma->unidade === 'arroba' && $forma->pago_em !== null && $forma->cotacao_arroba_na_liquidacao === null) {
                 throw new LogicException('FormaPagamento em arroba liquidada precisa de cotacao_arroba_na_liquidacao.');
+            }
+
+            // DA26 (1d) — o animal sempre cobre a parte quitada: espécie paga
+            // exige valor_troca > 0 e >= valor_liquidado_reais; valor_troca
+            // só existe em espécie já paga.
+            if ($forma->valor_troca !== null && ($forma->meio_liquidacao !== 'especie' || $forma->pago_em === null)) {
+                throw new LogicException('FormaPagamento.valor_troca só existe com meio_liquidacao=especie e pago_em preenchido.');
+            }
+            if ($forma->meio_liquidacao === 'especie' && $forma->pago_em !== null) {
+                if ($forma->valor_troca === null || (float) $forma->valor_troca <= 0) {
+                    throw new LogicException('FormaPagamento paga com meio_liquidacao=especie precisa de valor_troca maior que zero.');
+                }
+                if (round((float) $forma->valor_troca, 2) < round((float) $forma->valor_liquidado_reais, 2)) {
+                    throw new LogicException('FormaPagamento.valor_troca não pode ser menor que valor_liquidado_reais: o animal cobre a parte quitada.');
+                }
+            }
+
+            // DA26 — a diferença da troca é sempre em reais e nunca de si mesma.
+            if ($forma->diferenca_de_forma_pagamento_id !== null) {
+                if ($forma->unidade !== 'dinheiro') {
+                    throw new LogicException('A diferença da troca é sempre em dinheiro.');
+                }
+                if ($forma->id !== null && (int) $forma->diferenca_de_forma_pagamento_id === (int) $forma->id) {
+                    throw new LogicException('A diferença da troca não pode acertar a própria parcela.');
+                }
             }
         };
         static::creating($regra);
