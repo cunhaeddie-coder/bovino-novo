@@ -89,28 +89,32 @@ class LancamentoService
             return;
         }
 
-        $tipo = $forma->obrigacaoFinanceira->direcao === 'a_receber' ? 'entrada' : 'saida';
-        $valor = (float) $forma->valor_liquidado_reais;
-        $descricao = $this->descricaoParaObrigacao($forma->obrigacaoFinanceira);
-
-        // V1 (28/10/2026) — venda corrigida vale uma vez só: o lançamento leva
-        // a Carteira até o valor da versão atual, descontando o que as outras
-        // versões da mesma venda já lançaram. Nunca o valor cheio de novo.
-        if ($forma->obrigacaoFinanceira->venda_id !== null) {
-            $versoes = $this->versoesDaVenda(Venda::findOrFail($forma->obrigacaoFinanceira->venda_id));
-            if ($versoes->count() > 1) {
-                $diferenca = round((float) $versoes->last()->valor_bruto - $this->jaLancadoNaCarteira($versoes), 2);
-                if ($diferenca == 0.0) {
-                    return;
-                }
-                $tipo = $diferenca > 0 ? 'entrada' : 'saida';
-                $valor = abs($diferenca);
-                $descricao = "Venda #{$versoes->first()->id} corrigida (versão atual #{$versoes->last()->id}): ajuste";
-            }
-        }
-
         try {
-            DB::transaction(function () use ($forma, $fazenda, $tipo, $valor, $descricao) {
+            DB::transaction(function () use ($forma, $fazenda) {
+                $tipo = $forma->obrigacaoFinanceira->direcao === 'a_receber' ? 'entrada' : 'saida';
+                $valor = (float) $forma->valor_liquidado_reais;
+                $descricao = $this->descricaoParaObrigacao($forma->obrigacaoFinanceira);
+
+                // V1 (28/10/2026) — venda corrigida vale uma vez só: o lançamento
+                // leva a Carteira até o valor da versão atual, descontando o que
+                // as outras versões da mesma venda já lançaram. Nunca o valor
+                // cheio de novo. DA10 (A7): a conta inteira roda sob a trava da
+                // venda raiz da cadeia, para duas varreduras ao mesmo tempo não
+                // lerem o mesmo "já lançado" e lançarem a diferença em dobro.
+                // Ordem das travas: venda raiz → lançamentos das versões → Conta.
+                if ($forma->obrigacaoFinanceira->venda_id !== null) {
+                    $versoes = $this->versoesDaVendaTravandoARaiz(Venda::findOrFail($forma->obrigacaoFinanceira->venda_id));
+                    if ($versoes->count() > 1) {
+                        $diferenca = round((float) $versoes->last()->valor_bruto - $this->jaLancadoNaCarteira($versoes), 2);
+                        if ($diferenca == 0.0) {
+                            return;
+                        }
+                        $tipo = $diferenca > 0 ? 'entrada' : 'saida';
+                        $valor = abs($diferenca);
+                        $descricao = "Venda #{$versoes->first()->id} corrigida (versão atual #{$versoes->last()->id}): ajuste";
+                    }
+                }
+
                 $conta = app(ContaService::class)->buscarOuCriarContaBovino($fazenda->titular_id);
 
                 Lancamento::create([
@@ -135,6 +139,23 @@ class LancamentoService
         }
     }
 
+    /**
+     * Trava a venda raiz da cadeia e só então monta as versões (a cadeia pode
+     * ter crescido enquanto esta transação esperava a trava).
+     *
+     * @return Collection<int, Venda>
+     */
+    private function versoesDaVendaTravandoARaiz(Venda $venda): Collection
+    {
+        $raizId = $venda->id;
+        while (($pai = Venda::whereKey($raizId)->value('venda_original_id')) !== null) {
+            $raizId = $pai;
+        }
+        Venda::whereKey($raizId)->lockForUpdate()->firstOrFail();
+
+        return $this->versoesDaVenda(Venda::findOrFail($venda->id));
+    }
+
     /** @return Collection<int, Venda> da venda original até a versão atual, em ordem */
     private function versoesDaVenda(Venda $venda): Collection
     {
@@ -156,7 +177,7 @@ class LancamentoService
     {
         $formas = FormaPagamento::whereHas('obrigacaoFinanceira', fn ($obrigacao) => $obrigacao->whereIn('venda_id', $versoes->pluck('id')))->pluck('id');
 
-        return (float) Lancamento::whereIn('forma_pagamento_id', $formas)->get()
+        return (float) Lancamento::whereIn('forma_pagamento_id', $formas)->lockForUpdate()->get()
             ->sum(fn (Lancamento $lancamento) => $lancamento->tipo === 'entrada' ? (float) $lancamento->valor : -(float) $lancamento->valor);
     }
 
