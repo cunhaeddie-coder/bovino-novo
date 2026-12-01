@@ -53,10 +53,10 @@ class GateDecisaoDominioTest extends TestCase
         $service = app(NegociacaoService::class);
         $negociacao = $service->propor($maria, $anuncio->id, $fazendaCompradora, 800, 'x')['negociacao'];
         $service->aceitar($joao, $negociacao->id);
-        $resultadoVendedor = $service->confirmarVendedor($joao, $negociacao->id);
+        $service->confirmarVendedor($joao, $negociacao->id);
         $resultadoComprador = $service->confirmarComprador($maria, $negociacao->id);
 
-        $venda = $resultadoVendedor['venda']->fresh();
+        $venda = $resultadoComprador['venda']->fresh();
         $compra = $resultadoComprador['compra']->fresh();
 
         // INV-003 — canal não define o fato: a Venda nasceu com o mesmo
@@ -110,9 +110,12 @@ class GateDecisaoDominioTest extends TestCase
         $negociacao = $service->propor($maria, $anuncio->id, $fazendaCompradora, 500, 'x')['negociacao'];
         $service->aceitar($joao, $negociacao->id);
 
-        $this->assertSame('ativo', $anuncio->fresh()->status, 'ainda_ativo_antes_da_confirmacao_do_vendedor');
+        $this->assertSame('ativo', $anuncio->fresh()->status, 'ainda_ativo_antes_da_2a_confirmacao');
 
         $service->confirmarVendedor($joao, $negociacao->id);
+        $this->assertSame('ativo', $anuncio->fresh()->status, 'a_1a_confirmacao_nao_tira_do_ar');
+
+        $service->confirmarComprador($maria, $negociacao->id);
 
         $this->assertSame('vendido', $anuncio->fresh()->status);
         $this->assertNotNull($anuncio->fresh()->encerrado_em);

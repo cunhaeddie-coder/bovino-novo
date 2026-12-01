@@ -103,7 +103,7 @@ class ProvasTransversaisTest extends TestCase
         app(MotoristaService::class)->aprovar($administrador, $motorista->id);
 
         $contrato = $this->withHeader('Authorization', "Bearer {$token}")->postJson('/api/ordens-frete/contratar-direto', [
-            'fazenda_id' => $fazenda, 'motorista_id' => $motorista->id, 'valor_frete' => 1000, 'chave_idempotencia' => 'frete-1',
+            'fazenda_id' => $fazenda, 'motorista_id' => $motorista->id, 'valor_frete' => 1000, 'vencimento' => '2026-12-31', 'chave_idempotencia' => 'frete-1',
         ]);
         $contrato->assertStatus(201);
         $this->assertSame(1, ComissaoPlataforma::count(), 'a_comissao_existe');
@@ -177,6 +177,9 @@ class ProvasTransversaisTest extends TestCase
         $negociacoes = app(NegociacaoService::class);
         $negociacao = $negociacoes->propor($compradora, $anuncio->id, $fazendaCompradora, 4500, 'proposta')['negociacao'];
         $negociacoes->aceitar($vendedor, $negociacao->id);
+
+        // §11 — a venda só nasce na 2ª confirmação.
+        $negociacoes->confirmarComprador($compradora, $negociacao->id);
 
         return $negociacoes->confirmarVendedor($vendedor, $negociacao->id)['venda']->id;
     }

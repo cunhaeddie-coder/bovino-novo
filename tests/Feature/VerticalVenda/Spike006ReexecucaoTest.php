@@ -182,7 +182,11 @@ class Spike006ReexecucaoTest extends TestCase
 
         // b6
         $cpvEsperado = round(524000.00 * 28 / 150, 2);
-        $this->assertEqualsWithDelta(round($cpvEsperado * 26 / 28, 2), $correcao['novo_cpv'], 0.05, 'b6_valores_recalculados');
+        // DA2: o CPV da correção é a soma dos custos gravados dos 26 que ficam
+        // (custo de cada animal arredondado a 2 casas; o último dos 28
+        // absorve o centavo e saiu da venda).
+        $this->assertEqualsWithDelta(round(round($cpvEsperado / 28, 2) * 26, 2), $correcao['novo_cpv'], 0.001, 'b6_valores_recalculados');
+        $this->assertEqualsWithDelta(round($cpvEsperado * 26 / 28, 2), $correcao['novo_cpv'], 0.10, 'b6_valores_recalculados');
 
         // b7
         $eventoCorrecao = EventoDominio::where('tipo', 'venda_corrigida')->first();

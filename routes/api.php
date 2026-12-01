@@ -105,6 +105,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/negociacoes/{negociacao}/aceitar', [NegociacaoController::class, 'aceitar']);
     Route::post('/negociacoes/{negociacao}/confirmar-vendedor', [NegociacaoController::class, 'confirmarVendedor']);
     Route::post('/negociacoes/{negociacao}/confirmar-comprador', [NegociacaoController::class, 'confirmarComprador']);
+    Route::post('/negociacoes/{negociacao}/recusar', [NegociacaoController::class, 'recusar']);
+    Route::post('/negociacoes/{negociacao}/cancelar', [NegociacaoController::class, 'cancelar']);
 
     Route::get('/inteligencia-mercado/cotacoes', [IntelligenciaMercadoController::class, 'cotacoes']);
 

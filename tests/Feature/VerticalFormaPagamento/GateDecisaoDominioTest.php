@@ -88,8 +88,9 @@ class GateDecisaoDominioTest extends TestCase
         ]);
 
         $this->assertThrows(
-            fn () => app(FormaPagamentoService::class)->liquidar($this->jose, $forma->id),
+            fn () => app(FormaPagamentoService::class)->liquidar($this->jose, $forma->id, meio: 'especie'),
             DomainException::class
         );
+        $this->assertNull($forma->fresh()->pago_em);
     }
 }
