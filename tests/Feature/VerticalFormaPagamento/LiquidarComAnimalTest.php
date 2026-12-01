@@ -299,11 +299,11 @@ class LiquidarComAnimalTest extends TestCase
     public function test_o_fornecedor_generico_nao_aparece_na_lista_de_fornecedores(): void
     {
         [$fazenda, , $token] = $this->fazendaComDono('jose@x.com');
-        Fornecedor::create(['nome' => 'Marília']);
+        Fornecedor::create(['nome' => 'Marília', 'fazenda_dona_id' => $fazenda]);
         $this->liquidar($token, $this->formaPendente($fazenda, 'a_receber', 3180)->id, ['meio' => 'especie'])->assertOk();
 
         $this->assertSame(1, Fornecedor::where('chave_sistema', 'animal-recebido-em-pagamento')->count());
-        $nomes = collect($this->como($token)->getJson('/api/fornecedores')->assertOk()->json('fornecedores'))->pluck('nome')->all();
+        $nomes = collect($this->como($token)->getJson("/api/fornecedores?fazenda_id={$fazenda}")->assertOk()->json('fornecedores'))->pluck('nome')->all();
         $this->assertContains('Marília', $nomes);
         $this->assertNotContains('Animal recebido em pagamento', $nomes);
     }

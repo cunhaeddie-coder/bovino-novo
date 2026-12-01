@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Api\Concerns\ConfereFornecedorDaRota;
 use App\Http\Controllers\Controller;
 use App\Models\Arrendamento;
 use App\Models\Usuario;
@@ -15,6 +16,8 @@ use Illuminate\Http\Request;
  */
 class ArrendamentoController extends Controller
 {
+    use ConfereFornecedorDaRota;
+
     public function __construct(private readonly ArrendamentoService $arrendamentos) {}
 
     public function index(Request $request)
@@ -45,6 +48,8 @@ class ArrendamentoController extends Controller
             'data_fim' => ['required', 'string'],
             'chave_idempotencia' => ['required', 'string'],
         ]);
+
+        $this->conferirFornecedorDaFazenda($request->user()->id, (int) $dados['fazenda_id'], (int) $dados['fornecedor_id']);
 
         $resultado = $this->arrendamentos->registrar(
             $request->user()->id,

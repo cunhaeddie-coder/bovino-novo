@@ -6,6 +6,7 @@ use App\Models\EmbargoIbama;
 use App\Models\Fazenda;
 use App\Models\Kyc;
 use App\Models\Usuario;
+use App\Support\DocumentoBrasileiro;
 use DomainException;
 use Illuminate\Database\QueryException;
 
@@ -32,8 +33,8 @@ class KycService
 
         $titular = $fazenda->titular;
         $checksumValido = $titular->tipo_documento === 'cpf'
-            ? $this->cpfValido($titular->documento)
-            : $this->cnpjValido($titular->documento);
+            ? DocumentoBrasileiro::cpfValido($titular->documento)
+            : DocumentoBrasileiro::cnpjValido($titular->documento);
 
         if (! $checksumValido) {
             return $this->upsertKyc($titular->id, [
@@ -75,54 +76,6 @@ class KycService
     private function violacaoDeUnicidade(QueryException $e): bool
     {
         return $e->getCode() === '23000';
-    }
-
-    // Algoritmo público padrão (módulo 11) — decisão técnica, não domínio
-    // (SCHEMA-CONTRATO-KYC.md, cabeçalho).
-    private function cpfValido(string $cpf): bool
-    {
-        if (strlen($cpf) !== 11 || preg_match('/^(\d)\1{10}$/', $cpf) === 1) {
-            return false;
-        }
-
-        for ($posicao = 9; $posicao <= 10; $posicao++) {
-            $soma = 0;
-            for ($i = 0; $i < $posicao; $i++) {
-                $soma += (int) $cpf[$i] * (($posicao + 1) - $i);
-            }
-            $resto = $soma % 11;
-            $digitoEsperado = $resto < 2 ? 0 : 11 - $resto;
-            if ((int) $cpf[$posicao] !== $digitoEsperado) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private function cnpjValido(string $cnpj): bool
-    {
-        if (strlen($cnpj) !== 14 || preg_match('/^(\d)\1{13}$/', $cnpj) === 1) {
-            return false;
-        }
-
-        $pesosPrimeiroDigito = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
-        $pesosSegundoDigito = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
-
-        foreach ([$pesosPrimeiroDigito, $pesosSegundoDigito] as $pesos) {
-            $posicao = count($pesos);
-            $soma = 0;
-            for ($i = 0; $i < $posicao; $i++) {
-                $soma += (int) $cnpj[$i] * $pesos[$i];
-            }
-            $resto = $soma % 11;
-            $digitoEsperado = $resto < 2 ? 0 : 11 - $resto;
-            if ((int) $cnpj[$posicao] !== $digitoEsperado) {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void

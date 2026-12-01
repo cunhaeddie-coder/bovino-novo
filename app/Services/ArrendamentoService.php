@@ -4,10 +4,10 @@ namespace App\Services;
 
 use App\Models\Arrendamento;
 use App\Models\FormaPagamento;
-use App\Models\Fornecedor;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\ParcelaArrendamento;
 use App\Models\Usuario;
+use App\Services\Concerns\ConfereFornecedorDaGravacao;
 use App\Services\Concerns\RegistraEventoDominio;
 use Carbon\Carbon;
 use DomainException;
@@ -33,6 +33,7 @@ use Illuminate\Support\Facades\DB;
  */
 class ArrendamentoService
 {
+    use ConfereFornecedorDaGravacao;
     use RegistraEventoDominio;
 
     public function buscar(int $usuarioId, int $arrendamentoId): ?Arrendamento
@@ -62,9 +63,7 @@ class ArrendamentoService
             return ['reenvio_detectado' => true, 'arrendamento' => $existente];
         }
 
-        if (! Fornecedor::find($fornecedorId)) {
-            throw new DomainException("Fornecedor #{$fornecedorId} não encontrado.");
-        }
+        $this->fornecedorDaGravacao($fornecedorId, $fazendaId);
 
         if ($valorTotal <= 0) {
             throw new DomainException("Arrendamento exige valor_total positivo (recebido: {$valorTotal}).");
@@ -79,21 +78,28 @@ class ArrendamentoService
         }
 
         try {
-            $arrendamento = Arrendamento::create([
-                'fazenda_id' => $fazendaId,
-                'fornecedor_id' => $fornecedorId,
-                'valor_total' => $valorTotal,
-                'periodicidade' => $periodicidade,
-                'data_inicio' => $dataInicio,
-                'data_fim' => $dataFim,
-                'chave_idempotencia' => $chaveIdempotencia,
-            ]);
+            return DB::transaction(function () use ($fazendaId, $fornecedorId, $valorTotal, $periodicidade, $dataInicio, $dataFim, $chaveIdempotencia) {
+                // DA3 — primeira leitura da transação: o fornecedor, com trava
+                // compartilhada; se sumiu, "não encontrado", nunca erro de
+                // chave estrangeira confundido com reenvio.
+                $this->fornecedorDaGravacao($fornecedorId, $fazendaId, true);
 
-            $this->registrarEvento('arrendamento_registrado', $fazendaId, $chaveIdempotencia, [
-                'tipo' => 'arrendamento_registrado', 'arrendamento_id' => $arrendamento->id, 'fornecedor_id' => $fornecedorId,
-            ]);
+                $arrendamento = Arrendamento::create([
+                    'fazenda_id' => $fazendaId,
+                    'fornecedor_id' => $fornecedorId,
+                    'valor_total' => $valorTotal,
+                    'periodicidade' => $periodicidade,
+                    'data_inicio' => $dataInicio,
+                    'data_fim' => $dataFim,
+                    'chave_idempotencia' => $chaveIdempotencia,
+                ]);
 
-            return ['reenvio_detectado' => false, 'arrendamento' => $arrendamento];
+                $this->registrarEvento('arrendamento_registrado', $fazendaId, $chaveIdempotencia, [
+                    'tipo' => 'arrendamento_registrado', 'arrendamento_id' => $arrendamento->id, 'fornecedor_id' => $fornecedorId,
+                ]);
+
+                return ['reenvio_detectado' => false, 'arrendamento' => $arrendamento];
+            });
         } catch (QueryException $e) {
             if ($this->violacaoDeUnicidade($e)) {
                 return ['reenvio_detectado' => true, 'arrendamento' => Arrendamento::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->firstOrFail()];
