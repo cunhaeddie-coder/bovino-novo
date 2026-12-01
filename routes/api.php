@@ -112,10 +112,12 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/vendas', [VendaController::class, 'index']);
     Route::post('/vendas', [VendaController::class, 'store']);
+    Route::get('/vendas/{venda}', [VendaController::class, 'show'])->whereNumber('venda');
     Route::post('/vendas/{venda}/corrigir', [VendaController::class, 'corrigir']);
 
     Route::get('/compras', [CompraController::class, 'index']);
     Route::post('/compras', [CompraController::class, 'store']);
+    Route::get('/compras/{compra}', [CompraController::class, 'show'])->whereNumber('compra');
 
     Route::get('/compras-insumo', [CompraInsumoController::class, 'index']);
     Route::post('/compras-insumo', [CompraInsumoController::class, 'store']);

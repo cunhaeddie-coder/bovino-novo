@@ -1,0 +1,365 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Animal;
+use App\Models\Compra;
+use App\Models\Fornecedor;
+use App\Models\Usuario;
+use App\Models\Venda;
+use Carbon\Carbon;
+use DomainException;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Etapa 1c (DA16 a DA23): leitura do detalhe de uma compra e de uma venda,
+ * com os animais negociados e a situação de hoje de cada um. Só leitura:
+ * nenhuma transação, nenhum evento, nenhuma escrita.
+ *
+ * A conferência da fazenda vem antes de qualquer outra tabela: relação do
+ * usuário com a fazenda e negócio da mesma fazenda. "Não existe" e "é de
+ * outra fazenda" têm a mesma resposta (DA21). Nenhum dado do outro lado de
+ * uma negociação do Marketplace sai daqui além do nome da fazenda.
+ */
+class DetalheNegocioService
+{
+    public function compra(int $usuarioId, int $fazendaId, int $compraId): array
+    {
+        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+
+        $compra = Compra::where('id', $compraId)->where('fazenda_id', $fazendaId)->first();
+        if (! $compra) {
+            throw new DomainException("Compra #{$compraId} não encontrada nesta fazenda.");
+        }
+
+        $itens = DB::table('compra_itens')->where('compra_id', $compra->id)->orderBy('id')->get(['animal_id', 'valor']);
+        $animais = Animal::where('fazenda_id', $fazendaId)->whereIn('id', $itens->pluck('animal_id'))->get()->keyBy('id');
+        $situacoes = $this->situacoes($fazendaId, $animais);
+
+        return [
+            'id' => $compra->id,
+            'data_compra' => $compra->data_compra?->toJSON(),
+            'valor_total' => $compra->valor_total,
+            'fornecedor' => ['nome' => Fornecedor::where('id', $compra->fornecedor_id)->value('nome')],
+            'origem' => $this->origensDasCompras($fazendaId, collect([$compra]))[$compra->id],
+            'animais' => $itens->filter(fn ($i) => $animais->has($i->animal_id))->map(function ($i) use ($animais, $situacoes) {
+                $animal = $animais[$i->animal_id];
+
+                return [
+                    'id' => $animal->id,
+                    'valor_pago' => $this->dinheiro($i->valor),
+                    'lote_id' => $animal->lote_id,
+                    'categoria' => $animal->categoria,
+                    'raca' => $animal->raca,
+                    'finalidade' => $animal->finalidade,
+                    'situacao' => $situacoes[$animal->id],
+                ];
+            })->values()->all(),
+        ];
+    }
+
+    public function venda(int $usuarioId, int $fazendaId, int $vendaId): array
+    {
+        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+
+        $venda = Venda::where('id', $vendaId)->where('fazenda_id', $fazendaId)->first();
+        if (! $venda) {
+            throw new DomainException("Venda #{$vendaId} não encontrada nesta fazenda.");
+        }
+
+        // A cadeia de versões, da mais antiga até a que foi pedida.
+        $cadeia = [$venda];
+        $atual = $venda;
+        while ($atual->venda_original_id !== null && $anterior = Venda::where('id', $atual->venda_original_id)->where('fazenda_id', $fazendaId)->first()) {
+            array_unshift($cadeia, $anterior);
+            $atual = $anterior;
+        }
+
+        $versaoIds = array_map(fn (Venda $v) => $v->id, $cadeia);
+        $custos = DB::table('venda_animal')->whereIn('venda_id', $versaoIds)->get(['venda_id', 'animal_id', 'custo'])->groupBy('venda_id');
+        $custosDe = fn (int $id) => $custos->get($id, collect())->mapWithKeys(fn ($l) => [$l->animal_id => $l->custo])->all();
+
+        $idsDosAnimais = [];
+        foreach ($cadeia as $v) {
+            $idsDosAnimais = array_merge($idsDosAnimais, $v->animal_ids ?? []);
+        }
+        $animais = Animal::where('fazenda_id', $fazendaId)->whereIn('id', array_unique($idsDosAnimais))->get()->keyBy('id');
+        $situacoes = $this->situacoes($fazendaId, $animais);
+        $origens = $this->origensDosAnimais($fazendaId, $animais);
+
+        $montar = fn (array $ids, array $custosDaVersao) => collect($ids)
+            ->filter(fn ($id) => $animais->has($id))
+            ->map(function ($id) use ($animais, $situacoes, $origens, $custosDaVersao) {
+                $animal = $animais[$id];
+
+                return [
+                    'id' => $animal->id,
+                    'custo' => isset($custosDaVersao[$id]) ? $this->dinheiro($custosDaVersao[$id]) : null,
+                    'lote_id' => $animal->lote_id,
+                    'custo_e_media_do_lote' => $animal->lote_id !== null,
+                    'categoria' => $animal->categoria,
+                    'raca' => $animal->raca,
+                    'finalidade' => $animal->finalidade,
+                    'origem' => $origens[$id],
+                    'situacao' => $situacoes[$id],
+                ];
+            })->values()->all();
+
+        $correcoes = [];
+        for ($i = 1; $i < count($cadeia); $i++) {
+            $antes = $cadeia[$i - 1];
+            $depois = $cadeia[$i];
+            $correcoes[] = [
+                'em' => $depois->created_at?->toJSON(),
+                'valor_bruto_antes' => $antes->valor_bruto,
+                'valor_bruto_depois' => $depois->valor_bruto,
+                'animais_que_sairam' => $montar(
+                    array_values(array_diff($antes->animal_ids ?? [], $depois->animal_ids ?? [])),
+                    $custosDe($antes->id)
+                ),
+            ];
+        }
+
+        return [
+            'id' => $venda->id,
+            'data_venda' => $venda->data_venda?->toJSON(),
+            'valor_bruto' => $venda->valor_bruto,
+            'cpv' => $venda->cpv,
+            'deducao_fiscal' => $venda->deducao_fiscal,
+            'receita_liquida' => $venda->receita_liquida,
+            'venda_original_id' => $venda->venda_original_id,
+            'substituida_por_id' => Venda::where('venda_original_id', $venda->id)->value('id'),
+            'origem' => $this->canaisDasVendas($fazendaId, [$venda->id])[$venda->id],
+            'animais' => $montar($venda->animal_ids ?? [], $custosDe($venda->id)),
+            'correcoes' => $correcoes,
+        ];
+    }
+
+    /**
+     * Origem de cada compra da lista (DA19): marketplace, pagamento_em_animal
+     * ou direta, pelas ligações gravadas, nunca pelo nome do fornecedor.
+     *
+     * @param  Collection<int,Compra>  $compras
+     * @return array<int,string> compra_id => origem
+     */
+    public function origensDasCompras(int $fazendaId, Collection $compras): array
+    {
+        $ids = $compras->pluck('id')->all();
+        $doMarketplace = DB::table('negociacoes')->whereIn('compra_id', $ids)->pluck('compra_id')->flip();
+        $genericas = Fornecedor::whereIn('id', $compras->pluck('fornecedor_id')->unique())
+            ->where('chave_sistema', Fornecedor::CHAVE_ANIMAL_RECEBIDO)->pluck('id')->flip();
+
+        return $compras->mapWithKeys(fn (Compra $c) => [
+            $c->id => $doMarketplace->has($c->id)
+                ? 'marketplace'
+                : ($genericas->has($c->fornecedor_id) ? 'pagamento_em_animal' : 'direta'),
+        ])->all();
+    }
+
+    /**
+     * Situação de hoje de cada animal (DA18), em lote.
+     *
+     * @param  Collection<int,Animal>  $animais  keyBy id
+     * @return array<int,array<string,mixed>>
+     */
+    private function situacoes(int $fazendaId, Collection $animais): array
+    {
+        $vendidos = $animais->where('status', 'vendido')->keys()->all();
+        $vendaDoAnimal = [];
+        if ($vendidos) {
+            // Só a versão atual de cada venda desta fazenda.
+            $linhas = DB::table('venda_animal')
+                ->join('vendas', 'vendas.id', '=', 'venda_animal.venda_id')
+                ->where('vendas.fazenda_id', $fazendaId)
+                ->whereIn('venda_animal.animal_id', $vendidos)
+                ->whereNotIn('vendas.id', fn ($q) => $q->select('venda_original_id')->from('vendas')->whereNotNull('venda_original_id'))
+                ->orderBy('vendas.id')
+                ->get(['venda_animal.animal_id', 'vendas.id as venda_id', 'vendas.data_venda']);
+            foreach ($linhas as $l) {
+                $vendaDoAnimal[$l->animal_id] = $l;
+            }
+        }
+        $canais = $vendaDoAnimal ? $this->canaisDasVendas($fazendaId, collect($vendaDoAnimal)->pluck('venda_id')->unique()->all()) : [];
+
+        $destinos = [];
+        $transferidos = $animais->where('status', 'transferido')->keys()->all();
+        if ($transferidos) {
+            $destinos = DB::table('transferencia_animal')
+                ->join('transferencias_fazenda', 'transferencias_fazenda.id', '=', 'transferencia_animal.transferencia_id')
+                ->join('fazendas', 'fazendas.id', '=', 'transferencias_fazenda.fazenda_destino_id')
+                ->whereIn('transferencia_animal.animal_origem_id', $transferidos)
+                ->pluck('fazendas.nome', 'transferencia_animal.animal_origem_id')->all();
+        }
+
+        $resultado = [];
+        foreach ($animais as $id => $animal) {
+            $s = ['tipo' => $animal->status, 'data' => null, 'venda_id' => null, 'canal' => null, 'comprador' => null, 'destino' => null, 'lote_id' => null];
+            switch ($animal->status) {
+                case 'ativo':
+                    $s['tipo'] = 'no_rebanho';
+                    $s['lote_id'] = $animal->lote_id;
+                    break;
+                case 'vendido':
+                    if ($linha = $vendaDoAnimal[$id] ?? null) {
+                        $s['data'] = Carbon::parse($linha->data_venda)->toDateString();
+                        $s['venda_id'] = $linha->venda_id;
+                        $s['canal'] = $canais[$linha->venda_id]['canal'];
+                        $s['comprador'] = $s['canal'] === 'marketplace' ? $canais[$linha->venda_id]['comprador'] : null;
+                    }
+                    break;
+                case 'morto':
+                    $s['data'] = $animal->data_saida?->toDateString();
+                    break;
+                case 'transferido':
+                    $s['data'] = $animal->data_saida?->toDateString();
+                    $s['destino'] = $destinos[$id] ?? null;
+                    break;
+            }
+            $resultado[$id] = $s;
+        }
+
+        return $resultado;
+    }
+
+    /**
+     * Origem de cada animal da venda (DA17): compra, transferência,
+     * nascimento ou sem registro, nesta ordem.
+     *
+     * @param  Collection<int,Animal>  $animais  keyBy id
+     * @return array<int,array<string,mixed>>
+     */
+    private function origensDosAnimais(int $fazendaId, Collection $animais): array
+    {
+        $ids = $animais->keys()->all();
+
+        $compras = [];
+        foreach (DB::table('compra_itens')
+            ->join('compras', 'compras.id', '=', 'compra_itens.compra_id')
+            ->join('fornecedores', 'fornecedores.id', '=', 'compras.fornecedor_id')
+            ->where('compras.fazenda_id', $fazendaId)
+            ->whereIn('compra_itens.animal_id', $ids)
+            ->orderBy('compras.id')
+            ->get(['compra_itens.animal_id', 'compras.data_compra', 'fornecedores.nome']) as $l) {
+            $compras[$l->animal_id] ??= $l;
+        }
+
+        $transferencias = DB::table('transferencia_animal')
+            ->join('transferencias_fazenda', 'transferencias_fazenda.id', '=', 'transferencia_animal.transferencia_id')
+            ->whereIn('transferencia_animal.animal_destino_id', $ids)
+            ->pluck('transferencias_fazenda.data_transferencia', 'transferencia_animal.animal_destino_id')->all();
+
+        $resultado = [];
+        foreach ($animais as $id => $animal) {
+            if (isset($compras[$id])) {
+                $resultado[$id] = ['tipo' => 'compra', 'data' => Carbon::parse($compras[$id]->data_compra)->toDateString(), 'fornecedor' => $compras[$id]->nome];
+            } elseif (isset($transferencias[$id])) {
+                $resultado[$id] = ['tipo' => 'transferencia', 'data' => Carbon::parse($transferencias[$id])->toDateString(), 'fornecedor' => null];
+            } elseif ($animal->tipo_origem === 'nascido_na_fazenda') {
+                $resultado[$id] = ['tipo' => 'nascimento', 'data' => null, 'fornecedor' => null];
+            } else {
+                $resultado[$id] = ['tipo' => 'sem_registro', 'data' => null, 'fornecedor' => null];
+            }
+        }
+
+        return $resultado;
+    }
+
+    /**
+     * Canal de cada venda (DA19), pela venda raiz da cadeia de correções:
+     * negociação, GTA e separação apontam para a venda que criaram, não para
+     * as correções.
+     *
+     * @param  int[]  $vendaIds
+     * @return array<int,array{canal:string,comprador:?string,destino:?string,conta:?string}>
+     */
+    private function canaisDasVendas(int $fazendaId, array $vendaIds): array
+    {
+        // venda -> raiz, andando venda_original_id até o começo.
+        $raizDe = [];
+        $paiDe = [];
+        $buscar = $vendaIds;
+        while ($buscar) {
+            $linhas = DB::table('vendas')->where('fazenda_id', $fazendaId)->whereIn('id', $buscar)->get(['id', 'venda_original_id']);
+            $buscar = [];
+            foreach ($linhas as $l) {
+                $paiDe[$l->id] = $l->venda_original_id;
+                if ($l->venda_original_id !== null && ! array_key_exists($l->venda_original_id, $paiDe)) {
+                    $buscar[] = $l->venda_original_id;
+                }
+            }
+        }
+        foreach ($vendaIds as $id) {
+            $raiz = $id;
+            while (($paiDe[$raiz] ?? null) !== null) {
+                $raiz = $paiDe[$raiz];
+            }
+            $raizDe[$id] = $raiz;
+        }
+        $raizes = array_values(array_unique($raizDe));
+
+        $negociacoes = DB::table('negociacoes')
+            ->join('fazendas', 'fazendas.id', '=', 'negociacoes.fazenda_compradora_id')
+            ->whereIn('negociacoes.venda_id', $raizes)
+            ->pluck('fazendas.nome', 'negociacoes.venda_id')->all();
+        $gtas = DB::table('gtas')->where('fazenda_id', $fazendaId)->whereIn('venda_id', $raizes)->pluck('destino', 'venda_id')->all();
+        $separacoes = DB::table('separacoes_venda')->where('fazenda_id', $fazendaId)->whereIn('venda_id', $raizes)->pluck('venda_id')->flip();
+
+        // Pagamento em animal: a chave da raiz aponta para uma parcela da
+        // mesma fazenda, liquidada em espécie com um animal que está na venda.
+        $contas = [];
+        $chaves = [];
+        foreach (DB::table('vendas')->whereIn('id', $raizes)->get(['id', 'chave_idempotencia', 'animal_ids']) as $r) {
+            if (preg_match('/^forma-pagamento-(\d+):especie$/', (string) $r->chave_idempotencia, $m)) {
+                $chaves[(int) $m[1]] = [$r->id, json_decode($r->animal_ids, true) ?? []];
+            }
+        }
+        if ($chaves) {
+            $formas = DB::table('formas_pagamento')
+                ->join('obrigacoes_financeiras', 'obrigacoes_financeiras.id', '=', 'formas_pagamento.obrigacao_financeira_id')
+                ->where('obrigacoes_financeiras.fazenda_id', $fazendaId)
+                ->whereIn('formas_pagamento.id', array_keys($chaves))
+                ->where('formas_pagamento.meio_liquidacao', 'especie')
+                ->get(['formas_pagamento.id', 'formas_pagamento.nome', 'formas_pagamento.animal_id']);
+            foreach ($formas as $f) {
+                [$raizId, $animaisDaRaiz] = $chaves[$f->id];
+                if ($f->animal_id !== null && in_array((int) $f->animal_id, $animaisDaRaiz, true)) {
+                    $contas[$raizId] = $f->nome;
+                }
+            }
+        }
+
+        $resultado = [];
+        foreach ($vendaIds as $id) {
+            $raiz = $raizDe[$id];
+            $o = ['canal' => 'direta', 'comprador' => null, 'destino' => null, 'conta' => null];
+            if (isset($negociacoes[$raiz])) {
+                $o['canal'] = 'marketplace';
+                $o['comprador'] = $negociacoes[$raiz];
+            } elseif (isset($gtas[$raiz])) {
+                $o['canal'] = 'gta';
+                $o['destino'] = $gtas[$raiz];
+            } elseif ($separacoes->has($raiz)) {
+                $o['canal'] = 'separacao';
+            } elseif (isset($contas[$raiz])) {
+                $o['canal'] = 'pagamento_em_animal';
+                $o['conta'] = $contas[$raiz];
+            }
+            $resultado[$id] = $o;
+        }
+
+        return $resultado;
+    }
+
+    private function dinheiro(mixed $valor): string
+    {
+        return number_format((float) $valor, 2, '.', '');
+    }
+
+    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
+    {
+        if (! Usuario::findOrFail($usuarioId)->temRelacaoComFazenda($fazendaId)) {
+            throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$fazendaId}.");
+        }
+    }
+}
