@@ -189,7 +189,7 @@ class FreteDominioTest extends TestCase
     public function test_dar_lance_so_funciona_em_ordem_aguardando_lance(): void
     {
         $motorista = $this->criarMotoristaAprovado();
-        $ordem = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 3000, 'ordem-ja-aceita')['ordem_frete'];
+        $ordem = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 3000, 'ordem-ja-aceita', '2026-12-31')['ordem_frete'];
 
         $outroMotorista = $this->criarMotoristaAprovado();
         $this->expectException(DomainException::class);
@@ -202,7 +202,7 @@ class FreteDominioTest extends TestCase
         $motorista = $this->criarMotoristaAprovado();
         $proposta = $this->propostas->darLance($motorista->usuario_id, $ordem->id, 4200);
 
-        $resultado = $this->propostas->aceitarProposta($this->usuarioId, $ordem->id, $proposta->id);
+        $resultado = $this->propostas->aceitarProposta($this->usuarioId, $ordem->id, $proposta->id, '2026-12-31');
 
         $this->assertSame('aceita', $resultado['ordem_frete']->status);
         $this->assertSame($motorista->id, $resultado['ordem_frete']->motorista_id);
@@ -218,7 +218,7 @@ class FreteDominioTest extends TestCase
         $p1 = $this->propostas->darLance($m1->usuario_id, $ordem->id, 4000);
         $p2 = $this->propostas->darLance($m2->usuario_id, $ordem->id, 3800);
 
-        $this->propostas->aceitarProposta($this->usuarioId, $ordem->id, $p1->id);
+        $this->propostas->aceitarProposta($this->usuarioId, $ordem->id, $p1->id, '2026-12-31');
 
         $this->assertSame('recusada', $p2->fresh()->status);
     }
@@ -229,7 +229,7 @@ class FreteDominioTest extends TestCase
         $motorista = $this->criarMotoristaAprovado();
         $proposta = $this->propostas->darLance($motorista->usuario_id, $ordem->id, 5000);
 
-        $resultado = $this->propostas->aceitarProposta($this->usuarioId, $ordem->id, $proposta->id);
+        $resultado = $this->propostas->aceitarProposta($this->usuarioId, $ordem->id, $proposta->id, '2026-12-31');
 
         $obrigacao = ObrigacaoFinanceira::where('ordem_frete_id', $resultado['ordem_frete']->id)->first();
         $this->assertNotNull($obrigacao);
@@ -251,7 +251,7 @@ class FreteDominioTest extends TestCase
         $ordem = $this->ordens->solicitar($this->usuarioId, $this->fazendaId, 'ordem-congelada')['ordem_frete'];
         $motorista = $this->criarMotoristaAprovado();
         $proposta = $this->propostas->darLance($motorista->usuario_id, $ordem->id, 1000);
-        $resultado = $this->propostas->aceitarProposta($this->usuarioId, $ordem->id, $proposta->id);
+        $resultado = $this->propostas->aceitarProposta($this->usuarioId, $ordem->id, $proposta->id, '2026-12-31');
 
         $this->config->definirComissaoFrete($this->administradorId, 25); // muda de 10% pra 25%
 
@@ -267,14 +267,14 @@ class FreteDominioTest extends TestCase
         $motorista = $this->motoristas->cadastrar($usuarioMotorista->id, '333');
 
         $this->expectException(DomainException::class);
-        $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'direto-1');
+        $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'direto-1', '2026-12-31');
     }
 
     public function test_contratar_direto_cria_ordem_ja_aceita(): void
     {
         $motorista = $this->criarMotoristaAprovado();
 
-        $resultado = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'direto-2');
+        $resultado = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'direto-2', '2026-12-31');
 
         $this->assertFalse($resultado['reenvio_detectado']);
         $this->assertSame('aceita', $resultado['ordem_frete']->status);
@@ -287,8 +287,8 @@ class FreteDominioTest extends TestCase
     {
         $motorista = $this->criarMotoristaAprovado();
 
-        $r1 = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'direto-dup');
-        $r2 = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'direto-dup');
+        $r1 = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'direto-dup', '2026-12-31');
+        $r2 = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'direto-dup', '2026-12-31');
 
         $this->assertTrue($r2['reenvio_detectado']);
         $this->assertSame(1, ObrigacaoFinanceira::where('ordem_frete_id', $r1['ordem_frete']->id)->count());
@@ -299,7 +299,7 @@ class FreteDominioTest extends TestCase
         $motorista = $this->criarMotoristaAprovado();
 
         $this->expectException(DomainException::class);
-        $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 0, 'direto-3');
+        $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 0, 'direto-3', '2026-12-31');
     }
 
     // ── OrdemFreteService — cancelamento (INV-044) e conclusão ──────────
@@ -328,7 +328,7 @@ class FreteDominioTest extends TestCase
     public function test_cancelar_depois_do_aceite_e_recusado_inv044(): void
     {
         $motorista = $this->criarMotoristaAprovado();
-        $ordem = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'ordem-nao-cancela')['ordem_frete'];
+        $ordem = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'ordem-nao-cancela', '2026-12-31')['ordem_frete'];
 
         $this->expectException(DomainException::class);
         $this->ordens->cancelar($this->usuarioId, $ordem->id);
@@ -345,7 +345,7 @@ class FreteDominioTest extends TestCase
     public function test_concluir_a_partir_de_aceita_funciona(): void
     {
         $motorista = $this->criarMotoristaAprovado();
-        $ordem = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'ordem-concluir')['ordem_frete'];
+        $ordem = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'ordem-concluir', '2026-12-31')['ordem_frete'];
 
         $resultado = $this->ordens->concluir($this->usuarioId, $ordem->id);
 
@@ -360,7 +360,7 @@ class FreteDominioTest extends TestCase
         $outraFazenda = Fazenda::create(['nome' => 'Outra Fazenda']);
         $motorista = $this->criarMotoristaAprovado($outraFazenda->id); // vínculo com Fazenda diferente da contratante
 
-        $resultado = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'ordem-vinculo-nao-restringe');
+        $resultado = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'ordem-vinculo-nao-restringe', '2026-12-31');
 
         $this->assertSame('aceita', $resultado['ordem_frete']->status);
     }

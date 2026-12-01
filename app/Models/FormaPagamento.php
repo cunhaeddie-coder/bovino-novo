@@ -33,6 +33,12 @@ class FormaPagamento extends Model
                 throw new LogicException("FormaPagamento.unidade precisa ser 'dinheiro' ou 'arroba', nunca outro valor.");
             }
 
+            // DA9 (A6) — parcela de valor zero ou negativo nunca existe,
+            // nem na criação nem na edição.
+            if ($forma->valor === null || (float) $forma->valor <= 0) {
+                throw new LogicException('FormaPagamento.valor precisa ser maior que zero.');
+            }
+
             if ($forma->meio_liquidacao !== null && ! in_array($forma->meio_liquidacao, ['dinheiro', 'especie'], true)) {
                 throw new LogicException("FormaPagamento.meio_liquidacao precisa ser null, 'dinheiro' ou 'especie'.");
             }

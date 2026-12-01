@@ -1,0 +1,4 @@
+#!/bin/bash
+# composer falso: registra a chamada.
+echo "composer $*" >> "${LOG_FALSOS:-/dev/null}"
+exit 0

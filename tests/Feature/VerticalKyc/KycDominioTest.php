@@ -169,7 +169,7 @@ class KycDominioTest extends TestCase
         // A segunda Fazenda já publica sem precisar de novo submeter() — o
         // KYC é do Titular, que já está aprovado.
         $animal = Animal::create(['fazenda_id' => $outraFazenda->id, 'custo_aquisicao' => 1000, 'status' => 'ativo']);
-        $anuncio = $this->anuncios->publicar($this->usuarioId, $outraFazenda->id, 1000, [$animal->id]);
+        $anuncio = $this->anuncios->publicar($this->usuarioId, $outraFazenda->id, 1000, [$animal->id], 'anuncio-k1')['anuncio'];
 
         $this->assertSame('ativo', $anuncio->status);
         $this->assertSame(1, Kyc::count());
@@ -190,7 +190,7 @@ class KycDominioTest extends TestCase
         $animal = Animal::create(['fazenda_id' => $this->fazendaId, 'custo_aquisicao' => 1000, 'status' => 'ativo']);
 
         $this->expectException(DomainException::class);
-        $this->anuncios->publicar($this->usuarioId, $this->fazendaId, 1000, [$animal->id]);
+        $this->anuncios->publicar($this->usuarioId, $this->fazendaId, 1000, [$animal->id], 'anuncio-k2');
     }
 
     public function test_publicar_anuncio_exige_kyc_aprovado_inv046(): void
@@ -199,7 +199,7 @@ class KycDominioTest extends TestCase
         $animal = Animal::create(['fazenda_id' => $this->fazendaId, 'custo_aquisicao' => 1000, 'status' => 'ativo']);
 
         $this->expectException(DomainException::class);
-        $this->anuncios->publicar($this->usuarioId, $this->fazendaId, 1000, [$animal->id]);
+        $this->anuncios->publicar($this->usuarioId, $this->fazendaId, 1000, [$animal->id], 'anuncio-k3');
     }
 
     public function test_publicar_anuncio_funciona_com_kyc_aprovado(): void
@@ -208,7 +208,7 @@ class KycDominioTest extends TestCase
         $this->kyc->submeter($this->usuarioId, $this->fazendaId);
         $animal = Animal::create(['fazenda_id' => $this->fazendaId, 'custo_aquisicao' => 1000, 'status' => 'ativo']);
 
-        $anuncio = $this->anuncios->publicar($this->usuarioId, $this->fazendaId, 1000, [$animal->id]);
+        $anuncio = $this->anuncios->publicar($this->usuarioId, $this->fazendaId, 1000, [$animal->id], 'anuncio-k4')['anuncio'];
 
         $this->assertSame('ativo', $anuncio->status);
         $this->assertNotNull($anuncio->publicado_em);
@@ -222,7 +222,7 @@ class KycDominioTest extends TestCase
         $animal = Animal::create(['fazenda_id' => $this->fazendaId, 'custo_aquisicao' => 1000, 'status' => 'ativo']);
 
         $this->expectException(DomainException::class);
-        $this->anuncios->publicar($this->usuarioId, $this->fazendaId, 1000, [$animal->id]);
+        $this->anuncios->publicar($this->usuarioId, $this->fazendaId, 1000, [$animal->id], 'anuncio-k5');
     }
 
     public function test_publicar_anuncio_sem_relacao_com_fazenda_e_recusado(): void
@@ -233,7 +233,7 @@ class KycDominioTest extends TestCase
         $animal = Animal::create(['fazenda_id' => $this->fazendaId, 'custo_aquisicao' => 1000, 'status' => 'ativo']);
 
         $this->expectException(DomainException::class);
-        $this->anuncios->publicar($this->usuarioId, $outraFazenda->id, 1000, [$animal->id]);
+        $this->anuncios->publicar($this->usuarioId, $outraFazenda->id, 1000, [$animal->id], 'anuncio-k6');
     }
 
     // ── NegociacaoService::propor() — gate de KYC do comprador (INV-047) ─
@@ -243,7 +243,7 @@ class KycDominioTest extends TestCase
         $this->titulares->vincular($this->usuarioId, $this->fazendaId, self::CPF_VALIDO, 'cpf');
         $this->kyc->submeter($this->usuarioId, $this->fazendaId);
         $animal = Animal::create(['fazenda_id' => $this->fazendaId, 'custo_aquisicao' => 1000, 'status' => 'ativo']);
-        $anuncio = $this->anuncios->publicar($this->usuarioId, $this->fazendaId, 1000, [$animal->id]);
+        $anuncio = $this->anuncios->publicar($this->usuarioId, $this->fazendaId, 1000, [$animal->id], 'anuncio-k7')['anuncio'];
 
         // Comprador SEM Titular/KYC.
         $fazendaCompradora = Fazenda::create(['nome' => 'Compradora']);
@@ -259,7 +259,7 @@ class KycDominioTest extends TestCase
         $this->titulares->vincular($this->usuarioId, $this->fazendaId, self::CPF_VALIDO, 'cpf');
         $this->kyc->submeter($this->usuarioId, $this->fazendaId);
         $animal = Animal::create(['fazenda_id' => $this->fazendaId, 'custo_aquisicao' => 1000, 'status' => 'ativo']);
-        $anuncio = $this->anuncios->publicar($this->usuarioId, $this->fazendaId, 1000, [$animal->id]);
+        $anuncio = $this->anuncios->publicar($this->usuarioId, $this->fazendaId, 1000, [$animal->id], 'anuncio-k8')['anuncio'];
 
         $fazendaCompradora = Fazenda::create(['nome' => 'Compradora']);
         $usuarioComprador = Usuario::create(['nome' => 'Maria']);

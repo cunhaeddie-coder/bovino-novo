@@ -106,7 +106,7 @@ class FormaPagamentoDominioTest extends TestCase
             'valor' => 9000.00, 'data' => '2026-01-10', 'vencimento' => '2026-01-10', 'meio_liquidacao' => 'especie',
         ]);
 
-        $resultado = app(FormaPagamentoService::class)->liquidar($this->jose, $forma->id, animalId: $animalEntregue->id);
+        $resultado = app(FormaPagamentoService::class)->liquidar($this->jose, $forma->id, animalId: $animalEntregue->id, meio: 'especie');
 
         $this->assertSame($animalEntregue->id, $resultado['forma_pagamento']->animal_id);
         $this->assertSame('vendido', $animalEntregue->fresh()->status, 'baixa_real_nao_so_um_numero_no_valor');
@@ -125,7 +125,7 @@ class FormaPagamentoDominioTest extends TestCase
         ]);
 
         $antes = Animal::where('fazenda_id', $this->fazenda)->count();
-        $resultado = app(FormaPagamentoService::class)->liquidar($this->jose, $forma->id, animalId: 0);
+        $resultado = app(FormaPagamentoService::class)->liquidar($this->jose, $forma->id, meio: 'especie');
 
         $this->assertSame($antes + 1, Animal::where('fazenda_id', $this->fazenda)->count(), 'entrada_real_novo_animal_no_rebanho');
         $animalRecebido = Animal::find($resultado['forma_pagamento']->animal_id);

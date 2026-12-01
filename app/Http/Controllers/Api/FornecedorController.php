@@ -27,7 +27,7 @@ class FornecedorController extends Controller
             }
         }
 
-        $fornecedores = Fornecedor::whereNull('fazenda_id')->orderBy('nome')->get();
+        $fornecedores = Fornecedor::whereNull('fazenda_id')->whereNull('chave_sistema')->orderBy('nome')->get();
 
         return response()->json(['fornecedores' => $fornecedores]);
     }

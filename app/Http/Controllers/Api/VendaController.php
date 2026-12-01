@@ -8,6 +8,7 @@ use App\Models\Venda;
 use App\Services\VendaService;
 use DomainException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Thin wrapper — nenhuma regra de domínio aqui (SCHEMA-CONTRATO-
@@ -30,6 +31,20 @@ class VendaController extends Controller
         // V1 (28/10/2026): cada venda aparece uma vez, pela versão atual; uma
         // correção traz venda_original_id apontando pra versão que substituiu.
         $vendas = Venda::atuais()->where('fazenda_id', $dados['fazenda_id'])->orderByDesc('data_venda')->get();
+
+        // DA2 — o custo gravado de cada animal da venda, pra prévia da tela
+        // de correção: { "<animal_id>": "<custo>" }.
+        $custos = DB::table('venda_animal')
+            ->whereIn('venda_id', $vendas->pluck('id'))
+            ->get(['venda_id', 'animal_id', 'custo'])
+            ->groupBy('venda_id');
+
+        $vendas->each(fn (Venda $v) => $v->setAttribute(
+            'custos_por_animal',
+            (object) ($custos->get($v->id, collect())
+                ->mapWithKeys(fn ($l) => [$l->animal_id => $l->custo === null ? null : number_format((float) $l->custo, 2, '.', '')])
+                ->all())
+        ));
 
         return response()->json(['vendas' => $vendas]);
     }

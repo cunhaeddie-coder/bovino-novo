@@ -1,0 +1,3 @@
+#!/bin/bash
+# flock falso: a trava real não importa no teste (e o Git Bash não tem flock).
+exit 0

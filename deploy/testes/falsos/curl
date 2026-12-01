@@ -1,0 +1,4 @@
+#!/bin/bash
+# curl falso: imprime CURL_CODE (padrão 200) como o -w %{http_code} faria.
+echo "curl $*" >> "${LOG_FALSOS:-/dev/null}"
+printf '%s' "${CURL_CODE:-200}"
