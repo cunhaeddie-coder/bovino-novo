@@ -84,7 +84,7 @@ class Venda extends Model
     // reconstruída a partir de animal_ids em tempo de leitura.
     public function animais(): BelongsToMany
     {
-        return $this->belongsToMany(Animal::class, 'venda_animal');
+        return $this->belongsToMany(Animal::class, 'venda_animal')->withPivot('custo');
     }
 
     public function newEloquentBuilder($query): Builder
