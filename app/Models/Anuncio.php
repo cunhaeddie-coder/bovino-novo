@@ -13,7 +13,7 @@ class Anuncio extends Model
 {
     protected $table = 'anuncios';
 
-    protected $fillable = ['fazenda_id', 'preco_total', 'status', 'publicado_em', 'encerrado_em'];
+    protected $fillable = ['fazenda_id', 'preco_total', 'status', 'publicado_em', 'encerrado_em', 'chave_idempotencia'];
 
     // GATE-DECISAO-DOMINIO-DATA-HORA.md (04/09/2026) — extensão confirmada
     // pelo produtor: publicado_em/encerrado_em também precisam de data e hora.

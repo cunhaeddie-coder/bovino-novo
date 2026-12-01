@@ -34,8 +34,7 @@ class FreteLogisticaHttpTest extends TestCase
         $this->fazenda = Fazenda::create(['nome' => 'Fazenda Alegria'])->id;
         $usuario = app(AuthService::class)->registrar('José', 'jose@fazenda.com', null, 'senha123');
         Papel::create(['usuario_id' => $usuario->id, 'fazenda_id' => $this->fazenda, 'papel' => 'dono']);
-        $login = $this->postJson('/api/auth/login', ['identificador' => 'jose@fazenda.com', 'senha' => 'senha123']);
-        $this->token = $login->json('token');
+        $this->token = Usuario::where('email', 'jose@fazenda.com')->firstOrFail()->createToken('teste')->plainTextToken;
 
         $administrador = Usuario::create(['nome' => 'Admin', 'eh_administrador' => true]);
         app(ConfiguracaoPlataformaService::class)->definirComissaoFrete($administrador->id, 10.0);
@@ -74,6 +73,7 @@ class FreteLogisticaHttpTest extends TestCase
             'fazenda_id' => $this->fazenda,
             'motorista_id' => $motorista->id,
             'valor_frete' => 1000,
+            'vencimento' => '2026-12-31',
             'chave_idempotencia' => 'frete-http-2',
         ]);
 
@@ -94,6 +94,7 @@ class FreteLogisticaHttpTest extends TestCase
 
         $resposta = $this->auth()->postJson("/api/ordens-frete/{$ordemId}/aceitar-proposta", [
             'proposta_id' => $propostaId,
+            'vencimento' => '2026-12-31',
         ]);
 
         $resposta->assertStatus(200);

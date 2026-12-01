@@ -5,6 +5,7 @@ namespace Tests\Feature\VerticalArrendamento;
 use App\Models\Fazenda;
 use App\Models\Fornecedor;
 use App\Models\Papel;
+use App\Models\Usuario;
 use App\Services\AuthService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -31,8 +32,7 @@ class ArrendamentoHttpTest extends TestCase
         $usuario = app(AuthService::class)->registrar('José', 'jose@fazenda.com', null, 'senha123');
         Papel::create(['usuario_id' => $usuario->id, 'fazenda_id' => $this->fazenda, 'papel' => 'dono']);
         $this->fornecedor = Fornecedor::create(['nome' => 'Fazenda Vizinha'])->id;
-        $login = $this->postJson('/api/auth/login', ['identificador' => 'jose@fazenda.com', 'senha' => 'senha123']);
-        $this->token = $login->json('token');
+        $this->token = Usuario::where('email', 'jose@fazenda.com')->firstOrFail()->createToken('teste')->plainTextToken;
     }
 
     private function auth(): self

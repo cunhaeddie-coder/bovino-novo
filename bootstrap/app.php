@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\SessaoComPrazoAbsoluto;
 use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -22,6 +23,11 @@ return Application::configure(basePath: dirname(__DIR__))
         // em vez do 401 esperado. redirectUsing(null) força sempre a
         // exceção JSON, nunca tenta redirecionar.
         Authenticate::redirectUsing(fn () => null);
+
+        // DA11 (A12): sessão em cookie do Sanctum (modo de site próprio) e o
+        // prazo de 30 dias desde o login, depois do início da sessão.
+        $middleware->statefulApi();
+        $middleware->appendToGroup('api', SessaoComPrazoAbsoluto::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

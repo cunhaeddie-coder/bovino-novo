@@ -29,6 +29,7 @@ use App\Http\Controllers\Api\VendaController;
 use Illuminate\Support\Facades\Route;
 
 // SCHEMA-CONTRATO-AUTENTICACAO.md §5 — primeira rota HTTP real do projeto.
+Route::get('/auth/csrf', [AuthController::class, 'csrf']);
 Route::post('/auth/registrar', [AuthController::class, 'registrar']);
 Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:login');
 
@@ -104,6 +105,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/negociacoes/{negociacao}/aceitar', [NegociacaoController::class, 'aceitar']);
     Route::post('/negociacoes/{negociacao}/confirmar-vendedor', [NegociacaoController::class, 'confirmarVendedor']);
     Route::post('/negociacoes/{negociacao}/confirmar-comprador', [NegociacaoController::class, 'confirmarComprador']);
+    Route::post('/negociacoes/{negociacao}/recusar', [NegociacaoController::class, 'recusar']);
+    Route::post('/negociacoes/{negociacao}/cancelar', [NegociacaoController::class, 'cancelar']);
 
     Route::get('/inteligencia-mercado/cotacoes', [IntelligenciaMercadoController::class, 'cotacoes']);
 

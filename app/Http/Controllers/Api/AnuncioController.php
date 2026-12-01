@@ -38,8 +38,11 @@ class AnuncioController extends Controller
             return response()->json(['anuncios' => $anuncios]);
         }
 
+        // A3 (§11, DA4) — lista fechada de campos: nunca custo, lote, mãe, datas
+        // do animal, Titular nem chave de idempotência.
         $anuncios = Anuncio::disponiveis()
-            ->with('fazenda', 'animais')
+            ->select('id', 'fazenda_id', 'preco_total', 'status', 'publicado_em')
+            ->with(['fazenda:id,nome,estado', 'animais:animais.id,raca,categoria'])
             ->orderByDesc('id')
             ->get();
 
@@ -53,12 +56,16 @@ class AnuncioController extends Controller
             'preco_total' => ['required', 'numeric'],
             'animal_ids' => ['required', 'array', 'min:1'],
             'animal_ids.*' => ['integer'],
+            'chave_idempotencia' => ['required', 'string'],
         ]);
 
-        $anuncio = $this->anuncios->publicar(
-            $request->user()->id, $dados['fazenda_id'], (float) $dados['preco_total'], $dados['animal_ids']
+        $resultado = $this->anuncios->publicar(
+            $request->user()->id, $dados['fazenda_id'], (float) $dados['preco_total'], $dados['animal_ids'], $dados['chave_idempotencia']
         );
 
-        return response()->json(['anuncio' => $anuncio->load('animais')], 201);
+        return response()->json([
+            'reenvio_detectado' => $resultado['reenvio_detectado'],
+            'anuncio' => $resultado['anuncio']->load('animais'),
+        ], $resultado['reenvio_detectado'] ? 200 : 201);
     }
 }

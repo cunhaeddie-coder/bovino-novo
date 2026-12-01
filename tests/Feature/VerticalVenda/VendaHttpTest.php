@@ -5,6 +5,7 @@ namespace Tests\Feature\VerticalVenda;
 use App\Models\Animal;
 use App\Models\Fazenda;
 use App\Models\Papel;
+use App\Models\Usuario;
 use App\Services\AuthService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -30,8 +31,7 @@ class VendaHttpTest extends TestCase
         $this->fazenda = Fazenda::create(['nome' => 'Fazenda Alegria'])->id;
         $usuario = app(AuthService::class)->registrar('José', 'jose@fazenda.com', null, 'senha123');
         Papel::create(['usuario_id' => $usuario->id, 'fazenda_id' => $this->fazenda, 'papel' => 'dono']);
-        $login = $this->postJson('/api/auth/login', ['identificador' => 'jose@fazenda.com', 'senha' => 'senha123']);
-        $this->token = $login->json('token');
+        $this->token = Usuario::where('email', 'jose@fazenda.com')->firstOrFail()->createToken('teste')->plainTextToken;
     }
 
     private function auth(): self
@@ -64,6 +64,29 @@ class VendaHttpTest extends TestCase
         $resposta = $this->auth()->getJson("/api/vendas?fazenda_id={$outraFazenda}");
 
         $resposta->assertStatus(422);
+    }
+
+    public function test_listar_vendas_traz_o_custo_de_cada_animal_e_a_correcao_traz_o_que_ficou(): void
+    {
+        $barato = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 1000, 'status' => 'ativo'])->id;
+        $caro = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 3000, 'status' => 'ativo'])->id;
+
+        $venda = $this->auth()->postJson('/api/vendas', [
+            'fazenda_id' => $this->fazenda, 'animal_ids' => [$barato, $caro], 'valor_bruto' => 5000,
+            'data_venda' => '2026-09-15 10:00:00', 'chave_idempotencia' => 'venda-custos-1',
+        ])->json('venda.id');
+
+        $lista = $this->auth()->getJson("/api/vendas?fazenda_id={$this->fazenda}");
+        $lista->assertOk();
+        $lista->assertJsonPath('vendas.0.custos_por_animal', [(string) $barato => '1000.00', (string) $caro => '3000.00']);
+
+        $this->auth()->postJson("/api/vendas/{$venda}/corrigir", [
+            'novos_animal_ids' => [$caro], 'novo_valor_bruto' => 3500, 'chave_idempotencia' => 'correcao-custos-1',
+        ])->assertOk()->assertJsonPath('venda.cpv', '3000.00');
+
+        $lista = $this->auth()->getJson("/api/vendas?fazenda_id={$this->fazenda}");
+        $lista->assertJsonCount(1, 'vendas');
+        $lista->assertJsonPath('vendas.0.custos_por_animal', [(string) $caro => '3000.00']);
     }
 
     public function test_registrar_venda_sem_token_retorna_401(): void

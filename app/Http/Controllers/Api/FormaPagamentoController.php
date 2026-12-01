@@ -45,6 +45,7 @@ class FormaPagamentoController extends Controller
     public function liquidar(Request $request, int $formaPagamento)
     {
         $dados = $request->validate([
+            'meio' => ['nullable', 'in:dinheiro,especie'],
             'animal_id' => ['nullable', 'integer'],
             'cotacao_arroba' => ['nullable', 'numeric'],
         ]);
@@ -53,7 +54,8 @@ class FormaPagamentoController extends Controller
             $request->user()->id,
             $formaPagamento,
             $dados['animal_id'] ?? null,
-            isset($dados['cotacao_arroba']) ? (float) $dados['cotacao_arroba'] : null
+            isset($dados['cotacao_arroba']) ? (float) $dados['cotacao_arroba'] : null,
+            $dados['meio'] ?? 'dinheiro'
         );
 
         return response()->json([
@@ -66,7 +68,7 @@ class FormaPagamentoController extends Controller
     {
         $dados = $request->validate([
             'nome' => ['nullable', 'string'],
-            'valor' => ['nullable', 'numeric'],
+            'valor' => ['nullable', 'numeric', 'gt:0'],
             'unidade' => ['nullable', 'in:dinheiro,arroba'],
             'vencimento' => ['nullable', 'string'],
         ]);

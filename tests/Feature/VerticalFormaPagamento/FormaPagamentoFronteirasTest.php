@@ -66,7 +66,7 @@ class FormaPagamentoFronteirasTest extends TestCase
         ]);
 
         $this->assertThrows(
-            fn () => app(FormaPagamentoService::class)->liquidar($jose, $forma->id, animalId: $animalDaOutraFazenda->id),
+            fn () => app(FormaPagamentoService::class)->liquidar($jose, $forma->id, animalId: $animalDaOutraFazenda->id, meio: 'especie'),
             DomainException::class
         );
     }

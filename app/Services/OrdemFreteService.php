@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ComissaoPlataforma;
 use App\Models\EventoDominio;
+use App\Models\FormaPagamento;
 use App\Models\Motorista;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\OrdemFrete;
@@ -49,7 +50,7 @@ class OrdemFreteService
         }
     }
 
-    public function contratarDireto(int $usuarioId, int $fazendaId, int $motoristaId, float $valorFrete, string $chaveIdempotencia): array
+    public function contratarDireto(int $usuarioId, int $fazendaId, int $motoristaId, float $valorFrete, string $chaveIdempotencia, string $vencimento): array
     {
         $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
 
@@ -65,7 +66,7 @@ class OrdemFreteService
             return ['reenvio_detectado' => true, 'ordem_frete' => $existente];
         }
 
-        return DB::transaction(function () use ($fazendaId, $motoristaId, $valorFrete, $chaveIdempotencia) {
+        return DB::transaction(function () use ($fazendaId, $motoristaId, $valorFrete, $chaveIdempotencia, $vencimento) {
             // INV-042 — lockForUpdate contra uma reprovação concorrente do
             // mesmo Motorista (mesma defesa já provada desde o Ataque A).
             $motorista = Motorista::where('id', $motoristaId)->lockForUpdate()->first();
@@ -89,7 +90,7 @@ class OrdemFreteService
                 throw $e;
             }
 
-            $this->registrarEfeitosDeAceite($ordem);
+            $this->registrarEfeitosDeAceite($ordem, $vencimento);
 
             return ['reenvio_detectado' => false, 'ordem_frete' => $ordem->fresh()];
         });
@@ -147,13 +148,25 @@ class OrdemFreteService
      * depois que a OrdemFrete já está com motorista_id/valor_frete/status
      * gravados, dentro da mesma transação.
      */
-    public function registrarEfeitosDeAceite(OrdemFrete $ordem): void
+    public function registrarEfeitosDeAceite(OrdemFrete $ordem, string $vencimento): void
     {
-        ObrigacaoFinanceira::create([
+        $obrigacao = ObrigacaoFinanceira::create([
             'fazenda_id' => $ordem->fazenda_id,
             'ordem_frete_id' => $ordem->id,
             'direcao' => 'a_pagar',
             'valor' => $ordem->valor_frete,
+        ]);
+
+        // A4 (decisão de 30/11/2026): a conta a pagar do frete nasce no aceite,
+        // com o vencimento que o produtor informou.
+        FormaPagamento::create([
+            'obrigacao_financeira_id' => $obrigacao->id,
+            'nome' => "Frete #{$ordem->id}",
+            'unidade' => 'dinheiro',
+            'valor' => $ordem->valor_frete,
+            'data' => now(),
+            'vencimento' => $vencimento,
+            'pago_em' => null,
         ]);
 
         $percentual = app(ConfiguracaoPlataformaService::class)->percentualComissaoFrete();
