@@ -15,6 +15,7 @@ use App\Models\Lote;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\Papel;
 use App\Models\Titular;
+use App\Models\Usuario;
 use App\Models\Venda;
 use App\Services\AuthService;
 use App\Services\OutboxService;
@@ -42,7 +43,7 @@ class LiquidarComAnimalTest extends TestCase
         Kyc::create(['titular_id' => $titular->id, 'status' => 'aprovado', 'verificado_em' => now()]);
         $usuario = app(AuthService::class)->registrar('Dono', $email, null, 'senha123');
         Papel::create(['usuario_id' => $usuario->id, 'fazenda_id' => $fazenda->id, 'papel' => 'dono']);
-        $token = $this->postJson('/api/auth/login', ['identificador' => $email, 'senha' => 'senha123'])->json('token');
+        $token = Usuario::where('email', $email)->firstOrFail()->createToken('teste')->plainTextToken;
 
         return [$fazenda->id, $usuario->id, $token];
     }

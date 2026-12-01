@@ -9,6 +9,7 @@ use App\Models\FormaPagamentoHistorico;
 use App\Models\Fornecedor;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\Papel;
+use App\Models\Usuario;
 use App\Services\AuthService;
 use App\Services\FormaPagamentoService;
 use DomainException;
@@ -38,7 +39,7 @@ class EdicaoParcelaTest extends TestCase
         $u = app(AuthService::class)->registrar('José', 'jose@x.com', null, 'senha123');
         $this->usuario = $u->id;
         Papel::create(['usuario_id' => $u->id, 'fazenda_id' => $this->fazenda, 'papel' => 'dono']);
-        $this->token = $this->postJson('/api/auth/login', ['identificador' => 'jose@x.com', 'senha' => 'senha123'])->json('token');
+        $this->token = Usuario::where('email', 'jose@x.com')->firstOrFail()->createToken('teste')->plainTextToken;
     }
 
     private function obrigacao(float $valor): ObrigacaoFinanceira
