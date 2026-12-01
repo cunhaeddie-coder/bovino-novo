@@ -33,9 +33,11 @@ return new class extends Migration
     {
         // Dado derivado da liquidação: remover as colunas não perde nenhum
         // fato (a parcela, a venda/compra e o evento continuam).
+        // No MySQL o índice único sustenta a chave estrangeira: a chave sai primeiro, senão
+        // o dropUnique falha com 1553 (prova T57, spike 007; a suíte em SQLite não pega).
         Schema::table('formas_pagamento', function (Blueprint $table) {
-            $table->dropUnique(['diferenca_de_forma_pagamento_id']);
             $table->dropForeign(['diferenca_de_forma_pagamento_id']);
+            $table->dropUnique(['diferenca_de_forma_pagamento_id']);
             $table->dropColumn(['diferenca_de_forma_pagamento_id', 'valor_troca']);
         });
     }
