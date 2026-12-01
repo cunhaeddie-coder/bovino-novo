@@ -15,7 +15,7 @@ class MotoristaController extends Controller
 {
     public function index()
     {
-        $motoristas = Motorista::where('status', 'aprovado')->with('usuario')->get();
+        $motoristas = Motorista::where('status', 'aprovado')->with('usuario:id,nome')->get(['id', 'usuario_id', 'status']);
 
         return response()->json(['motoristas' => $motoristas]);
     }

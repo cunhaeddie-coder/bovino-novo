@@ -48,7 +48,7 @@ class PropostaFreteService
         });
     }
 
-    public function aceitarProposta(int $usuarioId, int $ordemFreteId, int $propostaId): array
+    public function aceitarProposta(int $usuarioId, int $ordemFreteId, int $propostaId, string $vencimento): array
     {
         $ordemInicial = OrdemFrete::find($ordemFreteId);
         if (! $ordemInicial) {
@@ -57,7 +57,7 @@ class PropostaFreteService
 
         $this->garantirRelacaoComFazenda($usuarioId, $ordemInicial->fazenda_id);
 
-        return DB::transaction(function () use ($ordemFreteId, $propostaId) {
+        return DB::transaction(function () use ($ordemFreteId, $propostaId, $vencimento) {
             // Mesma defesa que protege contra 2 aceites concorrentes ou
             // aceite concorrente com cancelamento (categoria já provada em
             // Marketplace, Ataque O).
@@ -82,7 +82,7 @@ class PropostaFreteService
             $proposta->update(['status' => 'aceita']);
             PropostaFrete::where('ordem_frete_id', $ordemFreteId)->where('id', '!=', $propostaId)->where('status', 'pendente')->update(['status' => 'recusada']);
 
-            app(OrdemFreteService::class)->registrarEfeitosDeAceite($ordem->fresh());
+            app(OrdemFreteService::class)->registrarEfeitosDeAceite($ordem->fresh(), $vencimento);
 
             return ['ordem_frete' => $ordem->fresh(), 'proposta' => $proposta->fresh()];
         });
