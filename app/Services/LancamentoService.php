@@ -89,8 +89,15 @@ class LancamentoService
             return;
         }
 
+        // A Conta Bovino é obtida ANTES da transação da diferença. Sob REPEATABLE
+        // READ, a leitura sem trava dentro de uma transação já aberta usa a foto
+        // da primeira leitura e não enxerga a Conta que outro consumidor acabou
+        // de gravar (ataque CC: 2 Contas). Fora da transação externa, a busca
+        // ou criação (que trava o Titular e relê) sempre vê o dado commitado.
+        $conta = app(ContaService::class)->buscarOuCriarContaBovino($fazenda->titular_id);
+
         try {
-            DB::transaction(function () use ($forma, $fazenda) {
+            DB::transaction(function () use ($forma, $conta) {
                 $tipo = $forma->obrigacaoFinanceira->direcao === 'a_receber' ? 'entrada' : 'saida';
                 $valor = (float) $forma->valor_liquidado_reais;
                 $descricao = $this->descricaoParaObrigacao($forma->obrigacaoFinanceira);
@@ -114,8 +121,6 @@ class LancamentoService
                         $descricao = "Venda #{$versoes->first()->id} corrigida (versão atual #{$versoes->last()->id}): ajuste";
                     }
                 }
-
-                $conta = app(ContaService::class)->buscarOuCriarContaBovino($fazenda->titular_id);
 
                 Lancamento::create([
                     'conta_id' => $conta->id,

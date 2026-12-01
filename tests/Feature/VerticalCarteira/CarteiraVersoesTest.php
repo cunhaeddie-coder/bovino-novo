@@ -3,6 +3,7 @@
 namespace Tests\Feature\VerticalCarteira;
 
 use App\Models\Animal;
+use App\Models\Conta;
 use App\Models\EventoDominio;
 use App\Models\Fazenda;
 use App\Models\Lancamento;
@@ -65,6 +66,21 @@ class CarteiraVersoesTest extends TestCase
         app(OutboxService::class)->processarPendentes();
 
         $this->assertEqualsWithDelta(152.90, $this->saldoDaCarteira(), 0.001);
+    }
+
+    public function test_primeira_venda_de_um_titular_cria_uma_so_conta_bovino_mesmo_reprocessando(): void
+    {
+        $eventos = $this->venderECorrigirDuasVezes();
+        $outbox = app(OutboxService::class);
+
+        // Regressão do ataque CC: a Conta Bovino nasce uma vez só, antes da
+        // transação da diferença (em MySQL a corrida é a prova da T28).
+        foreach (array_merge($eventos, $eventos) as $evento) {
+            $outbox->processar($evento->fresh());
+        }
+
+        $this->assertSame(1, Conta::where('tipo', 'bovino')->count());
+        $this->assertSame(1, Lancamento::distinct('conta_id')->count('conta_id'));
     }
 
     /** @return EventoDominio[] os eventos de pagamento das três versões, na ordem das versões */
