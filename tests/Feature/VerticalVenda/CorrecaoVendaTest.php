@@ -175,7 +175,7 @@ class CorrecaoVendaTest extends TestCase
     {
         $usuario = app(AuthService::class)->registrar('Maria', 'maria@fazenda.com', null, 'senha123');
         Papel::create(['usuario_id' => $usuario->id, 'fazenda_id' => $this->fazenda, 'papel' => 'gerente']);
-        $token = $this->postJson('/api/auth/login', ['identificador' => 'maria@fazenda.com', 'senha' => 'senha123'])->json('token');
+        $token = Usuario::where('email', 'maria@fazenda.com')->firstOrFail()->createToken('teste')->plainTextToken;
         $original = $this->venderOsCinco();
 
         $resposta = $this->withHeader('Authorization', "Bearer {$token}")->postJson("/api/vendas/{$original->id}/corrigir", [

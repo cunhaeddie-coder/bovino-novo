@@ -15,3 +15,7 @@ Artisan::command('inspire', function () {
 // homologação (Inversão, 26/10/2026). withoutOverlapping: uma varredura
 // lenta não se sobrepõe à seguinte.
 Schedule::command('eventos:processar')->everyMinute()->withoutOverlapping();
+
+// DA11 (A12): tokens do Sanctum já emitidos vencem em 7 dias
+// (sanctum.expiration); a limpeza diária apaga as linhas vencidas.
+Schedule::command('sanctum:prune-expired --hours=24')->daily();

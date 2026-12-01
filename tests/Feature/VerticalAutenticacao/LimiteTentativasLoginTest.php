@@ -23,7 +23,7 @@ class LimiteTentativasLoginTest extends TestCase
 
     private function tentar(string $identificador, string $senha = 'errada')
     {
-        return $this->postJson('/api/auth/login', ['identificador' => $identificador, 'senha' => $senha]);
+        return $this->withHeader('Origin', 'https://homolog.bovino.agr.br')->postJson('/api/auth/login', ['identificador' => $identificador, 'senha' => $senha]);
     }
 
     public function test_sexta_tentativa_no_mesmo_minuto_recebe_429_com_mensagem(): void

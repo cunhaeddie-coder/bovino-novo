@@ -49,7 +49,7 @@ class CriarFazendaComandoTest extends TestCase
         app(AuthService::class)->registrar('José', 'jose@fazenda.com', null, 'senha123');
         $this->artisan('fazenda:criar', ['identificador' => 'jose@fazenda.com', 'nome' => 'Fazenda Alegria']);
 
-        $this->postJson('/api/auth/login', ['identificador' => 'jose@fazenda.com', 'senha' => 'senha123'])
+        $this->withHeader('Origin', 'https://homolog.bovino.agr.br')->postJson('/api/auth/login', ['identificador' => 'jose@fazenda.com', 'senha' => 'senha123'])
             ->assertStatus(200)
             ->assertJsonPath('usuario.papeis.0.fazenda.nome', 'Fazenda Alegria');
     }

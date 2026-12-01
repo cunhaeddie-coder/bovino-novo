@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\SessaoComPrazoAbsoluto;
 use App\Services\AuthService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 
 /**
  * Thin wrapper — nenhuma regra de domínio aqui (SCHEMA-CONTRATO-
@@ -35,17 +37,36 @@ class AuthController extends Controller
             'senha' => ['required', 'string'],
         ]);
 
-        $resultado = $this->auth->login($dados['identificador'], $dados['senha']);
+        $usuario = $this->auth->login($dados['identificador'], $dados['senha']);
 
-        return response()->json([
-            'usuario' => $resultado['usuario']->load('papeis.fazenda'),
-            'token' => $resultado['token'],
-        ]);
+        // DA11 (A12): sem token. A chave de acesso é o cookie de sessão
+        // httpOnly; só o endereço do site (SANCTUM_STATEFUL_DOMAINS) tem sessão.
+        if (! $request->hasSession()) {
+            return response()->json(['mensagem' => 'Origem não autorizada para abrir sessão.'], 403);
+        }
+
+        Auth::guard('web')->login($usuario);
+        $request->session()->regenerate();
+        $request->session()->put(SessaoComPrazoAbsoluto::CHAVE, now()->timestamp);
+
+        return response()->json(['usuario' => $usuario->load('papeis.fazenda')]);
+    }
+
+    /** Só planta o cookie XSRF-TOKEN (o middleware do Sanctum faz isso); o site chama antes do login. */
+    public function csrf()
+    {
+        return response()->noContent();
     }
 
     public function logout(Request $request)
     {
         $this->auth->logout($request->user());
+
+        if ($request->hasSession()) {
+            Auth::guard('web')->logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+        }
 
         return response()->json(['sucesso' => true]);
     }

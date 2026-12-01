@@ -31,6 +31,8 @@ class AutenticacaoDominioTest extends TestCase
         $usuario = $this->auth->registrar('José', 'jose@fazenda.com', null, 'senha123');
 
         $this->assertSame('José', $usuario->nome);
+        $this->assertSame(0, $usuario->tokens()->count());
+        $this->assertSame(0, $usuario->tokens()->count());
         $this->assertNotSame('senha123', $usuario->senha);
         $this->assertTrue(password_verify('senha123', $usuario->senha));
     }
@@ -56,23 +58,23 @@ class AutenticacaoDominioTest extends TestCase
         $this->auth->registrar('Outro', 'jose@fazenda.com', null, 'outrasenha');
     }
 
-    public function test_login_com_email_e_senha_correta_emite_token_real(): void
+    public function test_login_com_email_e_senha_correta_devolve_o_usuario_sem_token(): void
     {
         $this->auth->registrar('José', 'jose@fazenda.com', null, 'senha123');
 
-        $resultado = $this->auth->login('jose@fazenda.com', 'senha123');
+        $usuario = $this->auth->login('jose@fazenda.com', 'senha123');
 
-        $this->assertSame('José', $resultado['usuario']->nome);
-        $this->assertNotEmpty($resultado['token']);
+        $this->assertSame('José', $usuario->nome);
+        $this->assertSame(0, $usuario->tokens()->count());
     }
 
     public function test_login_com_celular_detecta_identificador_sem_arroba(): void
     {
         $this->auth->registrar('José', null, '69999999999', 'senha123');
 
-        $resultado = $this->auth->login('69999999999', 'senha123');
+        $usuario = $this->auth->login('69999999999', 'senha123');
 
-        $this->assertSame('José', $resultado['usuario']->nome);
+        $this->assertSame('José', $usuario->nome);
     }
 
     public function test_login_com_senha_errada_e_recusado_com_mensagem_generica(): void
@@ -94,10 +96,9 @@ class AutenticacaoDominioTest extends TestCase
     public function test_logout_revoga_o_token_atual(): void
     {
         $this->auth->registrar('José', 'jose@fazenda.com', null, 'senha123');
-        $resultado = $this->auth->login('jose@fazenda.com', 'senha123');
-        $usuario = $resultado['usuario'];
+        $usuario = $this->auth->login('jose@fazenda.com', 'senha123');
 
-        $tokenId = explode('|', $resultado['token'])[0];
+        $tokenId = $usuario->createToken('teste')->accessToken->id;
         $this->assertNotNull(PersonalAccessToken::find($tokenId));
 
         // Simula a requisição autenticada carregando o token atual, mesmo
