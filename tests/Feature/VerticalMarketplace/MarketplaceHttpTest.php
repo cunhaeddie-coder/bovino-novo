@@ -78,6 +78,7 @@ class MarketplaceHttpTest extends TestCase
             'fazenda_id' => $this->fazendaVendedora,
             'preco_total' => 1200,
             'animal_ids' => [$animal->id],
+            'chave_idempotencia' => 'anuncio-'.$animal->id,
         ]);
         $resposta->assertStatus(201);
 

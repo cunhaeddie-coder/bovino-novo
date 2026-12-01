@@ -1,0 +1,5 @@
+#!/bin/bash
+# mysqldump falso. MYSQLDUMP_FALHA=1 simula erro.
+echo "mysqldump $*" >> "${LOG_FALSOS:-/dev/null}"
+[ "${MYSQLDUMP_FALHA:-0}" = "1" ] && exit 1
+echo "-- dump falso"

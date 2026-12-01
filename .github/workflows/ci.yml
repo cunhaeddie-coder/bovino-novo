@@ -30,3 +30,12 @@ jobs:
 
       - name: Testes (PHPUnit)
         run: php artisan test
+
+  deploy-script:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Testar deploy/atualizar.sh com comandos falsos
+        run: bash deploy/testes/testar-atualizar.sh

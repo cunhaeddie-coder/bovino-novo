@@ -178,6 +178,9 @@ class ProvasTransversaisTest extends TestCase
         $negociacao = $negociacoes->propor($compradora, $anuncio->id, $fazendaCompradora, 4500, 'proposta')['negociacao'];
         $negociacoes->aceitar($vendedor, $negociacao->id);
 
+        // §11 — a venda só nasce na 2ª confirmação.
+        $negociacoes->confirmarComprador($compradora, $negociacao->id);
+
         return $negociacoes->confirmarVendedor($vendedor, $negociacao->id)['venda']->id;
     }
 
