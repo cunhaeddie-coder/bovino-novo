@@ -116,8 +116,14 @@ class VendaService
                 // custo_aquisicao próprio) não passa pela derivação de agregado: seu
                 // custo já É o CPV dele, direto, nunca dividido de um lote que não existe.
                 $cpv = 0.0;
+                // DA2 — o custo de cada animal fica gravado na venda
+                // (venda_animal.custo): é ele que a correção usa depois.
+                $custosPorAnimal = [];
 
                 $semLote = $animais->whereNull('lote_id');
+                foreach ($semLote as $animal) {
+                    $custosPorAnimal[$animal->id] = round((float) $animal->custo_aquisicao, 2);
+                }
                 if ($semLote->isNotEmpty()) {
                     $cpv += round((float) $semLote->sum('custo_aquisicao'), 2);
                 }
@@ -128,6 +134,17 @@ class VendaService
                     $custoUnitario = $lote->custo_aquisicao / $lote->qtd_animais;
                     $cpvLote = round($custoUnitario * $qtdSaida, 2);
                     $cpv += $cpvLote;
+
+                    // O último animal do lote absorve o centavo: a soma dos
+                    // custos gravados bate com o CPV daquele lote.
+                    $custoBase = round($cpvLote / $qtdSaida, 2);
+                    $ultimo = $doLote->last()->id;
+                    foreach ($doLote as $animal) {
+                        $custosPorAnimal[$animal->id] = $animal->id === $ultimo
+                            ? round($cpvLote - $custoBase * ($qtdSaida - 1), 2)
+                            : $custoBase;
+                    }
+
                     $lote->update([
                         'qtd_animais' => $lote->qtd_animais - $qtdSaida,
                         'custo_aquisicao' => $lote->custo_aquisicao - $cpvLote,
@@ -167,7 +184,9 @@ class VendaService
                 // pré-requisito pra consultar Venda pelo lado do Animal (cotações
                 // por raça/estado). Acompanha o que este método já decidiu, nunca
                 // reabre nenhuma checagem nova.
-                $venda->animais()->attach($idsVendidos);
+                $venda->animais()->attach(
+                    collect($idsVendidos)->mapWithKeys(fn (int $id) => [$id => ['custo' => $custosPorAnimal[$id]]])->all()
+                );
 
                 // SCHEMA-CONTRATO-FORMA-PAGAMENTO.md §3, Opção A — Venda
                 // nunca gerou nenhuma Obrigação Financeira antes desta
@@ -273,7 +292,18 @@ class VendaService
                 Venda::whereKey($versao->id)->lockForUpdate()->first();
                 $this->garantirVersaoAtual($versao);
 
-                $custoUnitarioOriginal = $versao->cpv / count($idsDaVersao);
+                // DA2 — o custo de cada animal gravado na versão que está
+                // sendo corrigida; nunca a média da venda.
+                $custosDaVersao = DB::table('venda_animal')
+                    ->where('venda_id', $versao->id)
+                    ->pluck('custo', 'animal_id')
+                    ->map(fn ($c) => $c === null ? null : round((float) $c, 2))
+                    ->all();
+                foreach ($idsDaVersao as $idDaVersao) {
+                    if (($custosDaVersao[$idDaVersao] ?? null) === null) {
+                        throw new DomainException("Venda #{$versao->id} sem o custo gravado do animal {$idDaVersao}: a correção não pode calcular o CPV.");
+                    }
+                }
 
                 if ($idsQueSaem) {
                     // bovino-lab/spikes/007-concorrencia-real-mysql/run_correcao.php,
@@ -296,14 +326,14 @@ class VendaService
                         if ($lote) {
                             $lote->update([
                                 'qtd_animais' => $lote->qtd_animais + 1,
-                                'custo_aquisicao' => $lote->custo_aquisicao + round($custoUnitarioOriginal, 2),
+                                'custo_aquisicao' => $lote->custo_aquisicao + $custosDaVersao[$animal->id],
                             ]);
                         }
                     }
                 }
 
                 [$deducaoFiscal, $ehPremissa, $taxaAplicada] = $this->calcularDeducaoFiscal($fazendaId, $novoValorBruto);
-                $novoCpv = round($custoUnitarioOriginal * count($novosAnimalIds), 2);
+                $novoCpv = round(array_sum(array_map(fn (int $id) => $custosDaVersao[$id], $novosAnimalIds)), 2);
                 $novaReceitaLiquida = round($novoValorBruto - $novoCpv - $deducaoFiscal, 2);
 
                 // V1 (28/10/2026) — a correção conserta o registro de uma
@@ -340,7 +370,9 @@ class VendaService
                 // venda_animal, igual a registrar(). Sem isso, a query de
                 // cotações (que passa a ignorar o original já corrigido) ficaria
                 // sem nenhuma linha pra esta venda.
-                $correcao->animais()->attach($novosAnimalIds);
+                $correcao->animais()->attach(
+                    collect($novosAnimalIds)->mapWithKeys(fn (int $id) => [$id => ['custo' => $custosDaVersao[$id]]])->all()
+                );
 
                 // Mesmo padrão de registrar() — a correção é um novo fato
                 // (venda imutável, INV-026), então ganha sua própria
