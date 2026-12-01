@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Usuario;
 use App\Models\Venda;
+use App\Services\DetalheNegocioService;
 use App\Services\VendaService;
 use DomainException;
 use Illuminate\Http\Request;
@@ -17,7 +18,7 @@ use Illuminate\Support\Facades\DB;
  */
 class VendaController extends Controller
 {
-    public function __construct(private readonly VendaService $vendas) {}
+    public function __construct(private readonly VendaService $vendas, private readonly DetalheNegocioService $detalhes) {}
 
     public function index(Request $request)
     {
@@ -46,7 +47,23 @@ class VendaController extends Controller
                 ->all())
         ));
 
+        // T44 — canal e comprador de cada venda, calculados em lote.
+        $canais = $this->detalhes->canaisDasVendasDaLista((int) $dados['fazenda_id'], $vendas);
+        $vendas->each(function (Venda $v) use ($canais) {
+            $v->setAttribute('canal', $canais[$v->id]['canal']);
+            $v->setAttribute('comprador', $canais[$v->id]['comprador']);
+        });
+
         return response()->json(['vendas' => $vendas]);
+    }
+
+    public function show(Request $request, int $venda)
+    {
+        $dados = $request->validate(['fazenda_id' => ['required', 'integer']]);
+
+        return response()->json([
+            'venda' => $this->detalhes->venda($request->user()->id, (int) $dados['fazenda_id'], $venda),
+        ]);
     }
 
     public function store(Request $request)
