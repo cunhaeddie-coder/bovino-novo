@@ -100,7 +100,11 @@ class LancamentoService
             DB::transaction(function () use ($forma, $conta) {
                 $tipo = $forma->obrigacaoFinanceira->direcao === 'a_receber' ? 'entrada' : 'saida';
                 $valor = (float) $forma->valor_liquidado_reais;
-                $descricao = $this->descricaoParaObrigacao($forma->obrigacaoFinanceira);
+                // DA29 (1d) — a diferença de uma troca se descreve pelo nome
+                // ("Diferença da troca: Frete #7"), para a Carteira dizer o que é.
+                $descricao = $forma->diferenca_de_forma_pagamento_id !== null
+                    ? $forma->nome
+                    : $this->descricaoParaObrigacao($forma->obrigacaoFinanceira);
 
                 // V1 (28/10/2026) — venda corrigida vale uma vez só: o lançamento
                 // leva a Carteira até o valor da versão atual, descontando o que

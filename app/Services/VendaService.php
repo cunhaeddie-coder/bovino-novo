@@ -10,6 +10,7 @@ use App\Models\ObrigacaoFinanceira;
 use App\Models\ResponsavelFiscal;
 use App\Models\Usuario;
 use App\Models\Venda;
+use App\Services\Concerns\DeclaraParcelas;
 use App\Services\Concerns\RegistraEventoDominio;
 use Carbon\Carbon;
 use DomainException;
@@ -28,6 +29,7 @@ use Illuminate\Support\Facades\DB;
  */
 class VendaService
 {
+    use DeclaraParcelas;
     use RegistraEventoDominio;
 
     public function buscar(int $usuarioId, int $vendaId): ?Venda
@@ -49,7 +51,7 @@ class VendaService
     // hora REAIS do fato (declarada pelo chamador, nunca inferida de now()
     // sozinho), distinta de created_at (prova de sistema). Formato
     // 'Y-m-d H:i:s' — mesma disciplina de $dataCompra em CompraService.
-    public function registrar(int $usuarioId, int $fazendaId, array $animalIds, float $valorBruto, string $dataVenda, string $chaveIdempotencia): array
+    public function registrar(int $usuarioId, int $fazendaId, array $animalIds, float $valorBruto, string $dataVenda, string $chaveIdempotencia, ?array $parcelas = null): array
     {
         $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
 
@@ -67,6 +69,12 @@ class VendaService
             throw new DomainException("Venda exige valor maior que zero (recebido: {$valorBruto}).");
         }
 
+        // DA27 (1d) — parcelas declaradas: soma igual ao total, conferida antes
+        // de gravar qualquer coisa. null = o "à vista" de sempre.
+        if ($parcelas !== null) {
+            $this->validarParcelasDeclaradas($parcelas, $valorBruto);
+        }
+
         // chave_idempotencia é escopada por Fazenda (revisão adversarial,
         // 26/08/2026) — uma colisão de chave com OUTRA Fazenda nunca pode
         // devolver a Venda de outra Fazenda (isso seria vazamento via INV-029).
@@ -75,7 +83,7 @@ class VendaService
         }
 
         try {
-            return DB::transaction(function () use ($fazendaId, $animalIds, $valorBruto, $dataVenda, $chaveIdempotencia) {
+            return DB::transaction(function () use ($fazendaId, $animalIds, $valorBruto, $dataVenda, $chaveIdempotencia, $parcelas) {
                 $animais = Animal::where('fazenda_id', $fazendaId)
                     ->whereIn('id', $animalIds)
                     ->where('status', 'ativo')
@@ -202,7 +210,11 @@ class VendaService
                     'valor' => $valorBruto,
                 ]);
 
-                $this->criarFormaPagamentoAVista($obrigacao, $valorBruto, $diaDaVenda);
+                if ($parcelas === null) {
+                    $this->criarFormaPagamentoAVista($obrigacao, $valorBruto, $diaDaVenda);
+                } else {
+                    $this->criarParcelasDeclaradas($obrigacao, $parcelas, $diaDaVenda);
+                }
 
                 $this->registrarEvento('venda_concluida', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'venda_concluida', 'venda_id' => $venda->id, 'fazenda_id' => $fazendaId,
@@ -265,6 +277,8 @@ class VendaService
         if ($existente = Venda::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->first()) {
             return ['reenvio_detectado' => true, 'venda' => $existente, 'correcao' => $existente];
         }
+
+        $this->recusarCorrecaoDeVendaDeTroca($versao);
 
         if ($novoValorBruto <= 0) {
             throw new DomainException("Correção de venda exige valor maior que zero (recebido: {$novoValorBruto}).");
@@ -417,6 +431,40 @@ class VendaService
             }
             throw $e;
         }
+    }
+
+    /**
+     * DA30 (1d, 01/12/2026) — a venda que nasceu de pagamento com animal não se
+     * corrige: a troca é definitiva como qualquer liquidação. Corrigir só a
+     * venda desligaria o valor dela do valor da troca e da diferença já
+     * criada, e a Carteira lançaria como recebido o que não entrou. A regra é
+     * a da DA19 (a mesma do DetalheNegocioService): a chave da RAIZ da cadeia
+     * é forma-pagamento-<id>:especie E a parcela <id> é da mesma fazenda, foi
+     * paga em espécie e o animal dela está na venda. A venda direta enviada
+     * à mão com essa chave (parcela paga em dinheiro) continua corrigível.
+     * Mudar uma regra é mudar a outra.
+     */
+    private function recusarCorrecaoDeVendaDeTroca(Venda $versao): void
+    {
+        $raiz = $versao;
+        while ($raiz->venda_original_id !== null) {
+            $raiz = Venda::findOrFail($raiz->venda_original_id);
+        }
+
+        if (! preg_match('/^forma-pagamento-(\d+):especie$/', (string) $raiz->chave_idempotencia, $achado)) {
+            return;
+        }
+
+        $parcela = FormaPagamento::with('obrigacaoFinanceira')->find((int) $achado[1]);
+        if ($parcela === null
+            || $parcela->obrigacaoFinanceira->fazenda_id !== $raiz->fazenda_id
+            || $parcela->meio_liquidacao !== 'especie'
+            || $parcela->animal_id === null
+            || ! in_array($parcela->animal_id, $raiz->animal_ids, true)) {
+            return;
+        }
+
+        throw new DomainException("A venda #{$versao->id} é o animal entregue em pagamento de '{$parcela->nome}' e não se corrige: a troca é definitiva, como qualquer liquidação.");
     }
 
     // V2 (28/10/2026) — só a versão atual de uma venda pode ser corrigida;

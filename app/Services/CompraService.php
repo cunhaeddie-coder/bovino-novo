@@ -9,7 +9,9 @@ use App\Models\FormaPagamento;
 use App\Models\Fornecedor;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\Usuario;
+use App\Services\Concerns\DeclaraParcelas;
 use App\Services\Concerns\RegistraEventoDominio;
+use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -23,6 +25,7 @@ use Illuminate\Support\Facades\DB;
  */
 class CompraService
 {
+    use DeclaraParcelas;
     use RegistraEventoDominio;
 
     public function buscar(int $usuarioId, int $compraId): ?Compra
@@ -46,7 +49,7 @@ class CompraService
      *                                     nenhum outro atributo biológico
      *                                     entra no corte mínimo de Compra).
      */
-    public function registrar(int $usuarioId, int $fazendaId, int $fornecedorId, array $valoresPorAnimal, string $dataCompra, string $chaveIdempotencia): array
+    public function registrar(int $usuarioId, int $fazendaId, int $fornecedorId, array $valoresPorAnimal, string $dataCompra, string $chaveIdempotencia, ?array $parcelas = null): array
     {
         $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
 
@@ -78,6 +81,12 @@ class CompraService
             }
         }
 
+        // DA27 (1d) — parcelas declaradas: soma igual ao total, conferida antes
+        // de gravar qualquer coisa. null = o "à vista" de sempre.
+        if ($parcelas !== null) {
+            $this->validarParcelasDeclaradas($parcelas, round(array_sum($valoresPorAnimal), 2));
+        }
+
         // Revisão de fronteira (27/08/2026) — achado real: sem esta checagem,
         // um fornecedor_id inexistente violava a FK em compras.fornecedor_id
         // dentro da transação, e violacaoDeUnicidade() confundia isso com
@@ -90,7 +99,7 @@ class CompraService
         }
 
         try {
-            return DB::transaction(function () use ($fazendaId, $fornecedorId, $valoresPorAnimal, $dataCompra, $chaveIdempotencia) {
+            return DB::transaction(function () use ($fazendaId, $fornecedorId, $valoresPorAnimal, $dataCompra, $chaveIdempotencia, $parcelas) {
                 $valorTotal = round(array_sum($valoresPorAnimal), 2);
 
                 [$deducaoFiscal, $ehPremissa] = $this->calcularDeducaoFiscal($fazendaId, $valorTotal);
@@ -141,7 +150,11 @@ class CompraService
                     'valor' => $valorTotal,
                 ]);
 
-                $this->criarFormaPagamentoAVista($obrigacao, $valorTotal, $dataCompra);
+                if ($parcelas === null) {
+                    $this->criarFormaPagamentoAVista($obrigacao, $valorTotal, $dataCompra);
+                } else {
+                    $this->criarParcelasDeclaradas($obrigacao, $parcelas, Carbon::parse($dataCompra)->toDateString());
+                }
 
                 $this->registrarEvento('compra_concluida', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'compra_concluida', 'compra_id' => $compra->id, 'fazenda_id' => $fazendaId,

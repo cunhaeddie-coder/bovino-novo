@@ -48,6 +48,11 @@ class FormaPagamentoController extends Controller
             'meio' => ['nullable', 'in:dinheiro,especie'],
             'animal_id' => ['nullable', 'integer'],
             'cotacao_arroba' => ['nullable', 'numeric'],
+            // 1d (DA25) — a conferência de regra (valor positivo com 2 casas, acerto,
+            // vencimento) mora no serviço, que responde com a mensagem.
+            'valor_animal' => ['nullable', 'numeric'],
+            'acerto_diferenca' => ['nullable', 'string'],
+            'vencimento_diferenca' => ['nullable', 'string'],
         ]);
 
         $resultado = $this->formasPagamento->liquidar(
@@ -55,12 +60,16 @@ class FormaPagamentoController extends Controller
             $formaPagamento,
             $dados['animal_id'] ?? null,
             isset($dados['cotacao_arroba']) ? (float) $dados['cotacao_arroba'] : null,
-            $dados['meio'] ?? 'dinheiro'
+            $dados['meio'] ?? 'dinheiro',
+            isset($dados['valor_animal']) ? (float) $dados['valor_animal'] : null,
+            $dados['acerto_diferenca'] ?? null,
+            $dados['vencimento_diferenca'] ?? null
         );
 
         return response()->json([
             'ja_liquidada' => $resultado['ja_liquidada'],
             'forma_pagamento' => $resultado['forma_pagamento'],
+            'troca' => $resultado['troca'],
         ]);
     }
 

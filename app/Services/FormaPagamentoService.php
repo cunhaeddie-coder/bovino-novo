@@ -2,12 +2,15 @@
 
 namespace App\Services;
 
+use App\Models\Compra;
 use App\Models\FormaPagamento;
 use App\Models\FormaPagamentoHistorico;
 use App\Models\Fornecedor;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\Usuario;
+use App\Models\Venda;
 use App\Services\Concerns\RegistraEventoDominio;
+use DateTimeImmutable;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -27,20 +30,37 @@ class FormaPagamentoService
      * paga escolhe": $meio é 'dinheiro' (padrão, o que a tela de hoje manda)
      * ou 'especie'.
      *  - a_pagar + especie: a Fazenda ENTREGA o animal; ele sai do rebanho
-     *    como uma Venda pelo valor da parcela (VendaService: custo, fiscal,
+     *    como uma Venda pelo valor da troca (VendaService: custo, fiscal,
      *    lote, venda_animal).
      *  - a_receber + especie: a Fazenda RECEBE um animal; ele entra como uma
-     *    Compra, com o fornecedor genérico (CompraService), custo = valor.
+     *    Compra, com o fornecedor genérico (CompraService), custo = valor da
+     *    troca.
+     * Etapa 1d (DA24 a DA29, 01/12/2026): o valor do animal na troca (V) pode
+     * diferir do valor da parcela em reais (X). Sem $valorAnimal, V = X (o
+     * comportamento da 1b). D = V - X; D diferente de zero pede o acerto
+     * ('dinheiro' agora, ou 'aberto' com vencimento): V maior, a diferença é
+     * parcela da conta da venda/compra do animal; V menor, a parcela é
+     * dividida e o resto nasce na mesma conta.
      * Idempotente: liquidar uma parcela já paga não reprocessa nem lança erro.
+     *
+     * @return array{ja_liquidada: bool, forma_pagamento: FormaPagamento, troca: ?array}
      */
-    public function liquidar(int $usuarioId, int $formaPagamentoId, ?int $animalId = null, ?float $cotacaoArroba = null, string $meio = 'dinheiro'): array
-    {
+    public function liquidar(
+        int $usuarioId,
+        int $formaPagamentoId,
+        ?int $animalId = null,
+        ?float $cotacaoArroba = null,
+        string $meio = 'dinheiro',
+        ?float $valorAnimal = null,
+        ?string $acertoDiferenca = null,
+        ?string $vencimentoDiferenca = null,
+    ): array {
         $forma = FormaPagamento::with('obrigacaoFinanceira')->findOrFail($formaPagamentoId);
         $fazendaId = $forma->obrigacaoFinanceira->fazenda_id;
         $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
 
         if ($forma->pago_em !== null) {
-            return ['ja_liquidada' => true, 'forma_pagamento' => $forma];
+            return $this->jaLiquidada($forma, $fazendaId);
         }
 
         $direcao = $forma->obrigacaoFinanceira->direcao;
@@ -62,91 +82,265 @@ class FormaPagamentoService
         if ($meio === 'especie' && $direcao === 'a_pagar' && $animalId === null) {
             throw new DomainException('Liquidação em espécie de conta a pagar exige animalId.');
         }
+        $this->validarCamposDaTroca($meio, $valorAnimal, $acertoDiferenca, $vencimentoDiferenca);
 
         // O fornecedor genérico é obtido ANTES de abrir a transação: dentro
         // dela, a releitura após a colisão da UNIQUE veria a foto antiga do
         // MySQL (defeito do Ataque CC de 07/09).
         $fornecedorGenerico = ($meio === 'especie' && $direcao === 'a_receber') ? Fornecedor::genericoDeAnimalRecebido() : null;
 
-        return DB::transaction(function () use ($forma, $usuarioId, $fazendaId, $direcao, $animalId, $cotacaoArroba, $meio, $fornecedorGenerico) {
-            // lockForUpdate re-checa pago_em sob concorrência real — duas
-            // liquidações concorrentes da mesma Forma de Pagamento nunca
-            // processam a mesma liquidação duas vezes. A liquidação trava só
-            // a parcela (e o animal e o lote, pela venda), nunca a obrigação.
+        return DB::transaction(function () use ($forma, $usuarioId, $fazendaId, $direcao, $animalId, $cotacaoArroba, $meio, $fornecedorGenerico, $valorAnimal, $acertoDiferenca, $vencimentoDiferenca) {
+            // DA28 — ordem das travas: obrigação, depois parcela (a de
+            // editar()). A liquidação pode dividir a parcela e criar outra na
+            // mesma conta, o que é uma edição da conta; com a ordem contrária
+            // entraria em impasse com editar() da mesma parcela. Dentro da
+            // trava, pago_em é relido: duas liquidações da mesma parcela nunca
+            // processam duas vezes (a 1ª que pega a trava vence).
+            ObrigacaoFinanceira::where('id', $forma->obrigacao_financeira_id)->lockForUpdate()->firstOrFail();
             $forma = FormaPagamento::where('id', $forma->id)->lockForUpdate()->firstOrFail();
             if ($forma->pago_em !== null) {
-                return ['ja_liquidada' => true, 'forma_pagamento' => $forma];
+                return $this->jaLiquidada($forma, $fazendaId);
             }
 
             $hoje = now()->toDateString();
-            $valorLiquidadoReais = $forma->unidade === 'arroba'
+            $valorEmReais = $forma->unidade === 'arroba'
                 ? round((float) $forma->valor * $cotacaoArroba, 2)
                 : (float) $forma->valor;
 
             $dados = [
                 'pago_em' => $hoje,
                 'meio_liquidacao' => $meio,
-                'valor_liquidado_reais' => $valorLiquidadoReais,
+                'valor_liquidado_reais' => $valorEmReais,
             ];
             if ($forma->unidade === 'arroba') {
                 $dados['cotacao_arroba_na_liquidacao'] = $cotacaoArroba;
             }
+
+            $payload = [
+                'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $forma->id,
+                'obrigacao_financeira_id' => $forma->obrigacao_financeira_id, 'fazenda_id' => $fazendaId,
+                'meio' => $meio,
+            ];
+
             if ($meio === 'especie') {
-                $dados['animal_id'] = $direcao === 'a_pagar'
-                    ? $this->entregarAnimal($usuarioId, $forma, $fazendaId, $animalId, $valorLiquidadoReais)
-                    : $this->receberAnimal($usuarioId, $forma, $fazendaId, $fornecedorGenerico, $valorLiquidadoReais, $hoje);
+                $x = $valorEmReais;
+                $v = $valorAnimal ?? $x;
+                $diferenca = round($v - $x, 2);
+                $this->validarAcertoDaDiferenca($diferenca, $x, $v, $acertoDiferenca, $vencimentoDiferenca);
+                $quitado = min($x, $v);
+
+                $dados['valor_liquidado_reais'] = $quitado;
+                $dados['valor_troca'] = $v;
+                $nomeDaTroca = "Troca: {$forma->nome}";
+                $nomeDaDiferenca = "Diferença da troca: {$forma->nome}";
+                $acertadaAgora = $acertoDiferenca === 'dinheiro';
+
+                // A parcela da diferença, onde ela mora: V maior, na conta da
+                // venda/compra do animal; V menor, na conta da própria parcela.
+                $parcelasDoNegocio = [['nome' => $nomeDaTroca, 'valor' => $quitado, 'vencimento' => $hoje, 'pago' => true]];
+                if ($diferenca > 0) {
+                    $parcelasDoNegocio[] = [
+                        'nome' => $nomeDaDiferenca, 'valor' => $diferenca, 'pago' => $acertadaAgora,
+                        'vencimento' => $acertadaAgora ? $hoje : $vencimentoDiferenca,
+                        'meio' => $acertadaAgora ? 'dinheiro' : null, 'diferenca_de_forma_pagamento_id' => $forma->id,
+                    ];
+                }
+
+                if ($direcao === 'a_pagar') {
+                    $venda = $this->entregarAnimal($usuarioId, $forma, $fazendaId, $animalId, $v, $parcelasDoNegocio);
+                    $dados['animal_id'] = $animalId;
+                    $payload['venda_id'] = $venda->id;
+                    $direcaoDaDiferencaNoNegocio = 'a_receber';
+                } else {
+                    $compra = $this->receberAnimal($usuarioId, $forma, $fazendaId, $fornecedorGenerico, $v, $hoje, $parcelasDoNegocio);
+                    $dados['animal_id'] = $compra['animais'][0]->id;
+                    $payload['compra_id'] = $compra['compra']->id;
+                    $direcaoDaDiferencaNoNegocio = 'a_pagar';
+                }
+
+                if ($diferenca < 0) {
+                    // O animal vale menos: a parcela é dividida. Ela mantém o
+                    // id (é ela que o animal quita); o histórico guarda o
+                    // valor de antes, com quem liquidou.
+                    FormaPagamentoHistorico::create([
+                        'forma_pagamento_id' => $forma->id, 'nome' => $forma->nome, 'valor' => $forma->valor,
+                        'unidade' => $forma->unidade, 'vencimento' => $forma->vencimento,
+                        'alterado_em' => now(), 'alterado_por' => $usuarioId,
+                    ]);
+                    $dados['unidade'] = 'dinheiro';
+                    $dados['valor'] = $v;
+
+                    $resto = FormaPagamento::create([
+                        'obrigacao_financeira_id' => $forma->obrigacao_financeira_id,
+                        'nome' => $nomeDaDiferenca, 'unidade' => 'dinheiro', 'valor' => abs($diferenca),
+                        'data' => $hoje, 'vencimento' => $acertadaAgora ? $hoje : $vencimentoDiferenca,
+                        'pago_em' => $acertadaAgora ? $hoje : null,
+                        'meio_liquidacao' => $acertadaAgora ? 'dinheiro' : null,
+                        'valor_liquidado_reais' => $acertadaAgora ? abs($diferenca) : null,
+                        'diferenca_de_forma_pagamento_id' => $forma->id,
+                    ]);
+                    if ($acertadaAgora) {
+                        $this->registrarEvento('forma_pagamento_liquidada', $fazendaId, "forma-pagamento-{$resto->id}", [
+                            'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $resto->id,
+                            'obrigacao_financeira_id' => $resto->obrigacao_financeira_id, 'fazenda_id' => $fazendaId,
+                        ]);
+                    }
+                    $direcaoDaDiferenca = $direcao;
+                } else {
+                    $resto = FormaPagamento::where('diferenca_de_forma_pagamento_id', $forma->id)->first();
+                    $direcaoDaDiferenca = $direcaoDaDiferencaNoNegocio;
+                }
+
+                // DA29 — o registro da troca inteira no histórico (INV-013).
+                $payload += [
+                    'animal_id' => $dados['animal_id'], 'valor_troca' => $v, 'valor_quitado' => $quitado,
+                    'diferenca_forma_pagamento_id' => $resto?->id,
+                    'diferenca_valor' => $resto !== null ? abs($diferenca) : null,
+                    'diferenca_direcao' => $resto !== null ? $direcaoDaDiferenca : null,
+                    'acerto_diferenca' => $acertoDiferenca,
+                ];
             }
 
             $forma->update($dados);
 
             // VERTICAL-FORMA-PAGAMENTO.md §4 — evento na mesma transação.
-            $this->registrarEvento('forma_pagamento_liquidada', $fazendaId, "forma-pagamento-{$forma->id}", [
-                'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $forma->id,
-                'obrigacao_financeira_id' => $forma->obrigacao_financeira_id, 'fazenda_id' => $fazendaId,
-            ]);
+            $this->registrarEvento('forma_pagamento_liquidada', $fazendaId, "forma-pagamento-{$forma->id}", $payload);
 
-            return ['ja_liquidada' => false, 'forma_pagamento' => $forma->fresh()];
+            $forma = $forma->fresh();
+
+            return ['ja_liquidada' => false, 'forma_pagamento' => $forma, 'troca' => $this->montarTroca($forma, $fazendaId)];
         });
+    }
+
+    /** DA25 — campos de troca que não dependem do valor da parcela. */
+    private function validarCamposDaTroca(string $meio, ?float $valorAnimal, ?string $acerto, ?string $vencimento): void
+    {
+        if ($meio === 'dinheiro') {
+            if ($valorAnimal !== null || $acerto !== null || $vencimento !== null) {
+                throw new DomainException('Valor do animal e diferença só existem em liquidação com animal (meio=especie).');
+            }
+
+            return;
+        }
+
+        if ($valorAnimal !== null) {
+            if ($valorAnimal <= 0) {
+                throw new DomainException('O valor do animal na troca precisa ser maior que zero.');
+            }
+            if (abs($valorAnimal * 100 - round($valorAnimal * 100)) > 1e-6) {
+                throw new DomainException('O valor do animal na troca aceita no máximo 2 casas decimais.');
+            }
+        }
+        if ($acerto !== null && ! in_array($acerto, ['dinheiro', 'aberto'], true)) {
+            throw new DomainException("O acerto da diferença precisa ser 'dinheiro' ou 'aberto' (recebido: {$acerto}).");
+        }
+        if ($vencimento !== null) {
+            $data = DateTimeImmutable::createFromFormat('!Y-m-d', $vencimento);
+            if ($data === false || $data->format('Y-m-d') !== $vencimento) {
+                throw new DomainException('O vencimento da diferença precisa estar no formato AAAA-MM-DD.');
+            }
+        }
+        if ($acerto === 'aberto' && $vencimento === null) {
+            throw new DomainException('Diferença que fica em aberto precisa de vencimento.');
+        }
+        if ($acerto === 'dinheiro' && $vencimento !== null) {
+            throw new DomainException('Diferença acertada agora em dinheiro não tem vencimento.');
+        }
+    }
+
+    /** DA25 — a conferência que depende de X, depois da trava (X pode ter mudado por uma edição). */
+    private function validarAcertoDaDiferenca(float $diferenca, float $x, float $v, ?string $acerto, ?string $vencimento): void
+    {
+        if ($diferenca != 0.0 && $acerto === null) {
+            throw new DomainException(sprintf(
+                'O animal vale R$ %s e a parcela R$ %s: diga se a diferença de R$ %s é acertada agora em dinheiro ou fica em aberto.',
+                $this->reais($v), $this->reais($x), $this->reais(abs($diferenca))
+            ));
+        }
+        if ($diferenca == 0.0 && ($acerto !== null || $vencimento !== null)) {
+            throw new DomainException('O animal vale o mesmo que a parcela: não há diferença para acertar.');
+        }
+    }
+
+    private function reais(float $valor): string
+    {
+        return number_format($valor, 2, ',', '.');
+    }
+
+    /** @return array{ja_liquidada: bool, forma_pagamento: FormaPagamento, troca: ?array} */
+    private function jaLiquidada(FormaPagamento $forma, int $fazendaId): array
+    {
+        return ['ja_liquidada' => true, 'forma_pagamento' => $forma, 'troca' => $this->montarTroca($forma, $fazendaId)];
+    }
+
+    /**
+     * DA25 — a troca remontada do que foi gravado (a primeira resposta e o
+     * reenvio saem iguais): valor_troca na parcela, a venda/compra pela
+     * chave, a diferença pela coluna de ligação.
+     */
+    private function montarTroca(FormaPagamento $forma, int $fazendaId): ?array
+    {
+        if ($forma->meio_liquidacao !== 'especie') {
+            return null;
+        }
+
+        $venda = Venda::where('fazenda_id', $fazendaId)->where('chave_idempotencia', "forma-pagamento-{$forma->id}:especie")->first();
+        $compra = Compra::where('fazenda_id', $fazendaId)->where('chave_idempotencia', "forma-pagamento-{$forma->id}:recebimento")->first();
+        $diferenca = FormaPagamento::with('obrigacaoFinanceira')->where('diferenca_de_forma_pagamento_id', $forma->id)->first();
+
+        return [
+            'valor_animal' => number_format((float) $forma->valor_troca, 2, '.', ''),
+            'valor_quitado' => number_format((float) $forma->valor_liquidado_reais, 2, '.', ''),
+            'venda_id' => $venda?->id,
+            'compra_id' => $compra?->id,
+            'diferenca' => $diferenca === null ? null : [
+                'forma_pagamento_id' => $diferenca->id,
+                'nome' => $diferenca->nome,
+                'direcao' => $diferenca->obrigacaoFinanceira->direcao,
+                'valor' => number_format((float) $diferenca->valor, 2, '.', ''),
+                'vencimento' => $diferenca->vencimento->toDateString(),
+                'pago_em' => $diferenca->pago_em?->toDateString(),
+            ],
+        ];
     }
 
     /**
      * DA8 — conta a pagar paga com animal: o animal sai como uma Venda pelo
-     * valor da parcela (custo, fiscal, lote e venda_animal vêm do
-     * VendaService, INV-003). Roda dentro da transação da liquidação, depois
-     * da trava da parcela; o VendaService trava o animal e o lote.
+     * valor da troca (custo, fiscal, lote e venda_animal vêm do
+     * VendaService, INV-003), com as parcelas da DA24. Roda dentro da
+     * transação da liquidação, depois da trava da parcela; o VendaService
+     * trava o animal e o lote.
      */
-    private function entregarAnimal(int $usuarioId, FormaPagamento $forma, int $fazendaId, int $animalId, float $valorLiquidadoReais): int
+    private function entregarAnimal(int $usuarioId, FormaPagamento $forma, int $fazendaId, int $animalId, float $valorDaTroca, array $parcelas): Venda
     {
-        app(VendaService::class)->registrar(
+        return app(VendaService::class)->registrar(
             $usuarioId,
             $fazendaId,
             [$animalId],
-            $valorLiquidadoReais,
+            $valorDaTroca,
             now()->format('Y-m-d H:i:s'),
-            "forma-pagamento-{$forma->id}:especie"
-        );
-
-        return $animalId;
+            "forma-pagamento-{$forma->id}:especie",
+            $parcelas
+        )['venda'];
     }
 
     /**
      * DA8b — conta a receber paga com animal: o animal entra como uma Compra,
      * com o fornecedor genérico (provisório até a decisão E1 da etapa 2). O
-     * animal nasce sem lote, com custo = valor liquidado; a compra já nasce
-     * com a conta a pagar à vista paga.
+     * animal nasce sem lote, com custo = valor da troca; a compra já nasce
+     * com as parcelas da DA24.
      */
-    private function receberAnimal(int $usuarioId, FormaPagamento $forma, int $fazendaId, Fornecedor $fornecedor, float $valorLiquidadoReais, string $data): int
+    private function receberAnimal(int $usuarioId, FormaPagamento $forma, int $fazendaId, Fornecedor $fornecedor, float $valorDaTroca, string $data, array $parcelas): array
     {
-        $resultado = app(CompraService::class)->registrar(
+        return app(CompraService::class)->registrar(
             $usuarioId,
             $fazendaId,
             $fornecedor->id,
-            [$valorLiquidadoReais],
+            [$valorDaTroca],
             $data,
-            "forma-pagamento-{$forma->id}:recebimento"
+            "forma-pagamento-{$forma->id}:recebimento",
+            $parcelas
         );
-
-        return $resultado['animais'][0]->id;
     }
 
     /**
