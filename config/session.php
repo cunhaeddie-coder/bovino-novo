@@ -34,6 +34,13 @@ return [
 
     'lifetime' => (int) env('SESSION_LIFETIME', 120),
 
+    /*
+    | DA11 (A12): prazo máximo desde o login, em minutos (30 dias), mesmo com
+    | uso. Aplicado pelo middleware SessaoComPrazoAbsoluto.
+    */
+
+    'absolute_lifetime' => (int) env('SESSION_ABSOLUTE_LIFETIME', 43200),
+
     'expire_on_close' => env('SESSION_EXPIRE_ON_CLOSE', false),
 
     /*

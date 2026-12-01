@@ -31,16 +31,17 @@ class AutenticacaoHttpTest extends TestCase
         $resposta->assertJsonMissingPath('usuario.senha');
     }
 
-    public function test_login_via_http_retorna_token_real(): void
+    public function test_login_via_http_retorna_usuario_sem_token(): void
     {
         app(AuthService::class)->registrar('José', 'jose@fazenda.com', null, 'senha123');
 
-        $resposta = $this->postJson('/api/auth/login', [
+        $resposta = $this->withHeader('Origin', 'https://homolog.bovino.agr.br')->postJson('/api/auth/login', [
             'identificador' => 'jose@fazenda.com', 'senha' => 'senha123',
         ]);
 
         $resposta->assertStatus(200);
-        $resposta->assertJsonStructure(['usuario', 'token']);
+        $resposta->assertJsonStructure(['usuario']);
+        $resposta->assertJsonMissingPath('token');
     }
 
     /**
@@ -56,7 +57,7 @@ class AutenticacaoHttpTest extends TestCase
         $fazenda = Fazenda::create(['nome' => 'Fazenda Alegria']);
         Papel::create(['usuario_id' => $usuario->id, 'fazenda_id' => $fazenda->id, 'papel' => 'dono']);
 
-        $resposta = $this->postJson('/api/auth/login', [
+        $resposta = $this->withHeader('Origin', 'https://homolog.bovino.agr.br')->postJson('/api/auth/login', [
             'identificador' => 'jose@fazenda.com', 'senha' => 'senha123',
         ]);
 
@@ -68,7 +69,7 @@ class AutenticacaoHttpTest extends TestCase
     {
         app(AuthService::class)->registrar('José', 'jose@fazenda.com', null, 'senha123');
 
-        $resposta = $this->postJson('/api/auth/login', [
+        $resposta = $this->withHeader('Origin', 'https://homolog.bovino.agr.br')->postJson('/api/auth/login', [
             'identificador' => 'jose@fazenda.com', 'senha' => 'errada',
         ]);
 
@@ -81,15 +82,14 @@ class AutenticacaoHttpTest extends TestCase
         $this->getJson('/api/auth/eu')->assertStatus(401);
     }
 
-    /** Prova de ponta a ponta: token real do login autentica uma rota protegida real. */
-    public function test_rota_eu_com_token_real_retorna_usuario_com_papeis(): void
+    /** Prova de ponta a ponta: chave de acesso por cabeçalho (Bearer, DA11: serviços e comandos) autentica uma rota protegida real. */
+    public function test_rota_eu_com_chave_por_cabecalho_retorna_usuario_com_papeis(): void
     {
         $usuario = app(AuthService::class)->registrar('José', 'jose@fazenda.com', null, 'senha123');
         $fazenda = Fazenda::create(['nome' => 'Fazenda Alegria']);
         Papel::create(['usuario_id' => $usuario->id, 'fazenda_id' => $fazenda->id, 'papel' => 'dono']);
 
-        $login = $this->postJson('/api/auth/login', ['identificador' => 'jose@fazenda.com', 'senha' => 'senha123']);
-        $token = $login->json('token');
+        $token = $usuario->createToken('teste')->plainTextToken;
 
         $resposta = $this->withHeader('Authorization', "Bearer {$token}")->getJson('/api/auth/eu');
 
@@ -100,9 +100,8 @@ class AutenticacaoHttpTest extends TestCase
 
     public function test_logout_via_http_revoga_o_token(): void
     {
-        app(AuthService::class)->registrar('José', 'jose@fazenda.com', null, 'senha123');
-        $login = $this->postJson('/api/auth/login', ['identificador' => 'jose@fazenda.com', 'senha' => 'senha123']);
-        $token = $login->json('token');
+        $usuario = app(AuthService::class)->registrar('José', 'jose@fazenda.com', null, 'senha123');
+        $token = $usuario->createToken('teste')->plainTextToken;
         $tokenId = explode('|', $token)[0];
 
         $this->withHeader('Authorization', "Bearer {$token}")->postJson('/api/auth/logout')->assertStatus(200);

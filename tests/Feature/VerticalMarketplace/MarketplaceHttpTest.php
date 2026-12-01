@@ -7,6 +7,7 @@ use App\Models\Fazenda;
 use App\Models\Kyc;
 use App\Models\Papel;
 use App\Models\Titular;
+use App\Models\Usuario;
 use App\Services\AuthService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
@@ -45,8 +46,8 @@ class MarketplaceHttpTest extends TestCase
         $this->aprovarKyc($this->fazendaVendedora);
         $this->aprovarKyc($this->fazendaCompradora);
 
-        $this->tokenVendedor = $this->postJson('/api/auth/login', ['identificador' => 'joao@fazenda.com', 'senha' => 'senha123'])->json('token');
-        $this->tokenComprador = $this->postJson('/api/auth/login', ['identificador' => 'maria@sitio.com', 'senha' => 'senha123'])->json('token');
+        $this->tokenVendedor = Usuario::where('email', 'joao@fazenda.com')->firstOrFail()->createToken('teste')->plainTextToken;
+        $this->tokenComprador = Usuario::where('email', 'maria@sitio.com')->firstOrFail()->createToken('teste')->plainTextToken;
     }
 
     private function aprovarKyc(int $fazendaId): void
@@ -160,7 +161,7 @@ class MarketplaceHttpTest extends TestCase
         $fazendaSemKyc = Fazenda::create(['nome' => 'Fazenda Sem KYC'])->id;
         $pedro = app(AuthService::class)->registrar('Pedro', 'pedro@semkyc.com', null, 'senha123');
         Papel::create(['usuario_id' => $pedro->id, 'fazenda_id' => $fazendaSemKyc, 'papel' => 'dono']);
-        $token = $this->postJson('/api/auth/login', ['identificador' => 'pedro@semkyc.com', 'senha' => 'senha123'])->json('token');
+        $token = Usuario::where('email', 'pedro@semkyc.com')->firstOrFail()->createToken('teste')->plainTextToken;
 
         $resposta = $this->como($token)->postJson('/api/negociacoes', [
             'anuncio_id' => $anuncioId,

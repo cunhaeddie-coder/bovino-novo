@@ -101,7 +101,7 @@ class FurosEncontradosTest extends TestCase
 
         $gerente = app(AuthService::class)->registrar('Maria', 'maria@fazenda.com', null, 'senha123');
         Papel::create(['usuario_id' => $gerente->id, 'fazenda_id' => $fazenda, 'papel' => 'gerente']);
-        $token = $this->postJson('/api/auth/login', ['identificador' => $gerente->email, 'senha' => 'senha123'])->json('token');
+        $token = $gerente->createToken('teste')->plainTextToken;
 
         $vitrine = $this->withHeader('Authorization', "Bearer {$token}")->getJson('/api/anuncios')->assertOk();
         $this->assertNotContains($anuncio->id, collect($vitrine->json('anuncios'))->pluck('id')->all(), 'fora_da_vitrine');

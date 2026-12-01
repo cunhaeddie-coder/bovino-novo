@@ -29,6 +29,7 @@ use App\Http\Controllers\Api\VendaController;
 use Illuminate\Support\Facades\Route;
 
 // SCHEMA-CONTRATO-AUTENTICACAO.md §5 — primeira rota HTTP real do projeto.
+Route::get('/auth/csrf', [AuthController::class, 'csrf']);
 Route::post('/auth/registrar', [AuthController::class, 'registrar']);
 Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:login');
 

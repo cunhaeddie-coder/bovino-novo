@@ -6,6 +6,7 @@ use App\Models\Usuario;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Hash;
+use Laravel\Sanctum\PersonalAccessToken;
 
 /**
  * O núcleo do Vertical 33 (Autenticação — Gestor/Produtor), nascido de
@@ -48,7 +49,7 @@ class AuthService
         }
     }
 
-    public function login(string $identificador, string $senha): array
+    public function login(string $identificador, string $senha): Usuario
     {
         $identificador = trim($identificador);
         $usuario = str_contains($identificador, '@')
@@ -61,15 +62,17 @@ class AuthService
             throw new DomainException('Credenciais inválidas.');
         }
 
-        return [
-            'usuario' => $usuario,
-            'token' => $usuario->createToken('sanctum')->plainTextToken,
-        ];
+        return $usuario;
     }
 
     public function logout(Usuario $usuario): void
     {
-        $usuario->currentAccessToken()?->delete();
+        $token = $usuario->currentAccessToken();
+
+        // Na sessão em cookie o "token" é transitório (sem linha no banco).
+        if ($token instanceof PersonalAccessToken) {
+            $token->delete();
+        }
     }
 
     private function violacaoDeUnicidade(QueryException $e): bool
