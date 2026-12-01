@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Compra;
 use App\Models\Usuario;
 use App\Services\CompraService;
+use App\Services\DetalheNegocioService;
 use DomainException;
 use Illuminate\Http\Request;
 
@@ -16,7 +17,7 @@ use Illuminate\Http\Request;
  */
 class CompraController extends Controller
 {
-    public function __construct(private readonly CompraService $compras) {}
+    public function __construct(private readonly CompraService $compras, private readonly DetalheNegocioService $detalhes) {}
 
     public function index(Request $request)
     {
@@ -27,9 +28,27 @@ class CompraController extends Controller
             throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$dados['fazenda_id']}.");
         }
 
-        $compras = Compra::where('fazenda_id', $dados['fazenda_id'])->orderByDesc('data_compra')->get();
+        $compras = Compra::where('fazenda_id', $dados['fazenda_id'])
+            ->with('fornecedor:id,nome')
+            ->withCount('itens as quantidade_animais')
+            ->orderByDesc('data_compra')
+            ->orderByDesc('id')
+            ->get();
+
+        // DA19 — origem pelas ligações gravadas (negociação, fornecedor do sistema).
+        $origens = $this->detalhes->origensDasCompras((int) $dados['fazenda_id'], $compras);
+        $compras->each(fn (Compra $c) => $c->setAttribute('origem', $origens[$c->id]));
 
         return response()->json(['compras' => $compras]);
+    }
+
+    public function show(Request $request, int $compra)
+    {
+        $dados = $request->validate(['fazenda_id' => ['required', 'integer']]);
+
+        return response()->json([
+            'compra' => $this->detalhes->compra($request->user()->id, (int) $dados['fazenda_id'], $compra),
+        ]);
     }
 
     public function store(Request $request)
