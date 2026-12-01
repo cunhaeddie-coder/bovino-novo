@@ -1,0 +1,10 @@
+#!/bin/bash
+# age falso: grava a entrada no arquivo de -o. AGE_FALHA=1 simula erro.
+echo "age $*" >> "${LOG_FALSOS:-/dev/null}"
+saida=""
+while [ $# -gt 0 ]; do
+    [ "$1" = "-o" ] && saida="$2"
+    shift
+done
+[ "${AGE_FALHA:-0}" = "1" ] && { cat > /dev/null; exit 1; }
+cat > "$saida"
