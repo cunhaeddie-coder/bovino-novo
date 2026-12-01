@@ -74,6 +74,7 @@ class FreteLogisticaHttpTest extends TestCase
             'fazenda_id' => $this->fazenda,
             'motorista_id' => $motorista->id,
             'valor_frete' => 1000,
+            'vencimento' => '2026-12-31',
             'chave_idempotencia' => 'frete-http-2',
         ]);
 
@@ -94,6 +95,7 @@ class FreteLogisticaHttpTest extends TestCase
 
         $resposta = $this->auth()->postJson("/api/ordens-frete/{$ordemId}/aceitar-proposta", [
             'proposta_id' => $propostaId,
+            'vencimento' => '2026-12-31',
         ]);
 
         $resposta->assertStatus(200);

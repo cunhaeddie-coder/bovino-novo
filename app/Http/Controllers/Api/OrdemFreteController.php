@@ -35,7 +35,12 @@ class OrdemFreteController extends Controller
         }
 
         $ordens = OrdemFrete::where('fazenda_id', $dados['fazenda_id'])
-            ->with(['propostas.motorista.usuario', 'motorista.usuario'])
+            ->with([
+                'propostas.motorista:id,usuario_id,status',
+                'propostas.motorista.usuario:id,nome',
+                'motorista:id,usuario_id,status',
+                'motorista.usuario:id,nome',
+            ])
             ->orderByDesc('id')
             ->get();
 
@@ -63,6 +68,7 @@ class OrdemFreteController extends Controller
             'fazenda_id' => ['required', 'integer'],
             'motorista_id' => ['required', 'integer'],
             'valor_frete' => ['required', 'numeric'],
+            'vencimento' => ['required', 'date_format:Y-m-d'],
             'chave_idempotencia' => ['required', 'string'],
         ]);
 
@@ -71,7 +77,8 @@ class OrdemFreteController extends Controller
             $dados['fazenda_id'],
             $dados['motorista_id'],
             (float) $dados['valor_frete'],
-            $dados['chave_idempotencia']
+            $dados['chave_idempotencia'],
+            $dados['vencimento']
         );
 
         return response()->json([
@@ -82,9 +89,12 @@ class OrdemFreteController extends Controller
 
     public function aceitarProposta(Request $request, int $ordemFrete)
     {
-        $dados = $request->validate(['proposta_id' => ['required', 'integer']]);
+        $dados = $request->validate([
+            'proposta_id' => ['required', 'integer'],
+            'vencimento' => ['required', 'date_format:Y-m-d'],
+        ]);
 
-        $resultado = $this->propostas->aceitarProposta($request->user()->id, $ordemFrete, $dados['proposta_id']);
+        $resultado = $this->propostas->aceitarProposta($request->user()->id, $ordemFrete, $dados['proposta_id'], $dados['vencimento']);
 
         return response()->json([
             'ordem_frete' => $resultado['ordem_frete'],
