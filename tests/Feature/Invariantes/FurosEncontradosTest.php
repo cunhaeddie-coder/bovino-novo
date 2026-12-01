@@ -133,7 +133,7 @@ class FurosEncontradosTest extends TestCase
         $animalDaVizinha = $this->animal($vizinha);
 
         $this->expectException(DomainException::class);
-        app(AnuncioService::class)->publicar($usuario, $fazenda, 4500.00, [$animalDaVizinha]);
+        app(AnuncioService::class)->publicar($usuario, $fazenda, 4500.00, [$animalDaVizinha], 'anuncio-kx');
     }
 
     public function test_anuncio_com_animal_ja_vendido_e_recusado_e_o_valido_passa_inv029(): void
@@ -145,10 +145,10 @@ class FurosEncontradosTest extends TestCase
         app(VendaService::class)->registrar($usuario, $fazenda, [$vendido], 4500.00, '2026-01-02 10:00:00', 'venda-direta');
         $anuncios = app(AnuncioService::class);
 
-        $this->assertRecusa(fn () => $anuncios->publicar($usuario, $fazenda, 4500.00, [$vendido, $ativo]));
+        $this->assertRecusa(fn () => $anuncios->publicar($usuario, $fazenda, 4500.00, [$vendido, $ativo], 'anuncio-k1'));
         $this->assertSame(0, Anuncio::count(), 'recusa_sem_anuncio_parcial');
 
-        $anuncio = $anuncios->publicar($usuario, $fazenda, 4500.00, [$ativo, $ativo]);
+        $anuncio = $anuncios->publicar($usuario, $fazenda, 4500.00, [$ativo, $ativo], 'anuncio-k2')['anuncio'];
         $this->assertSame([$ativo], $anuncio->animais()->pluck('animais.id')->all(), 'id_repetido_entra_uma_vez');
     }
 

@@ -13,6 +13,8 @@ class Negociacao extends Model
     protected $fillable = [
         'anuncio_id', 'fazenda_compradora_id', 'preco_proposto', 'status', 'chave_idempotencia',
         'confirmado_vendedor_em', 'confirmado_comprador_em', 'venda_id', 'compra_id', 'concluida_em',
+        'confirmado_vendedor_por', 'confirmado_comprador_por', 'recusada_em', 'cancelada_em',
+        'cancelada_por_fazenda_id', 'motivo_cancelamento',
     ];
 
     protected $casts = [
@@ -20,6 +22,8 @@ class Negociacao extends Model
         'confirmado_vendedor_em' => 'datetime',
         'confirmado_comprador_em' => 'datetime',
         'concluida_em' => 'datetime',
+        'recusada_em' => 'datetime',
+        'cancelada_em' => 'datetime',
     ];
 
     protected static function booted(): void
