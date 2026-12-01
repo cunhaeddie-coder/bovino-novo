@@ -60,9 +60,17 @@ class ProtocoloReprodutivoService
             throw new DomainException('Um Protocolo Reprodutivo precisa de pelo menos um animal.');
         }
 
-        $animaisEncontrados = Animal::where('fazenda_id', $fazendaId)->whereIn('id', $animalIds)->count();
-        if ($animaisEncontrados !== count(array_unique($animalIds))) {
+        $animais = Animal::where('fazenda_id', $fazendaId)->whereIn('id', $animalIds)->get();
+        if ($animais->count() !== count(array_unique($animalIds))) {
             throw new DomainException('Um ou mais animais informados não pertencem a esta Fazenda.');
+        }
+        foreach ($animais as $animal) {
+            if ($animal->sexo === Animal::SEXO_A_SEXAR) {
+                throw new DomainException("Animal #{$animal->id} está sem sexo definido: informe o sexo em Animais antes de usar na Reprodução.");
+            }
+            if ($animal->sexo !== Animal::SEXO_FEMEA) {
+                throw new DomainException("Animal #{$animal->id} não é fêmea.");
+            }
         }
 
         try {

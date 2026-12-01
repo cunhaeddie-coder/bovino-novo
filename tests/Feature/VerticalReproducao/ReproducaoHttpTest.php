@@ -40,7 +40,7 @@ class ReproducaoHttpTest extends TestCase
 
     public function test_iniciar_protocolo_reprodutivo_via_http_cria_3_etapas(): void
     {
-        $animal = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 4000, 'status' => 'ativo']);
+        $animal = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 4000, 'status' => 'ativo', 'sexo' => 'femea']);
 
         $resposta = $this->auth()->postJson('/api/protocolos-reprodutivos', [
             'fazenda_id' => $this->fazenda,
@@ -56,7 +56,7 @@ class ReproducaoHttpTest extends TestCase
 
     public function test_cumprir_etapa_via_http_conclui_protocolo_na_terceira(): void
     {
-        $animal = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 4000, 'status' => 'ativo']);
+        $animal = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 4000, 'status' => 'ativo', 'sexo' => 'femea']);
         $protocoloId = $this->auth()->postJson('/api/protocolos-reprodutivos', [
             'fazenda_id' => $this->fazenda,
             'animal_ids' => [$animal->id],
@@ -73,8 +73,8 @@ class ReproducaoHttpTest extends TestCase
 
     public function test_registrar_marcacao_de_cio_via_http(): void
     {
-        $vaca = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 4000, 'status' => 'ativo']);
-        $rufiao = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 3000, 'status' => 'ativo']);
+        $vaca = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 4000, 'status' => 'ativo', 'sexo' => 'femea']);
+        $rufiao = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 3000, 'status' => 'ativo', 'sexo' => 'macho']);
 
         $resposta = $this->auth()->postJson('/api/marcacoes-cio', [
             'fazenda_id' => $this->fazenda,
@@ -90,7 +90,7 @@ class ReproducaoHttpTest extends TestCase
 
     public function test_registrar_confirmacao_prenhez_positiva_calcula_data_parto_via_http(): void
     {
-        $vaca = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 4000, 'status' => 'ativo']);
+        $vaca = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 4000, 'status' => 'ativo', 'sexo' => 'femea']);
 
         $resposta = $this->auth()->postJson('/api/confirmacoes-prenhez', [
             'fazenda_id' => $this->fazenda,

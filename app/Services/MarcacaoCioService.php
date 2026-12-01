@@ -51,13 +51,17 @@ class MarcacaoCioService
             return ['reenvio_detectado' => true, 'marcacao' => $existente];
         }
 
-        if (! Animal::where('fazenda_id', $fazendaId)->where('id', $vacaId)->exists()) {
+        $vaca = Animal::where('fazenda_id', $fazendaId)->where('id', $vacaId)->first();
+        if (! $vaca) {
             throw new DomainException("Vaca #{$vacaId} não encontrada ou não pertence a esta Fazenda.");
         }
+        $this->exigirSexo($vaca, Animal::SEXO_FEMEA, 'Vaca');
 
-        if (! Animal::where('fazenda_id', $fazendaId)->where('id', $rufiaoId)->exists()) {
+        $rufiao = Animal::where('fazenda_id', $fazendaId)->where('id', $rufiaoId)->first();
+        if (! $rufiao) {
             throw new DomainException("Rufião #{$rufiaoId} não encontrado ou não pertence a esta Fazenda.");
         }
+        $this->exigirSexo($rufiao, Animal::SEXO_MACHO, 'Rufião');
 
         try {
             $marcacao = MarcacaoCio::create([
@@ -79,6 +83,17 @@ class MarcacaoCioService
                 return ['reenvio_detectado' => true, 'marcacao' => MarcacaoCio::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->firstOrFail()];
             }
             throw $e;
+        }
+    }
+
+    private function exigirSexo(Animal $animal, string $esperado, string $papel): void
+    {
+        if ($animal->sexo === Animal::SEXO_A_SEXAR) {
+            throw new DomainException("{$papel} #{$animal->id} está sem sexo definido: informe o sexo em Animais antes de usar na Reprodução.");
+        }
+        if ($animal->sexo !== $esperado) {
+            $quer = $esperado === Animal::SEXO_FEMEA ? 'fêmea' : 'macho';
+            throw new DomainException("{$papel} #{$animal->id} não é {$quer}.");
         }
     }
 

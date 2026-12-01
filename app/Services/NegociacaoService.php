@@ -10,6 +10,7 @@ use App\Models\Kyc;
 use App\Models\Negociacao;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\DivisaoIgual;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -282,7 +283,7 @@ class NegociacaoService
             $negociacao->confirmado_comprador_por,
             $negociacao->fazenda_compradora_id,
             $fornecedor->id,
-            $this->dividirPrecoIgualmente($preco, count($animalIds)),
+            DivisaoIgual::dividir($preco, count($animalIds)),
             now()->format('Y-m-d H:i:s'),
             $negociacao->chave_idempotencia.':compra'
         )['compra'];
@@ -352,24 +353,7 @@ class NegociacaoService
         return [$anuncio, $negociacao];
     }
 
-    /**
-     * SCHEMA-CONTRATO-MARKETPLACE.md §5 — divisão igual, arredondada, com o
-     * último animal absorvendo o resto do arredondamento pra bater exato com
-     * o total. Não é fórmula de precificação: o Anúncio só carrega 1 preço
-     * pro lote inteiro (decisão já fechada), essa é a única divisão possível
-     * a partir de um dado que só existe como total.
-     *
-     * @return float[]
-     */
-    private function dividirPrecoIgualmente(float $precoTotal, int $quantidadeAnimais): array
-    {
-        $valorBase = round($precoTotal / $quantidadeAnimais, 2);
-        $valores = array_fill(0, $quantidadeAnimais - 1, $valorBase);
-        $valores[] = round($precoTotal - ($valorBase * ($quantidadeAnimais - 1)), 2);
-
-        return $valores;
-    }
-
+    // SCHEMA-CONTRATO-MARKETPLACE.md §5 — a divisão igual do preço é a DivisaoIgual::dividir (último absorve os centavos).
     // SCHEMA-CONTRATO-MARKETPLACE.md §1 — Fornecedor representando a Fazenda
     // vendedora, sempre reaproveitado (nunca duplicado por Fazenda).
     private function buscarOuCriarFornecedorParaFazenda(int $fazendaId, string $nomeFazenda): Fornecedor

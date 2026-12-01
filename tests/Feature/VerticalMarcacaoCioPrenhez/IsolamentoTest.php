@@ -24,8 +24,8 @@ class IsolamentoTest extends TestCase
         $mariazinha = Usuario::create(['nome' => 'Mariazinha'])->id;
         Papel::create(['usuario_id' => $jose, 'fazenda_id' => $fazendaA, 'papel' => 'dono']);
         Papel::create(['usuario_id' => $mariazinha, 'fazenda_id' => $fazendaB, 'papel' => 'dono']);
-        $vaca = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo'])->id;
-        $rufiao = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => null, 'custo_aquisicao' => 8000, 'status' => 'ativo'])->id;
+        $vaca = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo', 'sexo' => 'femea'])->id;
+        $rufiao = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => null, 'custo_aquisicao' => 8000, 'status' => 'ativo', 'sexo' => 'macho'])->id;
 
         $service = app(MarcacaoCioService::class);
         $registro = $service->registrar($jose, $fazendaA, $vaca, $rufiao, '2026-01-01 08:00:00', 'marcacao-1');
@@ -42,7 +42,7 @@ class IsolamentoTest extends TestCase
         $mariazinha = Usuario::create(['nome' => 'Mariazinha'])->id;
         Papel::create(['usuario_id' => $jose, 'fazenda_id' => $fazendaA, 'papel' => 'dono']);
         Papel::create(['usuario_id' => $mariazinha, 'fazenda_id' => $fazendaB, 'papel' => 'dono']);
-        $vaca = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo'])->id;
+        $vaca = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo', 'sexo' => 'femea'])->id;
 
         $service = app(ConfirmacaoPrenhezService::class);
         $registro = $service->registrar($jose, $fazendaA, $vaca, 'positivo', 'ultrassonografia', '2026-01-01 08:00:00', 'confirmacao-1');
@@ -59,8 +59,8 @@ class IsolamentoTest extends TestCase
         $mariazinha = Usuario::create(['nome' => 'Mariazinha'])->id;
         Papel::create(['usuario_id' => $jose, 'fazenda_id' => $fazendaA, 'papel' => 'dono']);
         Papel::create(['usuario_id' => $mariazinha, 'fazenda_id' => $fazendaB, 'papel' => 'dono']);
-        $vacaA = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo'])->id;
-        $vacaB = Animal::create(['fazenda_id' => $fazendaB, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo'])->id;
+        $vacaA = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo', 'sexo' => 'femea'])->id;
+        $vacaB = Animal::create(['fazenda_id' => $fazendaB, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo', 'sexo' => 'femea'])->id;
 
         $service = app(ConfirmacaoPrenhezService::class);
         $resultadoA = $service->registrar($jose, $fazendaA, $vacaA, 'positivo', 'ultrassonografia', '2026-01-01 08:00:00', 'chave-igual');

@@ -21,6 +21,7 @@ use App\Http\Controllers\Api\MarcacaoCioController;
 use App\Http\Controllers\Api\MotoristaController;
 use App\Http\Controllers\Api\NegociacaoController;
 use App\Http\Controllers\Api\OrdemFreteController;
+use App\Http\Controllers\Api\PatrimonioInicialController;
 use App\Http\Controllers\Api\PiqueteController;
 use App\Http\Controllers\Api\ProducaoLeiteiraController;
 use App\Http\Controllers\Api\ProtocoloReprodutivoController;
@@ -42,6 +43,8 @@ Route::middleware('auth:sanctum')->group(function () {
     // Leitura de apoio (nunca escreve, isolamento por Fazenda igual a todo
     // Service de domínio):
     Route::get('/animais', [AnimalController::class, 'index']);
+    Route::get('/animais/racas', [AnimalController::class, 'racas']);
+    Route::post('/animais/completar', [AnimalController::class, 'completar']);
     Route::get('/fornecedores', [FornecedorController::class, 'index']);
     Route::get('/insumos', [InsumoController::class, 'index']);
 
@@ -118,6 +121,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/compras', [CompraController::class, 'index']);
     Route::post('/compras', [CompraController::class, 'store']);
     Route::get('/compras/{compra}', [CompraController::class, 'show'])->whereNumber('compra');
+
+    Route::get('/patrimonio-inicial', [PatrimonioInicialController::class, 'index']);
+    Route::post('/patrimonio-inicial', [PatrimonioInicialController::class, 'store']);
 
     Route::get('/compras-insumo', [CompraInsumoController::class, 'index']);
     Route::post('/compras-insumo', [CompraInsumoController::class, 'store']);

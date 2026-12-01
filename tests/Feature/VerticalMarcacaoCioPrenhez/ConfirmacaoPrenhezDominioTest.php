@@ -35,7 +35,7 @@ class ConfirmacaoPrenhezDominioTest extends TestCase
         $this->fazenda = Fazenda::create(['nome' => 'Fazenda Alegria'])->id;
         $this->jose = Usuario::create(['nome' => 'José'])->id;
         Papel::create(['usuario_id' => $this->jose, 'fazenda_id' => $this->fazenda, 'papel' => 'dono']);
-        $this->vaca = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo'])->id;
+        $this->vaca = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo', 'sexo' => 'femea'])->id;
     }
 
     /** Duração de gestação bovina padrão: 283 dias a partir da confirmação. */

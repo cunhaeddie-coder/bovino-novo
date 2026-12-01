@@ -9,9 +9,17 @@ use LogicException;
 
 class Animal extends Model
 {
+    public const SEXO_MACHO = 'macho';
+
+    public const SEXO_FEMEA = 'femea';
+
+    public const SEXO_A_SEXAR = 'a_sexar';
+
+    public const SEXOS = [self::SEXO_MACHO, self::SEXO_FEMEA, self::SEXO_A_SEXAR];
+
     protected $table = 'animais';
 
-    protected $fillable = ['fazenda_id', 'lote_id', 'custo_aquisicao', 'status', 'categoria', 'finalidade', 'data_saida', 'tipo_origem', 'mae_id', 'peso_nascimento', 'raca'];
+    protected $fillable = ['fazenda_id', 'lote_id', 'custo_aquisicao', 'status', 'categoria', 'finalidade', 'data_saida', 'tipo_origem', 'mae_id', 'peso_nascimento', 'raca', 'sexo'];
 
     protected $casts = [
         'data_saida' => 'date',
@@ -47,6 +55,22 @@ class Animal extends Model
 
         static::creating($regra);
         static::updating($regra);
+
+        // Sexo: só macho, femea ou a_sexar (anulável no banco não existe: o
+        // padrão do banco é a_sexar; a guarda recusa qualquer outro valor).
+        $guardaSexo = function (self $animal) {
+            // Campo omitido vale (o banco aplica a_sexar); campo presente com
+            // null, '' ou valor fora dos três é recusado.
+            if (! array_key_exists('sexo', $animal->getAttributes())) {
+                return;
+            }
+            if (! in_array($animal->getAttribute('sexo'), self::SEXOS, true)) {
+                throw new LogicException('Sexo do animal deve ser macho, femea ou a_sexar.');
+            }
+        };
+
+        static::creating($guardaSexo);
+        static::updating($guardaSexo);
 
         static::updating(function (self $animal) {
             if ($animal->getOriginal('status') === 'transferido') {
