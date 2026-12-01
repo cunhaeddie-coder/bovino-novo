@@ -2,7 +2,10 @@
 
 namespace Tests\Feature\VerticalFuncionarios;
 
+use App\Models\AcertoRescisao;
 use App\Models\Fazenda;
+use App\Models\ItemAcertoRescisao;
+use App\Models\ObrigacaoFinanceira;
 use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\AuthService;
@@ -98,6 +101,45 @@ class FuncionariosHttpTest extends TestCase
 
         $resposta->assertStatus(201);
         $this->assertCount(2, $resposta->json('itens'));
+    }
+
+    public function test_reenviar_acerto_de_rescisao_com_mesma_chave_devolve_200_com_os_mesmos_itens(): void
+    {
+        $funcionarioId = $this->auth()->postJson('/api/funcionarios', [
+            'fazenda_id' => $this->fazenda,
+            'nome' => 'Eddie',
+            'salario' => 3000,
+            'data_contratacao' => '2026-01-01 08:00:00',
+            'chave_idempotencia' => 'func-http-reenvio',
+        ])->json('funcionario.id');
+
+        $this->auth()->postJson("/api/funcionarios/{$funcionarioId}/desligar", [
+            'data_desligamento' => '2026-10-01 08:00:00',
+        ])->assertStatus(200);
+
+        $corpo = [
+            'itens' => [
+                ['nome' => 'Aviso prévio', 'valor' => 3000, 'vencimento' => '2026-10-10'],
+                ['nome' => '13º proporcional', 'valor' => 1500, 'vencimento' => '2026-10-10'],
+            ],
+            'chave_idempotencia' => 'acerto-http-reenvio',
+        ];
+
+        $primeira = $this->auth()->postJson("/api/funcionarios/{$funcionarioId}/acerto-rescisao", $corpo);
+        $primeira->assertStatus(201);
+
+        $segunda = $this->auth()->postJson("/api/funcionarios/{$funcionarioId}/acerto-rescisao", $corpo);
+        $segunda->assertStatus(200)->assertJsonPath('reenvio_detectado', true);
+        $this->assertSame($primeira->json('acerto.id'), $segunda->json('acerto.id'));
+        $this->assertCount(2, $segunda->json('itens'));
+        $this->assertEqualsCanonicalizing(
+            array_column($primeira->json('itens'), 'id'),
+            array_column($segunda->json('itens'), 'id')
+        );
+
+        $this->assertSame(1, AcertoRescisao::count());
+        $this->assertSame(2, ItemAcertoRescisao::count());
+        $this->assertSame(2, ObrigacaoFinanceira::where('direcao', 'a_pagar')->count());
     }
 
     public function test_registrar_acerto_sem_desligar_primeiro_retorna_422(): void

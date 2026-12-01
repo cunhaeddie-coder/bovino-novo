@@ -126,7 +126,7 @@ class FuncionarioService
         }
 
         if ($existente = AcertoRescisao::where('funcionario_id', $funcionarioId)->where('chave_idempotencia', $chaveIdempotencia)->first()) {
-            return ['reenvio_detectado' => true, 'acerto' => $existente];
+            return ['reenvio_detectado' => true, 'acerto' => $existente, 'itens' => $existente->itens()->orderBy('id')->get()->all()];
         }
 
         // VERTICAL-ACERTO-RESCISAO.md §2/§3 — guard de aplicação: registrar
@@ -197,7 +197,9 @@ class FuncionarioService
             });
         } catch (QueryException $e) {
             if ($this->violacaoDeUnicidade($e)) {
-                return ['reenvio_detectado' => true, 'acerto' => AcertoRescisao::where('funcionario_id', $funcionarioId)->where('chave_idempotencia', $chaveIdempotencia)->firstOrFail()];
+                $existente = AcertoRescisao::where('funcionario_id', $funcionarioId)->where('chave_idempotencia', $chaveIdempotencia)->firstOrFail();
+
+                return ['reenvio_detectado' => true, 'acerto' => $existente, 'itens' => $existente->itens()->orderBy('id')->get()->all()];
             }
             throw $e;
         }
