@@ -10,6 +10,7 @@ use App\Models\Kyc;
 use App\Models\Negociacao;
 use App\Models\Papel;
 use App\Models\Titular;
+use App\Models\Usuario;
 use App\Models\Venda;
 use App\Services\AuthService;
 use App\Services\NegociacaoService;
@@ -70,7 +71,7 @@ class RecusarCancelarTest extends TestCase
     {
         $usuario = app(AuthService::class)->registrar($nome, $email, null, 'senha123');
         Papel::create(['usuario_id' => $usuario->id, 'fazenda_id' => $fazenda, 'papel' => 'dono']);
-        $token = $this->postJson('/api/auth/login', ['identificador' => $email, 'senha' => 'senha123'])->json('token');
+        $token = Usuario::where('email', $email)->firstOrFail()->createToken('teste')->plainTextToken;
 
         return $usuario->id;
     }

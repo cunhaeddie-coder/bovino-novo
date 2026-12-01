@@ -106,7 +106,7 @@ class AnuncioReenvioTest extends TestCase
         [$fazenda, , $animal] = $this->fazendaComAnimal('Fazenda Http', 333.33);
         $usuario = app(AuthService::class)->registrar('Dono Http', 'http@x.com', null, 'senha123');
         Papel::create(['usuario_id' => $usuario->id, 'fazenda_id' => $fazenda, 'papel' => 'dono']);
-        $token = $this->postJson('/api/auth/login', ['identificador' => 'http@x.com', 'senha' => 'senha123'])->json('token');
+        $token = Usuario::where('email', 'http@x.com')->firstOrFail()->createToken('teste')->plainTextToken;
         $corpo = ['fazenda_id' => $fazenda, 'preco_total' => 1234.56, 'animal_ids' => [$animal]];
 
         $this->withHeader('Authorization', "Bearer {$token}")->postJson('/api/anuncios', $corpo)->assertStatus(422);

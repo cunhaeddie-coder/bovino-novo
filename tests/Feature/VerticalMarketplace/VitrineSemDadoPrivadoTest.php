@@ -49,7 +49,7 @@ class VitrineSemDadoPrivadoTest extends TestCase
         $this->vendedora = $this->fazenda('Fazenda Boa Vista', 'joao@x.com', 'tokenVendedor');
         $this->compradora = $this->fazenda('Sítio Primavera', 'maria@x.com', 'tokenComprador');
         app(AuthService::class)->registrar('Visitante', 'visitante@x.com', null, 'senha123');
-        $this->tokenSemFazenda = $this->postJson('/api/auth/login', ['identificador' => 'visitante@x.com', 'senha' => 'senha123'])->json('token');
+        $this->tokenSemFazenda = Usuario::where('email', 'visitante@x.com')->firstOrFail()->createToken('teste')->plainTextToken;
 
         $lote = Lote::create(['fazenda_id' => $this->vendedora, 'qtd_animais' => 2, 'custo_aquisicao' => 4321.09]);
         $mae = Animal::create(['fazenda_id' => $this->vendedora, 'custo_aquisicao' => 10, 'status' => 'ativo']);
@@ -77,7 +77,7 @@ class VitrineSemDadoPrivadoTest extends TestCase
         Kyc::create(['titular_id' => $titular->id, 'status' => 'aprovado', 'verificado_em' => now()]);
         $usuario = app(AuthService::class)->registrar($nome, $email, null, 'senha123');
         Papel::create(['usuario_id' => $usuario->id, 'fazenda_id' => $fazenda->id, 'papel' => 'dono']);
-        $this->{$propriedadeToken} = $this->postJson('/api/auth/login', ['identificador' => $email, 'senha' => 'senha123'])->json('token');
+        $this->{$propriedadeToken} = Usuario::where('email', $email)->firstOrFail()->createToken('teste')->plainTextToken;
 
         return $fazenda->id;
     }
