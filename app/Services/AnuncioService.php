@@ -8,6 +8,7 @@ use App\Models\Fazenda;
 use App\Models\Kyc;
 use App\Models\Usuario;
 use DomainException;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -22,10 +23,20 @@ use Illuminate\Support\Facades\DB;
  */
 class AnuncioService
 {
-    public function publicar(int $usuarioId, int $fazendaId, float $precoTotal, array $animalIds): Anuncio
+    public function publicar(int $usuarioId, int $fazendaId, float $precoTotal, array $animalIds, string $chaveIdempotencia): array
     {
         $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
         $this->garantirKycAprovado($fazendaId);
+
+        // C12 (30/11/2026) — mesmo padrão de NegociacaoService::propor(): a
+        // chave é escopada pela Fazenda e o reenvio devolve o anúncio já criado.
+        if (trim($chaveIdempotencia) === '') {
+            throw new DomainException('chave_idempotencia não pode ser vazia.');
+        }
+
+        if ($existente = $this->buscarPorChave($fazendaId, $chaveIdempotencia)) {
+            return ['reenvio_detectado' => true, 'anuncio' => $existente];
+        }
 
         if ($precoTotal <= 0) {
             throw new DomainException("publicar exige preco_total positivo (recebido: {$precoTotal}).");
@@ -44,18 +55,33 @@ class AnuncioService
             throw new DomainException('Anúncio só aceita animais ativos da própria Fazenda: um ou mais animais pedidos são de outra Fazenda ou já saíram do rebanho.');
         }
 
-        return DB::transaction(function () use ($fazendaId, $precoTotal, $animalIds) {
-            $anuncio = Anuncio::create([
-                'fazenda_id' => $fazendaId,
-                'preco_total' => $precoTotal,
-                'status' => 'ativo',
-                'publicado_em' => now(),
-            ]);
+        try {
+            return DB::transaction(function () use ($fazendaId, $precoTotal, $animalIds, $chaveIdempotencia) {
+                $anuncio = Anuncio::create([
+                    'fazenda_id' => $fazendaId,
+                    'preco_total' => $precoTotal,
+                    'status' => 'ativo',
+                    'publicado_em' => now(),
+                    'chave_idempotencia' => $chaveIdempotencia,
+                ]);
 
-            $anuncio->animais()->attach($animalIds);
+                $anuncio->animais()->attach($animalIds);
 
-            return $anuncio->fresh();
-        });
+                return ['reenvio_detectado' => false, 'anuncio' => $anuncio->fresh()];
+            });
+        } catch (QueryException $e) {
+            // A chave única (fazenda_id, chave_idempotencia) segura a corrida de
+            // dois envios iguais: o que perdeu devolve o anúncio do vencedor.
+            if ($e->getCode() === '23000' && ($existente = $this->buscarPorChave($fazendaId, $chaveIdempotencia))) {
+                return ['reenvio_detectado' => true, 'anuncio' => $existente];
+            }
+            throw $e;
+        }
+    }
+
+    private function buscarPorChave(int $fazendaId, string $chave): ?Anuncio
+    {
+        return Anuncio::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chave)->first();
     }
 
     // INV-046 — nunca satisfeito por temRelacaoComFazenda; o Titular da

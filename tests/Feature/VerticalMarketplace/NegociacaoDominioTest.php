@@ -10,6 +10,7 @@ use App\Models\Kyc;
 use App\Models\Papel;
 use App\Models\Titular;
 use App\Models\Usuario;
+use App\Models\Venda;
 use App\Services\NegociacaoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -69,12 +70,14 @@ class NegociacaoDominioTest extends TestCase
         $resultadoVendedor = $service->confirmarVendedor($this->joao, $negociacao->id);
         $this->assertFalse($resultadoVendedor['reenvio_detectado']);
         $this->assertSame('aceita', $resultadoVendedor['negociacao']->status);
-        $this->assertNotNull($resultadoVendedor['negociacao']->venda_id);
-        $this->assertSame('vendido', $this->anuncio->fresh()->status, 'inv023_anuncio_encerra_na_confirmacao_do_vendedor');
+        $this->assertNull($resultadoVendedor['negociacao']->venda_id, 'a_venda_so_nasce_na_2a_confirmacao');
+        $this->assertSame('ativo', $this->anuncio->fresh()->status);
 
         $resultadoComprador = $service->confirmarComprador($this->maria, $negociacao->id);
         $this->assertSame('concluida', $resultadoComprador['negociacao']->status);
+        $this->assertNotNull($resultadoComprador['negociacao']->venda_id);
         $this->assertNotNull($resultadoComprador['negociacao']->compra_id);
+        $this->assertSame('vendido', $this->anuncio->fresh()->status, 'inv023_anuncio_encerra_na_2a_confirmacao');
         $this->assertNotNull($resultadoComprador['negociacao']->concluida_em);
     }
 
@@ -86,6 +89,7 @@ class NegociacaoDominioTest extends TestCase
 
         $resultadoComprador = $service->confirmarComprador($this->maria, $negociacao->id);
         $this->assertSame('aceita', $resultadoComprador['negociacao']->status, 'ainda_nao_concluida_so_1_lado_confirmou');
+        $this->assertNull($resultadoComprador['negociacao']->compra_id, 'a_compra_so_nasce_na_2a_confirmacao');
 
         $resultadoVendedor = $service->confirmarVendedor($this->joao, $negociacao->id);
         $this->assertSame('concluida', $resultadoVendedor['negociacao']->status);
@@ -97,11 +101,14 @@ class NegociacaoDominioTest extends TestCase
         $negociacao = $this->propor($service)['negociacao'];
         $service->aceitar($this->joao, $negociacao->id);
 
-        $primeira = $service->confirmarVendedor($this->joao, $negociacao->id);
+        $service->confirmarVendedor($this->joao, $negociacao->id);
+        $service->confirmarComprador($this->maria, $negociacao->id);
+        $vendaId = $negociacao->fresh()->venda_id;
         $segunda = $service->confirmarVendedor($this->joao, $negociacao->id);
 
         $this->assertTrue($segunda['reenvio_detectado']);
-        $this->assertSame($primeira['venda']->id, $negociacao->fresh()->venda_id, 'nao_criou_segunda_venda');
+        $this->assertSame($vendaId, $negociacao->fresh()->venda_id, 'nao_criou_segunda_venda');
+        $this->assertSame(1, Venda::count());
     }
 
     public function test_fornecedor_da_fazenda_vendedora_e_reaproveitado_entre_negociacoes(): void

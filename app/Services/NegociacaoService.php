@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Animal;
 use App\Models\Anuncio;
 use App\Models\Fazenda;
 use App\Models\Fornecedor;
@@ -20,11 +21,12 @@ use Illuminate\Support\Facades\DB;
  * VendaService::registrar()/CompraService::registrar() reais — nenhuma
  * lógica de venda/compra nova aqui.
  *
- * Confirmação em 2 fases (§5, corrigido antes do código): VendaService exige
- * autorização da Fazenda vendedora, CompraService da compradora — nenhum
- * usuário real tem relação com as duas. confirmarVendedor()/
- * confirmarComprador() rodam em transações separadas, cada uma autorizada
- * pelo lado certo; a Negociação só conclui quando as duas existirem.
+ * Conclusão na 2ª confirmação (§11, decisão do produtor de 30/11/2026): cada
+ * lado confirma quando quiser, só gravando a confirmação e quem a fez; na 2ª,
+ * venda e compra nascem juntas numa transação só, cada uma autorizada pelo
+ * usuário que confirmou o lado (§5: nenhum usuário tem relação com as duas
+ * fazendas). Se os animais já não estão na fazenda vendedora, a negociação é
+ * cancelada.
  */
 class NegociacaoService
 {
@@ -66,6 +68,11 @@ class NegociacaoService
             throw new DomainException("Anúncio #{$anuncioId} não encontrado ou não está mais disponível.");
         }
 
+        // R14 (§11) — a fazenda não negocia o próprio anúncio.
+        if ($anuncio->fazenda_id === $fazendaCompradoraId) {
+            throw new DomainException('Operação recusada: a Fazenda não pode negociar o próprio anúncio.');
+        }
+
         if ($precoProposto <= 0) {
             throw new DomainException("Negociação exige preco_proposto positivo (recebido: {$precoProposto}).");
         }
@@ -97,136 +104,252 @@ class NegociacaoService
 
         $this->garantirRelacaoComFazenda($usuarioId, $negociacao->anuncio->fazenda_id);
 
-        if ($negociacao->status !== 'proposta') {
-            throw new DomainException("Negociação #{$negociacaoId} só pode ser aceita a partir de status=proposta (atual: {$negociacao->status}).");
-        }
+        return DB::transaction(function () use ($negociacaoId) {
+            [$anuncio, $negociacao] = $this->travar($negociacaoId);
 
-        $negociacao->update(['status' => 'aceita']);
+            if ($negociacao->status !== 'proposta') {
+                throw new DomainException("Negociação #{$negociacaoId} só pode ser aceita a partir de status=proposta (atual: {$negociacao->status}).");
+            }
 
-        return ['negociacao' => $negociacao];
+            // §11 — aceitar não pode valer para um anúncio que já saiu do mercado
+            // (vendido em outra negociação ou com animal fora do rebanho).
+            if (! Anuncio::disponiveis()->where('id', $anuncio->id)->exists()) {
+                throw new DomainException("Anúncio #{$anuncio->id} não está mais disponível — a negociação não pode ser aceita.");
+            }
+
+            $negociacao->update(['status' => 'aceita']);
+
+            return ['negociacao' => $negociacao];
+        });
     }
 
     public function confirmarVendedor(int $usuarioId, int $negociacaoId): array
+    {
+        return $this->confirmar($usuarioId, $negociacaoId, 'vendedor');
+    }
+
+    public function confirmarComprador(int $usuarioId, int $negociacaoId): array
+    {
+        return $this->confirmar($usuarioId, $negociacaoId, 'comprador');
+    }
+
+    /**
+     * Vendedor recusa uma proposta (só a partir de proposta). Idempotente
+     * pelo próprio status.
+     */
+    public function recusar(int $usuarioId, int $negociacaoId): array
     {
         $negociacao = Negociacao::with('anuncio')->find($negociacaoId);
         if (! $negociacao) {
             throw new DomainException("Negociação #{$negociacaoId} não encontrada.");
         }
 
-        $fazendaVendedoraId = $negociacao->anuncio->fazenda_id;
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaVendedoraId);
+        $this->garantirRelacaoComFazenda($usuarioId, $negociacao->anuncio->fazenda_id);
 
-        return DB::transaction(function () use ($usuarioId, $negociacaoId, $fazendaVendedoraId) {
-            $negociacao = Negociacao::with('anuncio.animais')->lockForUpdate()->findOrFail($negociacaoId);
+        return DB::transaction(function () use ($negociacaoId) {
+            [, $negociacao] = $this->travar($negociacaoId);
 
-            if ($negociacao->confirmado_vendedor_em !== null) {
+            if ($negociacao->status === 'recusada') {
                 return ['reenvio_detectado' => true, 'negociacao' => $negociacao];
             }
 
-            if ($negociacao->status !== 'aceita') {
-                throw new DomainException("Confirmação do vendedor exige status=aceita (atual: {$negociacao->status}).");
+            if ($negociacao->status !== 'proposta') {
+                throw new DomainException("Negociação #{$negociacaoId} só pode ser recusada a partir de status=proposta (atual: {$negociacao->status}).");
             }
 
-            $animalIds = $negociacao->anuncio->animais->pluck('id')->all();
+            $negociacao->update(['status' => 'recusada', 'recusada_em' => now()]);
 
-            // A própria checagem interna de VendaService (Animais ativo +
-            // lockForUpdate) já garante que os animais ainda pertencem à
-            // Fazenda e não foram vendidos por nenhum canal — herda de graça
-            // a defesa contra uma 2ª Negociação concorrente vendendo os
-            // mesmos animais (SCHEMA-CONTRATO-MARKETPLACE.md §5).
-            // GATE-DECISAO-DOMINIO-DATA-HORA.md — o momento da confirmação
-            // do vendedor É o momento real do fato Venda neste canal (não há
-            // uma data "combinada" separada da confirmação, diferente do
-            // registro direto de Venda fora do Marketplace).
-            $resultadoVenda = app(VendaService::class)->registrar(
-                $usuarioId,
-                $fazendaVendedoraId,
-                $animalIds,
-                (float) $negociacao->preco_proposto,
-                now()->format('Y-m-d H:i:s'),
-                $negociacao->chave_idempotencia.':venda'
-            );
-
-            $negociacao->update([
-                'venda_id' => $resultadoVenda['venda']->id,
-                'confirmado_vendedor_em' => now(),
+            $this->registrarEvento('negociacao_recusada', $negociacao->fazenda_compradora_id, $negociacao->chave_idempotencia.':recusada', [
+                'tipo' => 'negociacao_recusada',
+                'negociacao_id' => $negociacao->id,
             ]);
 
-            // INV-023 — Anúncio nunca continua ativo depois que o item que
-            // ele anuncia foi vendido. GATE-DECISAO-DOMINIO-DATA-HORA.md —
-            // encerrado_em com data e hora reais, não só o dia.
-            $negociacao->anuncio->update(['status' => 'vendido', 'encerrado_em' => now()]);
-
-            $this->concluirSeAmbosConfirmaram($negociacao);
-
-            return ['reenvio_detectado' => false, 'negociacao' => $negociacao->fresh(), 'venda' => $resultadoVenda['venda']];
+            return ['reenvio_detectado' => false, 'negociacao' => $negociacao->fresh()];
         });
     }
 
-    public function confirmarComprador(int $usuarioId, int $negociacaoId): array
+    /**
+     * Qualquer dos dois lados cancela, a partir de proposta ou aceita.
+     * Idempotente pelo próprio status.
+     */
+    public function cancelar(int $usuarioId, int $negociacaoId, ?string $motivo = null): array
     {
-        $negociacao = Negociacao::find($negociacaoId);
+        $negociacao = Negociacao::with('anuncio')->find($negociacaoId);
         if (! $negociacao) {
             throw new DomainException("Negociação #{$negociacaoId} não encontrada.");
         }
 
-        $this->garantirRelacaoComFazenda($usuarioId, $negociacao->fazenda_compradora_id);
+        $usuario = Usuario::findOrFail($usuarioId);
+        $fazendaVendedoraId = $negociacao->anuncio->fazenda_id;
+        if ($usuario->temRelacaoComFazenda($fazendaVendedoraId)) {
+            $fazendaQueCancela = $fazendaVendedoraId;
+            $quem = 'vendedor';
+        } elseif ($usuario->temRelacaoComFazenda($negociacao->fazenda_compradora_id)) {
+            $fazendaQueCancela = $negociacao->fazenda_compradora_id;
+            $quem = 'comprador';
+        } else {
+            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com nenhuma das Fazendas da Negociação.");
+        }
 
-        return DB::transaction(function () use ($usuarioId, $negociacaoId) {
-            $negociacao = Negociacao::with('anuncio.animais', 'anuncio.fazenda')->lockForUpdate()->findOrFail($negociacaoId);
+        $motivo = ($motivo !== null && trim($motivo) !== '') ? mb_substr(trim($motivo), 0, 255) : "cancelada pelo {$quem}";
 
-            if ($negociacao->confirmado_comprador_em !== null) {
+        return DB::transaction(function () use ($negociacaoId, $fazendaQueCancela, $motivo) {
+            [, $negociacao] = $this->travar($negociacaoId);
+
+            if ($negociacao->status === 'cancelada') {
+                return ['reenvio_detectado' => true, 'negociacao' => $negociacao];
+            }
+
+            if (! in_array($negociacao->status, ['proposta', 'aceita'], true)) {
+                throw new DomainException("Negociação #{$negociacaoId} só pode ser cancelada a partir de proposta ou aceita (atual: {$negociacao->status}).");
+            }
+
+            $this->cancelarNegociacao($negociacao, $fazendaQueCancela, $motivo);
+
+            return ['reenvio_detectado' => false, 'negociacao' => $negociacao->fresh()];
+        });
+    }
+
+    /**
+     * SCHEMA-CONTRATO-MARKETPLACE.md §11 — "Tudo na 2ª confirmação". Cada lado
+     * confirma quando quiser; a venda e a compra nascem juntas na 2ª, na mesma
+     * transação, depois de reconferir os animais. Ordem das travas: anúncio,
+     * negociação, animais (lotes dentro de VendaService).
+     */
+    private function confirmar(int $usuarioId, int $negociacaoId, string $lado): array
+    {
+        $previa = Negociacao::with('anuncio')->find($negociacaoId);
+        if (! $previa) {
+            throw new DomainException("Negociação #{$negociacaoId} não encontrada.");
+        }
+
+        $fazendaDoLado = $lado === 'vendedor' ? $previa->anuncio->fazenda_id : $previa->fazenda_compradora_id;
+        $this->garantirRelacaoComFazenda($usuarioId, $fazendaDoLado);
+
+        $outro = $lado === 'vendedor' ? 'comprador' : 'vendedor';
+
+        return DB::transaction(function () use ($usuarioId, $negociacaoId, $lado, $outro) {
+            [$anuncio, $negociacao] = $this->travar($negociacaoId);
+
+            if ($negociacao->{"confirmado_{$lado}_em"} !== null) {
                 return ['reenvio_detectado' => true, 'negociacao' => $negociacao];
             }
 
             if ($negociacao->status !== 'aceita') {
-                throw new DomainException("Confirmação do comprador exige status=aceita (atual: {$negociacao->status}).");
+                throw new DomainException("Confirmação do {$lado} exige status=aceita (atual: {$negociacao->status}).");
             }
 
-            $fornecedor = $this->buscarOuCriarFornecedorParaFazenda($negociacao->anuncio->fazenda_id, $negociacao->anuncio->fazenda->nome);
+            $negociacao->update(["confirmado_{$lado}_em" => now(), "confirmado_{$lado}_por" => $usuarioId]);
 
-            $valoresPorAnimal = $this->dividirPrecoIgualmente(
-                (float) $negociacao->preco_proposto,
-                $negociacao->anuncio->animais->count()
-            );
+            if ($negociacao->{"confirmado_{$outro}_em"} === null) {
+                return ['reenvio_detectado' => false, 'negociacao' => $negociacao->fresh()];
+            }
 
-            // GATE-DECISAO-DOMINIO-DATA-HORA.md — mesmo raciocínio do lado
-            // vendedor: o momento da confirmação do comprador É o momento
-            // real do fato Compra neste canal.
-            $resultadoCompra = app(CompraService::class)->registrar(
-                $usuarioId,
-                $negociacao->fazenda_compradora_id,
-                $fornecedor->id,
-                $valoresPorAnimal,
-                now()->format('Y-m-d H:i:s'),
-                $negociacao->chave_idempotencia.':compra'
-            );
-
-            $negociacao->update([
-                'compra_id' => $resultadoCompra['compra']->id,
-                'confirmado_comprador_em' => now(),
-            ]);
-
-            $this->concluirSeAmbosConfirmaram($negociacao);
-
-            return ['reenvio_detectado' => false, 'negociacao' => $negociacao->fresh(), 'compra' => $resultadoCompra['compra']];
+            return $this->concluir($negociacao, $anuncio);
         });
     }
 
-    private function concluirSeAmbosConfirmaram(Negociacao $negociacao): void
+    // 2ª confirmação: reconfere os animais (travados) e cria venda e compra.
+    private function concluir(Negociacao $negociacao, Anuncio $anuncio): array
     {
-        $negociacao->refresh();
+        $animalIds = $anuncio->animais()->pluck('animais.id')->all();
+        sort($animalIds);
 
-        if ($negociacao->confirmado_vendedor_em !== null && $negociacao->confirmado_comprador_em !== null && $negociacao->status !== 'concluida') {
-            $negociacao->update(['status' => 'concluida', 'concluida_em' => now()]);
+        $animais = Animal::whereIn('id', $animalIds)->orderBy('id')->lockForUpdate()->get();
+        $todosNoRebanho = $animais->count() === count($animalIds)
+            && $animais->every(fn (Animal $a) => $a->status === 'ativo' && $a->fazenda_id === $anuncio->fazenda_id);
 
-            $this->registrarEvento('negociacao_concluida', $negociacao->fazenda_compradora_id, $negociacao->chave_idempotencia, [
-                'tipo' => 'negociacao_concluida',
-                'negociacao_id' => $negociacao->id,
-                'venda_id' => $negociacao->venda_id,
-                'compra_id' => $negociacao->compra_id,
-            ]);
+        if (! $todosNoRebanho) {
+            $this->cancelarNegociacao($negociacao, null, 'os animais saíram do rebanho do vendedor');
+
+            return ['reenvio_detectado' => false, 'cancelada' => true, 'negociacao' => $negociacao->fresh()];
         }
+
+        $preco = (float) $negociacao->preco_proposto;
+
+        $venda = app(VendaService::class)->registrar(
+            $negociacao->confirmado_vendedor_por,
+            $anuncio->fazenda_id,
+            $animalIds,
+            $preco,
+            now()->format('Y-m-d H:i:s'),
+            $negociacao->chave_idempotencia.':venda'
+        )['venda'];
+
+        $fornecedor = $this->buscarOuCriarFornecedorParaFazenda($anuncio->fazenda_id, $anuncio->fazenda->nome);
+
+        $compra = app(CompraService::class)->registrar(
+            $negociacao->confirmado_comprador_por,
+            $negociacao->fazenda_compradora_id,
+            $fornecedor->id,
+            $this->dividirPrecoIgualmente($preco, count($animalIds)),
+            now()->format('Y-m-d H:i:s'),
+            $negociacao->chave_idempotencia.':compra'
+        )['compra'];
+
+        $negociacao->update([
+            'venda_id' => $venda->id,
+            'compra_id' => $compra->id,
+            'status' => 'concluida',
+            'concluida_em' => now(),
+        ]);
+
+        // INV-023 — o anúncio nunca continua ativo depois que o item foi vendido.
+        $anuncio->update(['status' => 'vendido', 'encerrado_em' => now()]);
+
+        $this->registrarEvento('negociacao_concluida', $negociacao->fazenda_compradora_id, $negociacao->chave_idempotencia, [
+            'tipo' => 'negociacao_concluida',
+            'negociacao_id' => $negociacao->id,
+            'venda_id' => $venda->id,
+            'compra_id' => $compra->id,
+        ]);
+
+        Negociacao::where('anuncio_id', $anuncio->id)
+            ->where('id', '!=', $negociacao->id)
+            ->whereIn('status', ['proposta', 'aceita'])
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get()
+            ->each(fn (Negociacao $outra) => $this->cancelarNegociacao($outra, null, 'anúncio vendido em outra negociação'));
+
+        return [
+            'reenvio_detectado' => false,
+            'negociacao' => $negociacao->fresh(),
+            'venda' => $venda,
+            'compra' => $compra,
+        ];
+    }
+
+    private function cancelarNegociacao(Negociacao $negociacao, ?int $fazendaQueCancelaId, string $motivo): void
+    {
+        $negociacao->update([
+            'status' => 'cancelada',
+            'cancelada_em' => now(),
+            'cancelada_por_fazenda_id' => $fazendaQueCancelaId,
+            'motivo_cancelamento' => $motivo,
+        ]);
+
+        $this->registrarEvento('negociacao_cancelada', $negociacao->fazenda_compradora_id, $negociacao->chave_idempotencia.':cancelada', [
+            'tipo' => 'negociacao_cancelada',
+            'negociacao_id' => $negociacao->id,
+            'cancelada_por_fazenda_id' => $fazendaQueCancelaId,
+            'motivo' => $motivo,
+        ]);
+    }
+
+    /**
+     * Ordem de travas de confirmar, recusar, cancelar e aceitar: anúncio, depois
+     * negociação (§11). Só vale dentro de uma transação.
+     *
+     * @return array{0: Anuncio, 1: Negociacao}
+     */
+    private function travar(int $negociacaoId): array
+    {
+        $anuncioId = Negociacao::findOrFail($negociacaoId)->anuncio_id;
+        $anuncio = Anuncio::with('fazenda')->lockForUpdate()->findOrFail($anuncioId);
+        $negociacao = Negociacao::lockForUpdate()->findOrFail($negociacaoId);
+
+        return [$anuncio, $negociacao];
     }
 
     /**
