@@ -143,14 +143,7 @@ class LoteService
             ->selectRaw('lote_id, COUNT(*) as qtd, SUM(custo_aquisicao) as total')
             ->get()->keyBy('lote_id');
 
-        // custo_aquisicao: campo de transição, igual ao custo_total (a soma dos custos dos
-        // animais ativos, nunca a coluna antiga). A tela Lotes de hoje o lê; o 4b o tira.
-        return $lotes->map(function (Lote $lote) use ($somas) {
-            $resumo = $this->resumo($lote, (int) ($somas[$lote->id]->qtd ?? 0), (float) ($somas[$lote->id]->total ?? 0));
-            $resumo['custo_aquisicao'] = $resumo['custo_total'];
-
-            return $resumo;
-        })->all();
+        return $lotes->map(fn (Lote $lote) => $this->resumo($lote, (int) ($somas[$lote->id]->qtd ?? 0), (float) ($somas[$lote->id]->total ?? 0)))->all();
     }
 
     /** @return array<string, mixed> */

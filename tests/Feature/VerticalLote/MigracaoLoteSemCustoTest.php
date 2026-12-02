@@ -25,6 +25,11 @@ class MigracaoLoteSemCustoTest extends TestCase
         return require __DIR__.'/../../../database/migrations/2026_12_04_100001_lote_sem_custo.php';
     }
 
+    private function migracao2()
+    {
+        return require __DIR__.'/../../../database/migrations/2026_12_04_100002_lotes_tira_colunas_antigas.php';
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -69,6 +74,8 @@ class MigracaoLoteSemCustoTest extends TestCase
     /** O banco como estava antes da migração: sem nome, sem desfeito_em, colunas antigas obrigatórias. */
     private function descer(): void
     {
+        // A 2ª migração desce antes da 1ª: ela devolve as duas colunas que a 1ª altera.
+        $this->migracao2()->down();
         $this->migracao()->down();
         $this->assertFalse(Schema::hasColumn('lotes', 'nome'));
         $this->assertFalse(Schema::hasColumn('lotes', 'desfeito_em'));
@@ -87,6 +94,8 @@ class MigracaoLoteSemCustoTest extends TestCase
 
     public function test_sobe_duas_vezes_sem_erro_de_coluna_duplicada(): void
     {
+        $this->descer();
+        $this->migracao()->up();
         $this->migracao()->up();
 
         $this->assertTrue(Schema::hasColumn('lotes', 'nome'));
@@ -95,11 +104,14 @@ class MigracaoLoteSemCustoTest extends TestCase
 
     public function test_sobe_acrescentando_e_deixando_as_colunas_antigas_anulaveis(): void
     {
+        // Só a 1ª migração aplicada: o banco do fim do passo 1.
+        $this->migracao2()->down();
+
         $this->assertTrue(Schema::hasColumn('lotes', 'nome'));
         $this->assertTrue(Schema::hasColumn('lotes', 'desfeito_em'));
         $this->assertTrue(Schema::hasTable('lote_historico'));
         $this->assertTrue(Schema::hasColumn('venda_animal', 'custo_era_media_do_lote'));
-        $this->assertTrue(Schema::hasColumn('lotes', 'qtd_animais'), 'as_colunas_antigas_ficam_ate_o_4b');
+        $this->assertTrue(Schema::hasColumn('lotes', 'qtd_animais'), 'as_colunas_antigas_ficam_ate_a_2a_migracao');
         $this->assertTrue(Schema::hasColumn('lotes', 'custo_aquisicao'));
 
         // O código novo cria lote sem as duas colunas.
