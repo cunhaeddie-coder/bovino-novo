@@ -27,8 +27,9 @@ class Animal extends Model
         'peso_nascimento' => 'decimal:2',
     ];
 
-    // SCHEMA-CONTRATO-COMPRA.md §5 — lote_id e custo_aquisicao são
-    // mutuamente exclusivos: nunca os dois preenchidos, nunca os dois nulos.
+    // SCHEMA-CONTRATO-COMPRA.md §5 — pelo menos um entre lote_id e
+    // custo_aquisicao (DA11, passo 0): os dois juntos são aceitos, porque a
+    // migração do item 4 grava custo no animal de lote; nunca os dois nulos.
     // Guard de aplicação (não DB CHECK — SQLite não aceita CHECK via ALTER
     // TABLE em coluna existente, e um guard que só existisse em MySQL
     // reproduziria exatamente o ponto cego que o Princípio 4b existe pra
@@ -44,11 +45,9 @@ class Animal extends Model
     protected static function booted(): void
     {
         $regra = function (self $animal) {
-            $temLote = $animal->lote_id !== null;
-            $temCusto = $animal->custo_aquisicao !== null;
-            if ($temLote === $temCusto) {
+            if ($animal->lote_id === null && $animal->custo_aquisicao === null) {
                 throw new LogicException(
-                    'Animal precisa ter exatamente um entre lote_id e custo_aquisicao — nunca os dois, nunca nenhum.'
+                    'Animal precisa ter pelo menos um entre lote_id e custo_aquisicao — nunca nenhum dos dois.'
                 );
             }
         };
