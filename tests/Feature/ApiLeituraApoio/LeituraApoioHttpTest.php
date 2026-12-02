@@ -84,9 +84,10 @@ class LeituraApoioHttpTest extends TestCase
 
     public function test_listar_fornecedores_via_http(): void
     {
-        Fornecedor::create(['nome' => 'Fazenda Marília']);
+        Fornecedor::create(['nome' => 'Fazenda Marília', 'fazenda_dona_id' => $this->fazenda]);
+        Fornecedor::create(['nome' => 'Geral antigo']);
 
-        $resposta = $this->auth()->getJson('/api/fornecedores');
+        $resposta = $this->auth()->getJson("/api/fornecedores?fazenda_id={$this->fazenda}");
 
         $resposta->assertStatus(200);
         $this->assertCount(1, $resposta->json('fornecedores'));
@@ -122,6 +123,6 @@ class LeituraApoioHttpTest extends TestCase
 
     public function test_leitura_de_apoio_sem_token_retorna_401(): void
     {
-        $this->getJson('/api/fornecedores')->assertStatus(401);
+        $this->getJson("/api/fornecedores?fazenda_id={$this->fazenda}")->assertStatus(401);
     }
 }

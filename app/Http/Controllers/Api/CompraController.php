@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Api\Concerns\ConfereFornecedorDaRota;
 use App\Http\Controllers\Controller;
 use App\Models\Compra;
 use App\Models\Usuario;
@@ -17,6 +18,8 @@ use Illuminate\Http\Request;
  */
 class CompraController extends Controller
 {
+    use ConfereFornecedorDaRota;
+
     public function __construct(private readonly CompraService $compras, private readonly DetalheNegocioService $detalhes) {}
 
     public function index(Request $request)
@@ -61,6 +64,8 @@ class CompraController extends Controller
             'data_compra' => ['required', 'string'],
             'chave_idempotencia' => ['required', 'string'],
         ]);
+
+        $this->conferirFornecedorDaFazenda($request->user()->id, (int) $dados['fazenda_id'], (int) $dados['fornecedor_id']);
 
         $resultado = $this->compras->registrar(
             $request->user()->id,

@@ -31,7 +31,7 @@ class ArrendamentoHttpTest extends TestCase
         $this->fazenda = Fazenda::create(['nome' => 'Fazenda Alegria'])->id;
         $usuario = app(AuthService::class)->registrar('José', 'jose@fazenda.com', null, 'senha123');
         Papel::create(['usuario_id' => $usuario->id, 'fazenda_id' => $this->fazenda, 'papel' => 'dono']);
-        $this->fornecedor = Fornecedor::create(['nome' => 'Fazenda Vizinha'])->id;
+        $this->fornecedor = Fornecedor::create(['nome' => 'Fazenda Vizinha', 'fazenda_dona_id' => $this->fazenda])->id;
         $this->token = Usuario::where('email', 'jose@fazenda.com')->firstOrFail()->createToken('teste')->plainTextToken;
     }
 

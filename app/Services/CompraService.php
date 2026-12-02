@@ -6,9 +6,9 @@ use App\Models\Animal;
 use App\Models\Compra;
 use App\Models\CompraItem;
 use App\Models\FormaPagamento;
-use App\Models\Fornecedor;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\Usuario;
+use App\Services\Concerns\ConfereFornecedorDaGravacao;
 use App\Services\Concerns\DeclaraParcelas;
 use App\Services\Concerns\RegistraEventoDominio;
 use Carbon\Carbon;
@@ -25,6 +25,7 @@ use Illuminate\Support\Facades\DB;
  */
 class CompraService
 {
+    use ConfereFornecedorDaGravacao;
     use DeclaraParcelas;
     use RegistraEventoDominio;
 
@@ -94,12 +95,15 @@ class CompraService
         // o chamador recebia ModelNotFoundException, não um erro que diz o
         // que realmente aconteceu. Checado explicitamente, antes da
         // transação, mesmo padrão de garantirRelacaoComFazenda().
-        if (! Fornecedor::find($fornecedorId)) {
-            throw new DomainException("Fornecedor #{$fornecedorId} não encontrado.");
-        }
+        $this->fornecedorDaGravacao($fornecedorId, $fazendaId);
 
         try {
             return DB::transaction(function () use ($fazendaId, $fornecedorId, $valoresPorAnimal, $dataCompra, $chaveIdempotencia, $parcelas) {
+                // DA3 — primeira leitura da transação: o fornecedor, com trava
+                // compartilhada. Se sumiu entre a conferência e aqui, é "não
+                // encontrado", nunca erro de chave estrangeira.
+                $this->fornecedorDaGravacao($fornecedorId, $fazendaId, true);
+
                 $valorTotal = round(array_sum($valoresPorAnimal), 2);
 
                 [$deducaoFiscal, $ehPremissa] = $this->calcularDeducaoFiscal($fazendaId, $valorTotal);

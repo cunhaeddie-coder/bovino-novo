@@ -30,7 +30,7 @@ class CompraInsumoHttpTest extends TestCase
     {
         parent::setUp();
         $this->fazenda = Fazenda::create(['nome' => 'Fazenda Alegria'])->id;
-        $this->fornecedor = Fornecedor::create(['nome' => 'Agropecuária Central'])->id;
+        $this->fornecedor = Fornecedor::create(['nome' => 'Agropecuária Central', 'fazenda_dona_id' => $this->fazenda])->id;
         $usuario = app(AuthService::class)->registrar('José', 'jose@fazenda.com', null, 'senha123');
         Papel::create(['usuario_id' => $usuario->id, 'fazenda_id' => $this->fazenda, 'papel' => 'dono']);
         $this->token = Usuario::where('email', 'jose@fazenda.com')->firstOrFail()->createToken('teste')->plainTextToken;
