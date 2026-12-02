@@ -3,6 +3,7 @@
 namespace Tests\Feature\VerticalLote;
 
 use App\Models\Fazenda;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -75,6 +76,21 @@ class MigracaoLoteSemCustoTest extends TestCase
         $this->assertFalse(Schema::hasColumn('venda_animal', 'custo_era_media_do_lote'));
         $this->assertTrue(Schema::hasColumn('lotes', 'qtd_animais'));
         $this->assertTrue(Schema::hasColumn('lotes', 'custo_aquisicao'));
+
+        // As duas colunas voltaram a ser obrigatórias.
+        try {
+            DB::table('lotes')->insert(['fazenda_id' => $this->fazenda, 'created_at' => now(), 'updated_at' => now()]);
+            $this->fail('lote sem qtd_animais e custo_aquisicao devia ser recusado depois de descer');
+        } catch (QueryException) {
+        }
+    }
+
+    public function test_sobe_duas_vezes_sem_erro_de_coluna_duplicada(): void
+    {
+        $this->migracao()->up();
+
+        $this->assertTrue(Schema::hasColumn('lotes', 'nome'));
+        $this->assertTrue(Schema::hasTable('lote_historico'));
     }
 
     public function test_sobe_acrescentando_e_deixando_as_colunas_antigas_anulaveis(): void

@@ -84,7 +84,7 @@ class CustoPorAnimalTest extends TestCase
         $this->assertSame($loteA->id, (int) Animal::find($a1)->lote_id, 'o_animal_volta_ao_lote_dele');
         $this->assertEqualsWithDelta(1850.00, (float) Animal::find($a1)->custo_aquisicao, 0.01);
         $this->assertEqualsWithDelta(4000.00, (float) $loteA->animais()->where('status', 'ativo')->sum('custo_aquisicao'), 0.01);
-        $this->assertSame(1, $loteB->animais()->where('status', 'ativo')->count(), 'o_lote_B_continua_com_um_animal_vendido');
+        $this->assertSame(1, $loteB->animais()->where('status', 'ativo')->count(), 'o_lote_B_continua_com_um_animal_ativo');
     }
 
     public function test_lote_misto_com_avulso_tem_cpv_de_cada_animal_e_o_lote_nao_muda(): void

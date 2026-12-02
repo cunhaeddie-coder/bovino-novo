@@ -50,6 +50,17 @@ class SchemaEstruturalTest extends TestCase
         $this->assertEquals(15000.00, $animal->fresh()->custo_aquisicao);
     }
 
+    public function test_animal_com_lote_e_sem_custo_e_recusado(): void
+    {
+        $fazenda = Fazenda::create(['nome' => 'A']);
+        $lote = Lote::create(['fazenda_id' => $fazenda->id, 'nome' => 'Lote de teste']);
+
+        $this->assertThrows(
+            fn () => Animal::create(['fazenda_id' => $fazenda->id, 'lote_id' => $lote->id, 'custo_aquisicao' => null, 'status' => 'ativo']),
+            LogicException::class
+        );
+    }
+
     public function test_animal_nao_pode_ficar_sem_custo_nem_em_lote(): void
     {
         $fazenda = Fazenda::create(['nome' => 'A']);

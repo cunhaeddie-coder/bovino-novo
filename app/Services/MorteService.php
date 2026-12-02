@@ -16,9 +16,9 @@ use Illuminate\Support\Facades\DB;
  * traduzindo SCHEMA-CONTRATO-MORTE.md pra código real. Diferente de
  * Marketplace/GTA, NUNCA chama VendaService — isso fabricaria um resultado
  * financeiro (CPV, receita, ObrigacaoFinanceira) que a Morte, por decisão
- * direta do produtor, nunca tem. Replica o mesmo algoritmo de recálculo
- * proporcional de Lote que VendaService::registrar() já tem provado
- * (INV-001, "venda, morte, perda"), como código próprio.
+ * direta do produtor, nunca tem. Desde a E4 (DA10) a morte não toca o lote
+ * nem o custo de ninguém: cada animal tem o custo dele, e o lote só conta os
+ * animais ativos, lidos dos animais (INV-001, "venda, morte, perda").
  */
 class MorteService
 {

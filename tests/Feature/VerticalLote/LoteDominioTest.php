@@ -349,6 +349,19 @@ class LoteDominioTest extends TestCase
         }
     }
 
+    public function test_criar_com_a_mesma_chave_e_os_mesmos_animais_devolve_o_reenvio_sem_nada_a_mais(): void
+    {
+        $primeiro = $this->lotes->criar($this->dono, $this->fazenda, 'Lote', [$this->animais[0], $this->animais[1]], 'chave-unica');
+
+        $segundo = $this->lotes->criar($this->dono, $this->fazenda, 'Lote', [$this->animais[0], $this->animais[1]], 'chave-unica');
+
+        $this->assertTrue($segundo['reenvio_detectado']);
+        $this->assertSame($primeiro['lote']->id, $segundo['lote']->id);
+        $this->assertSame(1, DB::table('lotes')->count());
+        $this->assertSame(1, DB::table('lote_historico')->count());
+        $this->assertSame(1, EventoDominio::where('tipo', 'lote_criado')->count());
+    }
+
     public function test_mesma_chave_em_fazendas_diferentes_sao_acoes_independentes(): void
     {
         [$fazendaB, $donoB] = $this->fazendaComDono('Fazenda Serra Azul', 'beto@x.com');

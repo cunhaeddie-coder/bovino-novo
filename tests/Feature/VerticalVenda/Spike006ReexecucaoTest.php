@@ -104,8 +104,7 @@ class Spike006ReexecucaoTest extends TestCase
         $this->assertSame(10, $ativosB, 'a5_fazenda_b_intacta');
 
         // a6 — INV-001, patrimônio recalculado
-        $custoEsperado = round(round(524000.00 / 150, 2) * 122, 2);
-        $this->assertEqualsWithDelta($custoEsperado, (float) Animal::where('lote_id', $this->loteA)->where('status', 'ativo')->sum('custo_aquisicao'), 0.02, 'a6_patrimonio_lido_dos_animais_ativos_inv001');
+        $this->assertEqualsWithDelta(426186.26, (float) Animal::where('lote_id', $this->loteA)->where('status', 'ativo')->sum('custo_aquisicao'), 0.02, 'a6_patrimonio_lido_dos_animais_ativos_inv001');
 
         // a7
         $cpvEsperado = round(round(524000.00 / 150, 2) * 28, 2);
@@ -183,11 +182,10 @@ class Spike006ReexecucaoTest extends TestCase
 
         // b6
         $cpvEsperado = round(round(524000.00 / 150, 2) * 28, 2);
-        // DA2: o CPV da correção é a soma dos custos gravados dos 26 que ficam
-        // (custo de cada animal arredondado a 2 casas; o último dos 28
-        // absorve o centavo e saiu da venda).
-        $this->assertEqualsWithDelta(round(round($cpvEsperado / 28, 2) * 26, 2), $correcao['novo_cpv'], 0.001, 'b6_valores_recalculados');
-        $this->assertEqualsWithDelta(round($cpvEsperado * 26 / 28, 2), $correcao['novo_cpv'], 0.10, 'b6_valores_recalculados');
+        // Cada animal custa 524.000 / 150 = 3.493,33 (2 casas). Os 28 da venda somam
+        // 97.813,24; os 26 que ficam, 90.826,58 (DA2: soma dos custos gravados).
+        $this->assertEqualsWithDelta(97813.24, $cpvEsperado, 0.001);
+        $this->assertEqualsWithDelta(90826.58, $correcao['novo_cpv'], 0.001, 'b6_valores_recalculados');
 
         // b7
         $eventoCorrecao = EventoDominio::where('tipo', 'venda_corrigida')->first();

@@ -20,30 +20,41 @@ return new class extends Migration
     {
         $this->adiarChavesEstrangeirasNoSqlite();
 
+        // Cada passo confere antes de criar: no MySQL a estrutura não volta com a
+        // transação, e um 2º up() depois de um preenchimento que falhou não pode
+        // dar "Duplicate column".
         Schema::table('lotes', function (Blueprint $table) {
-            $table->string('nome', 80)->nullable()->after('fazenda_id');
-            $table->timestamp('desfeito_em')->nullable()->after('custo_aquisicao');
+            if (! Schema::hasColumn('lotes', 'nome')) {
+                $table->string('nome', 80)->nullable()->after('fazenda_id');
+            }
+            if (! Schema::hasColumn('lotes', 'desfeito_em')) {
+                $table->timestamp('desfeito_em')->nullable()->after('custo_aquisicao');
+            }
             $table->unsignedInteger('qtd_animais')->nullable()->change();
             $table->decimal('custo_aquisicao', 14, 2)->nullable()->change();
         });
 
-        Schema::create('lote_historico', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('fazenda_id')->constrained('fazendas');
-            $table->foreignId('lote_id')->constrained('lotes');
-            $table->foreignId('usuario_id')->constrained('usuarios');
-            $table->string('tipo', 20);
-            $table->json('animal_ids');
-            $table->string('chave_idempotencia');
-            $table->timestamp('created_at')->nullable();
+        if (! Schema::hasTable('lote_historico')) {
+            Schema::create('lote_historico', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('fazenda_id')->constrained('fazendas');
+                $table->foreignId('lote_id')->constrained('lotes');
+                $table->foreignId('usuario_id')->constrained('usuarios');
+                $table->string('tipo', 20);
+                $table->json('animal_ids');
+                $table->string('chave_idempotencia');
+                $table->timestamp('created_at')->nullable();
 
-            $table->unique(['fazenda_id', 'chave_idempotencia']);
-            $table->index(['lote_id', 'id']);
-        });
+                $table->unique(['fazenda_id', 'chave_idempotencia']);
+                $table->index(['lote_id', 'id']);
+            });
+        }
 
-        Schema::table('venda_animal', function (Blueprint $table) {
-            $table->boolean('custo_era_media_do_lote')->default(false);
-        });
+        if (! Schema::hasColumn('venda_animal', 'custo_era_media_do_lote')) {
+            Schema::table('venda_animal', function (Blueprint $table) {
+                $table->boolean('custo_era_media_do_lote')->default(false);
+            });
+        }
 
         DB::transaction(function () {
             DB::table('lotes')->orderBy('id')->each(function ($lote) {
@@ -108,9 +119,6 @@ return new class extends Migration
 
         $qtd = (int) $lote->qtd_animais;
         $total = round((float) $lote->custo_aquisicao, 2);
-        if ($qtd <= 0) {
-            Log::warning("Lote {$lote->id}: qtd_animais {$qtd}, os animais sem custo ficam com 0,00.");
-        }
         $unitario = $qtd > 0 ? round($total / $qtd, 2) : 0.0;
 
         $ativos = $semCusto->where('status', 'ativo')->values();
@@ -118,7 +126,9 @@ return new class extends Migration
         // A soma dos ativos bate com o custo do lote (o número que a venda usaria
         // hoje) quando o número de ativos bate com qtd_animais e nenhum já tinha custo.
         $acertaCentavos = $ativosDoLote === $qtd && $ativos->count() === $qtd;
-        if ($ativosDoLote !== $qtd) {
+        if ($qtd <= 0) {
+            Log::warning("Lote {$lote->id}: qtd_animais {$qtd}; ativo, morto e transferido sem custo ficam com 0,00 e o vendido recebe o custo gravado na venda.");
+        } elseif ($ativosDoLote !== $qtd) {
             Log::warning("Lote {$lote->id}: {$ativosDoLote} animais ativos para qtd_animais {$qtd}; cada um recebe o custo dividido por {$qtd}, sem acerto de centavos.");
         }
 

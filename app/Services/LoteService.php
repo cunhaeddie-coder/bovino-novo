@@ -45,9 +45,20 @@ class LoteService
 
         try {
             return DB::transaction(function () use ($usuarioId, $fazendaId, $nome, $animalIds, $chaveIdempotencia) {
-                $lote = Lote::create(['fazenda_id' => $fazendaId, 'nome' => $nome]);
+                // Trava os animais ANTES de inserir o lote. Se algum já não está livre,
+                // pode ser o mesmo pedido que outra requisição acabou de gravar (a
+                // linha do histórico é a idempotência): nada foi gravado aqui ainda,
+                // então devolve o reenvio; senão, recusa.
+                $livres = $this->travarAnimaisLivres($fazendaId, $animalIds);
+                if ($livres->count() !== count($animalIds)) {
+                    if ($existente = $this->reenvio($fazendaId, $chaveIdempotencia, true)) {
+                        return $existente;
+                    }
+                    throw new DomainException('Um ou mais animais não são ativos desta fazenda e sem lote — nenhum efeito parcial aplicado.');
+                }
 
-                $this->travarEPrenderAnimais($fazendaId, $lote->id, $animalIds, $usuarioId, 'criar');
+                $lote = Lote::create(['fazenda_id' => $fazendaId, 'nome' => $nome]);
+                Animal::whereIn('id', $animalIds)->update(['lote_id' => $lote->id]);
 
                 $this->gravar($usuarioId, $fazendaId, $lote, 'criado', $animalIds, $chaveIdempotencia, 'lote_criado', ['nome' => $nome]);
 
@@ -84,7 +95,7 @@ class LoteService
         try {
             return DB::transaction(function () use ($usuarioId, $fazendaId, $loteId, $chaveIdempotencia) {
                 $lote = $this->travarLote($fazendaId, $loteId);
-                if ($existente = $this->reenvio($fazendaId, $chaveIdempotencia)) {
+                if ($existente = $this->reenvio($fazendaId, $chaveIdempotencia, true)) {
                     return $existente;
                 }
                 $this->garantirVivo($lote);
@@ -187,13 +198,17 @@ class LoteService
         try {
             return DB::transaction(function () use ($usuarioId, $fazendaId, $loteId, $animalIds, $chaveIdempotencia, $tipo) {
                 $lote = $this->travarLote($fazendaId, $loteId);
-                if ($existente = $this->reenvio($fazendaId, $chaveIdempotencia)) {
+                if ($existente = $this->reenvio($fazendaId, $chaveIdempotencia, true)) {
                     return $existente;
                 }
                 $this->garantirVivo($lote);
 
                 if ($tipo === 'colocados') {
-                    $this->travarEPrenderAnimais($fazendaId, $lote->id, $animalIds, $usuarioId, 'colocar');
+                    $livres = $this->travarAnimaisLivres($fazendaId, $animalIds);
+                    if ($livres->count() !== count($animalIds)) {
+                        throw new DomainException('Um ou mais animais não são ativos desta fazenda e sem lote — nenhum efeito parcial aplicado.');
+                    }
+                    Animal::whereIn('id', $animalIds)->update(['lote_id' => $lote->id]);
                 } else {
                     $achados = Animal::where('fazenda_id', $fazendaId)->whereIn('id', $animalIds)
                         ->where('lote_id', $lote->id)->where('status', 'ativo')
@@ -213,18 +228,12 @@ class LoteService
         }
     }
 
-    /** Trava os animais (ordem de id) e confere, sob a trava, que são ativos da fazenda e sem lote. */
-    private function travarEPrenderAnimais(int $fazendaId, int $loteId, array $animalIds, int $usuarioId, string $acao): void
+    /** Trava (ordem de id) e devolve os animais ativos da fazenda e sem lote, entre os pedidos. */
+    private function travarAnimaisLivres(int $fazendaId, array $animalIds)
     {
-        $achados = Animal::where('fazenda_id', $fazendaId)->whereIn('id', $animalIds)
+        return Animal::where('fazenda_id', $fazendaId)->whereIn('id', $animalIds)
             ->where('status', 'ativo')->whereNull('lote_id')
             ->orderBy('id')->lockForUpdate()->get();
-
-        if ($achados->count() !== count($animalIds)) {
-            throw new DomainException('Um ou mais animais não são ativos desta fazenda e sem lote — nenhum efeito parcial aplicado.');
-        }
-
-        Animal::whereIn('id', $animalIds)->update(['lote_id' => $loteId]);
     }
 
     private function gravar(int $usuarioId, int $fazendaId, Lote $lote, string $tipo, array $animalIds, string $chave, string $evento, array $extra = []): void
@@ -271,9 +280,10 @@ class LoteService
     }
 
     /** @return array{reenvio_detectado: true, lote: Lote}|null */
-    private function reenvio(int $fazendaId, string $chave): ?array
+    private function reenvio(int $fazendaId, string $chave, bool $travar = false): ?array
     {
-        $historico = LoteHistorico::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chave)->first();
+        $historico = LoteHistorico::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chave)
+            ->when($travar, fn ($q) => $q->lockForUpdate())->first();
 
         return $historico ? ['reenvio_detectado' => true, 'lote' => Lote::findOrFail($historico->lote_id)] : null;
     }

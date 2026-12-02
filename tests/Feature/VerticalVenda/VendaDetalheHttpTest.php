@@ -173,6 +173,20 @@ class VendaDetalheHttpTest extends TestCase
         $this->assertSame([false, true], array_column($r->json('venda.animais'), 'custo_e_media_do_lote'));
     }
 
+    public function test_correcao_de_venda_antiga_marcada_continua_dizendo_que_o_custo_era_a_media_do_lote(): void
+    {
+        [$comprado, , , $doLote] = $this->animaisDaVendaDeQuatro();
+        $venda = $this->vender([$comprado, $doLote], 5000, '2026-11-15 10:30:00', 'venda-antiga-2');
+        DB::table('venda_animal')->where('venda_id', $venda->id)->where('animal_id', $doLote->id)->update(['custo_era_media_do_lote' => true]);
+
+        $correcao = app(VendaService::class)->corrigir($this->donoA, $venda->id, [$doLote->id], 2500, 'corr-antiga')['correcao'];
+
+        $r = $this->como($this->tokenA)->getJson("/api/vendas/{$correcao->id}?fazenda_id={$this->fazendaA}")->assertOk();
+        $this->assertSame([$doLote->id], array_column($r->json('venda.animais'), 'id'));
+        $this->assertSame([true], array_column($r->json('venda.animais'), 'custo_e_media_do_lote'));
+        $this->assertTrue((bool) DB::table('venda_animal')->where('venda_id', $correcao->id)->where('animal_id', $doLote->id)->value('custo_era_media_do_lote'));
+    }
+
     public function test_venda_corrigida_duas_vezes_mostra_o_que_mudou_e_a_situacao_de_hoje_de_quem_voltou(): void
     {
         [$comprado, $a2640, $a3180, $doLote] = $this->animaisDaVendaDeQuatro();

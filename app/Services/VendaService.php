@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\Animal;
 use App\Models\FormaPagamento;
 use App\Models\LancamentoFiscal;
-use App\Models\Lote;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\ResponsavelFiscal;
 use App\Models\Usuario;
@@ -285,6 +284,13 @@ class VendaService
                     ->pluck('custo', 'animal_id')
                     ->map(fn ($c) => $c === null ? null : round((float) $c, 2))
                     ->all();
+                // A marca "o custo era a média do lote" (venda antiga, DA11) passa para a
+                // versão nova junto com o custo, que continua sendo esse mesmo número.
+                $marcasDaVersao = DB::table('venda_animal')
+                    ->where('venda_id', $versao->id)
+                    ->pluck('custo_era_media_do_lote', 'animal_id')
+                    ->map(fn ($m) => (bool) $m)
+                    ->all();
                 foreach ($idsDaVersao as $idDaVersao) {
                     if (($custosDaVersao[$idDaVersao] ?? null) === null) {
                         throw new DomainException("Venda #{$versao->id} sem o custo gravado do animal {$idDaVersao}: a correção não pode calcular o CPV.");
@@ -349,7 +355,7 @@ class VendaService
                 // cotações (que passa a ignorar o original já corrigido) ficaria
                 // sem nenhuma linha pra esta venda.
                 $correcao->animais()->attach(
-                    collect($novosAnimalIds)->mapWithKeys(fn (int $id) => [$id => ['custo' => $custosDaVersao[$id]]])->all()
+                    collect($novosAnimalIds)->mapWithKeys(fn (int $id) => [$id => ['custo' => $custosDaVersao[$id], 'custo_era_media_do_lote' => $marcasDaVersao[$id] ?? false]])->all()
                 );
 
                 // Mesmo padrão de registrar() — a correção é um novo fato
