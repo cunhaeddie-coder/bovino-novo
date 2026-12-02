@@ -224,7 +224,7 @@ class DetalheNegocioService
 
     /**
      * Origem de cada animal da venda (DA17): compra, transferência,
-     * nascimento ou sem registro, nesta ordem.
+     * patrimônio inicial, nascimento ou sem registro, nesta ordem.
      *
      * @param  Collection<int,Animal>  $animais  keyBy id
      * @return array<int,array<string,mixed>>
@@ -249,12 +249,20 @@ class DetalheNegocioService
             ->whereIn('transferencia_animal.animal_destino_id', $ids)
             ->pluck('transferencias_fazenda.data_transferencia', 'transferencia_animal.animal_destino_id')->all();
 
+        $entradas = DB::table('entrada_patrimonio_inicial_animais')
+            ->join('entradas_patrimonio_inicial', 'entradas_patrimonio_inicial.id', '=', 'entrada_patrimonio_inicial_animais.entrada_id')
+            ->where('entradas_patrimonio_inicial.fazenda_id', $fazendaId)
+            ->whereIn('entrada_patrimonio_inicial_animais.animal_id', $ids)
+            ->pluck('entradas_patrimonio_inicial.data_referencia', 'entrada_patrimonio_inicial_animais.animal_id')->all();
+
         $resultado = [];
         foreach ($animais as $id => $animal) {
             if (isset($compras[$id])) {
                 $resultado[$id] = ['tipo' => 'compra', 'data' => Carbon::parse($compras[$id]->data_compra)->toDateString(), 'fornecedor' => $compras[$id]->nome];
             } elseif (isset($transferencias[$id])) {
                 $resultado[$id] = ['tipo' => 'transferencia', 'data' => Carbon::parse($transferencias[$id])->toDateString(), 'fornecedor' => null];
+            } elseif (isset($entradas[$id])) {
+                $resultado[$id] = ['tipo' => 'patrimonio_inicial', 'data' => Carbon::parse($entradas[$id])->toDateString(), 'fornecedor' => null];
             } elseif ($animal->tipo_origem === 'nascido_na_fazenda') {
                 $resultado[$id] = ['tipo' => 'nascimento', 'data' => null, 'fornecedor' => null];
             } else {

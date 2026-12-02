@@ -153,6 +153,7 @@ class TransferenciaFazendaService
                         'custo_aquisicao' => $animalOrigem->custo_aquisicao,
                         'status' => 'ativo',
                         'raca' => $animalOrigem->raca,
+                        'sexo' => $animalOrigem->sexo,
                         'tipo_origem' => $animalOrigem->tipo_origem,
                     ]);
 

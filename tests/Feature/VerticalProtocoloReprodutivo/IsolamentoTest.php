@@ -23,7 +23,7 @@ class IsolamentoTest extends TestCase
         $mariazinha = Usuario::create(['nome' => 'Mariazinha'])->id;
         Papel::create(['usuario_id' => $jose, 'fazenda_id' => $fazendaA, 'papel' => 'dono']);
         Papel::create(['usuario_id' => $mariazinha, 'fazenda_id' => $fazendaB, 'papel' => 'dono']);
-        $animal = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => null, 'custo_aquisicao' => 0, 'status' => 'ativo'])->id;
+        $animal = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => null, 'custo_aquisicao' => 0, 'status' => 'ativo', 'sexo' => 'femea'])->id;
 
         $service = app(ProtocoloReprodutivoService::class);
         $registro = $service->iniciar($jose, $fazendaA, [$animal], '2026-01-01 08:00:00', 'protocolo-1');
@@ -40,8 +40,8 @@ class IsolamentoTest extends TestCase
         $mariazinha = Usuario::create(['nome' => 'Mariazinha'])->id;
         Papel::create(['usuario_id' => $jose, 'fazenda_id' => $fazendaA, 'papel' => 'dono']);
         Papel::create(['usuario_id' => $mariazinha, 'fazenda_id' => $fazendaB, 'papel' => 'dono']);
-        $animalA = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => null, 'custo_aquisicao' => 0, 'status' => 'ativo'])->id;
-        $animalB = Animal::create(['fazenda_id' => $fazendaB, 'lote_id' => null, 'custo_aquisicao' => 0, 'status' => 'ativo'])->id;
+        $animalA = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => null, 'custo_aquisicao' => 0, 'status' => 'ativo', 'sexo' => 'femea'])->id;
+        $animalB = Animal::create(['fazenda_id' => $fazendaB, 'lote_id' => null, 'custo_aquisicao' => 0, 'status' => 'ativo', 'sexo' => 'femea'])->id;
 
         $service = app(ProtocoloReprodutivoService::class);
         $resultadoA = $service->iniciar($jose, $fazendaA, [$animalA], '2026-01-01 08:00:00', 'chave-igual');

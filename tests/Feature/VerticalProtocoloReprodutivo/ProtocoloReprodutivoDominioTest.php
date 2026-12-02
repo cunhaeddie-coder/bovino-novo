@@ -39,7 +39,7 @@ class ProtocoloReprodutivoDominioTest extends TestCase
     private function criarAnimais(int $quantidade): array
     {
         return collect(range(1, $quantidade))
-            ->map(fn () => Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 0, 'status' => 'ativo'])->id)
+            ->map(fn () => Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 0, 'status' => 'ativo', 'sexo' => 'femea'])->id)
             ->all();
     }
 

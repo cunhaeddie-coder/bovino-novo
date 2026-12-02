@@ -32,7 +32,7 @@ class ProtocoloReprodutivoFronteirasTest extends TestCase
 
     private function criarAnimal(): int
     {
-        return Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 0, 'status' => 'ativo'])->id;
+        return Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 0, 'status' => 'ativo', 'sexo' => 'femea'])->id;
     }
 
     public function test_chave_idempotencia_vazia_e_recusada(): void
@@ -56,7 +56,7 @@ class ProtocoloReprodutivoFronteirasTest extends TestCase
     public function test_animal_de_outra_fazenda_e_recusado(): void
     {
         $outraFazenda = Fazenda::create(['nome' => 'B'])->id;
-        $animalDeOutraFazenda = Animal::create(['fazenda_id' => $outraFazenda, 'lote_id' => null, 'custo_aquisicao' => 0, 'status' => 'ativo'])->id;
+        $animalDeOutraFazenda = Animal::create(['fazenda_id' => $outraFazenda, 'lote_id' => null, 'custo_aquisicao' => 0, 'status' => 'ativo', 'sexo' => 'femea'])->id;
 
         $this->assertThrows(
             fn () => $this->protocolos->iniciar($this->jose, $this->fazenda, [$animalDeOutraFazenda], '2026-01-01 08:00:00', 'y'),

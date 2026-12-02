@@ -49,8 +49,15 @@ class ConfirmacaoPrenhezService
             return ['reenvio_detectado' => true, 'confirmacao' => $existente];
         }
 
-        if (! Animal::where('fazenda_id', $fazendaId)->where('id', $vacaId)->exists()) {
+        $vaca = Animal::where('fazenda_id', $fazendaId)->where('id', $vacaId)->first();
+        if (! $vaca) {
             throw new DomainException("Vaca #{$vacaId} não encontrada ou não pertence a esta Fazenda.");
+        }
+        if ($vaca->sexo === Animal::SEXO_A_SEXAR) {
+            throw new DomainException("Vaca #{$vacaId} está sem sexo definido: informe o sexo em Animais antes de usar na Reprodução.");
+        }
+        if ($vaca->sexo !== Animal::SEXO_FEMEA) {
+            throw new DomainException("Vaca #{$vacaId} não é fêmea.");
         }
 
         if (! in_array($resultado, ['positivo', 'negativo'], true)) {

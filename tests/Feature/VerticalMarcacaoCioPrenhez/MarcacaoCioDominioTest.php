@@ -37,8 +37,8 @@ class MarcacaoCioDominioTest extends TestCase
         $this->fazenda = Fazenda::create(['nome' => 'Fazenda Alegria'])->id;
         $this->jose = Usuario::create(['nome' => 'José'])->id;
         Papel::create(['usuario_id' => $this->jose, 'fazenda_id' => $this->fazenda, 'papel' => 'dono']);
-        $this->vaca = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo'])->id;
-        $this->rufiao = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 8000, 'status' => 'ativo', 'finalidade' => 'rufião'])->id;
+        $this->vaca = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo', 'sexo' => 'femea'])->id;
+        $this->rufiao = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 8000, 'status' => 'ativo', 'sexo' => 'macho', 'finalidade' => 'rufião'])->id;
     }
 
     public function test_registro_de_marcacao_de_cio(): void
@@ -76,7 +76,7 @@ class MarcacaoCioDominioTest extends TestCase
     {
         // SCHEMA-CONTRATO-MARCACAO-CIO-PRENHEZ.md §2 — sem checagem de
         // finalidade='rufião', decisão registrada explicitamente.
-        $outroAnimal = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 3000, 'status' => 'ativo'])->id;
+        $outroAnimal = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 3000, 'status' => 'ativo', 'sexo' => 'macho'])->id;
 
         $registro = $this->marcacoes->registrar($this->jose, $this->fazenda, $this->vaca, $outroAnimal, '2026-01-01 06:00:00', 'marcacao-sem-finalidade');
 
