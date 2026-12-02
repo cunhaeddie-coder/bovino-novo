@@ -39,15 +39,16 @@ class SchemaEstruturalTest extends TestCase
         $this->assertEquals(15000.00, $animal->fresh()->custo_aquisicao);
     }
 
-    public function test_animal_nao_pode_ter_lote_e_custo_aquisicao_ao_mesmo_tempo(): void
+    public function test_animal_pode_ter_lote_e_custo_aquisicao_ao_mesmo_tempo(): void
     {
+        // DA11, passo 0: a guarda é "pelo menos um"; a migração do item 4 grava custo no animal de lote.
         $fazenda = Fazenda::create(['nome' => 'A']);
         $lote = Lote::create(['fazenda_id' => $fazenda->id, 'qtd_animais' => 1, 'custo_aquisicao' => 100]);
 
-        $this->assertThrows(
-            fn () => Animal::create(['fazenda_id' => $fazenda->id, 'lote_id' => $lote->id, 'custo_aquisicao' => 15000.00, 'status' => 'ativo']),
-            LogicException::class
-        );
+        $animal = Animal::create(['fazenda_id' => $fazenda->id, 'lote_id' => $lote->id, 'custo_aquisicao' => 15000.00, 'status' => 'ativo']);
+
+        $this->assertSame($lote->id, $animal->fresh()->lote_id);
+        $this->assertEquals(15000.00, $animal->fresh()->custo_aquisicao);
     }
 
     public function test_animal_nao_pode_ter_nenhum_dos_dois(): void
