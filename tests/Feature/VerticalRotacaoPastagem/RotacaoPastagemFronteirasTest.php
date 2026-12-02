@@ -31,7 +31,7 @@ class RotacaoPastagemFronteirasTest extends TestCase
         $this->fazenda = Fazenda::create(['nome' => 'Fazenda Alegria'])->id;
         $this->jose = Usuario::create(['nome' => 'José'])->id;
         Papel::create(['usuario_id' => $this->jose, 'fazenda_id' => $this->fazenda, 'papel' => 'dono']);
-        $this->lote = Lote::create(['fazenda_id' => $this->fazenda, 'qtd_animais' => 20, 'custo_aquisicao' => 40000])->id;
+        $this->lote = Lote::create(['fazenda_id' => $this->fazenda, 'nome' => 'Lote de teste'])->id;
     }
 
     public function test_chave_idempotencia_vazia_e_recusada(): void
@@ -45,7 +45,7 @@ class RotacaoPastagemFronteirasTest extends TestCase
     public function test_lote_de_outra_fazenda_e_recusado(): void
     {
         $outraFazenda = Fazenda::create(['nome' => 'B'])->id;
-        $loteDeOutraFazenda = Lote::create(['fazenda_id' => $outraFazenda, 'qtd_animais' => 5, 'custo_aquisicao' => 10000])->id;
+        $loteDeOutraFazenda = Lote::create(['fazenda_id' => $outraFazenda, 'nome' => 'Lote de teste'])->id;
 
         $this->assertThrows(
             fn () => $this->rotacao->registrar($this->jose, $this->fazenda, $loteDeOutraFazenda, null, null, ['nome' => 'Piquete 1', 'dias_descanso' => 20], '2026-01-01 08:00:00', 'x'),

@@ -41,7 +41,7 @@ class PastagemCurralHttpTest extends TestCase
 
     public function test_registrar_troca_de_piquete_com_piquete_novo_via_http(): void
     {
-        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'qtd_animais' => 5, 'custo_aquisicao' => 10000]);
+        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'nome' => 'Lote de teste']);
 
         $resposta = $this->auth()->postJson('/api/trocas-piquete', [
             'fazenda_id' => $this->fazenda,

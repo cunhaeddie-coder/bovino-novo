@@ -72,8 +72,8 @@ class LeituraApoioHttpTest extends TestCase
 
     public function test_filtrar_animais_por_lote_via_http(): void
     {
-        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'qtd_animais' => 2, 'custo_aquisicao' => 6000]);
-        Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote->id, 'custo_aquisicao' => null, 'status' => 'ativo']);
+        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'nome' => 'Lote de teste']);
+        Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote->id, 'custo_aquisicao' => 3000, 'status' => 'ativo']);
         Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 3000, 'status' => 'ativo']);
 
         $resposta = $this->auth()->getJson("/api/animais?fazenda_id={$this->fazenda}&lote_id={$lote->id}");
@@ -105,13 +105,18 @@ class LeituraApoioHttpTest extends TestCase
 
     public function test_listar_lotes_com_custo_medio_calculado_via_http(): void
     {
-        Lote::create(['fazenda_id' => $this->fazenda, 'qtd_animais' => 4, 'custo_aquisicao' => 18400]);
+        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'nome' => 'Lote de teste']);
+        foreach ([3000, 4200, 5000, 6200] as $custo) {
+            Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote->id, 'custo_aquisicao' => $custo, 'status' => 'ativo']);
+        }
 
         $resposta = $this->auth()->getJson("/api/lotes?fazenda_id={$this->fazenda}");
 
         $resposta->assertStatus(200);
         $this->assertCount(1, $resposta->json('lotes'));
         $this->assertEquals(4600, $resposta->json('lotes.0.custo_medio'));
+        $this->assertEquals(18400, $resposta->json('lotes.0.custo_total'));
+        $this->assertEquals(4, $resposta->json('lotes.0.qtd_animais'));
     }
 
     public function test_listar_lotes_de_outra_fazenda_e_recusado(): void

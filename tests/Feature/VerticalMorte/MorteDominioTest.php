@@ -52,19 +52,22 @@ class MorteDominioTest extends TestCase
     }
 
     /** LAB-FA-002 — 10 vacas morrem com valor capitalizado. 🔴 erro no Atual (INV-001 violado) — corrigido aqui. */
-    public function test_morte_com_lote_recalcula_proporcionalmente_inv001(): void
+    public function test_morte_com_lote_nao_toca_o_custo_dos_que_ficam_inv001(): void
     {
-        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'qtd_animais' => 500, 'custo_aquisicao' => 524000.00]);
-        $vacas = collect(range(1, 10))
-            ->map(fn () => Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote->id, 'status' => 'ativo'])->id)
+        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'nome' => 'Lote de teste']);
+        $custos = [1850.00, 3420.00, 2710.00, 1990.00, 2230.00, 3105.00, 1760.00, 2480.00, 2950.00, 3300.00, 2600.00, 2100.00];
+        $todas = collect($custos)
+            ->map(fn ($custo) => Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote->id, 'custo_aquisicao' => $custo, 'status' => 'ativo'])->id)
             ->all();
+        $vacas = array_slice($todas, 0, 10);
+        $ficam = array_slice($todas, 10);
 
         $this->mortes->registrar($this->jose, $this->fazenda, $vacas, 'doença', '2026-01-01 08:00:00', 'morte-fa-002');
 
-        $loteDepois = $lote->fresh();
-        $this->assertSame(490, $loteDepois->qtd_animais, 'baixa_de_10_vacas_do_lote');
-        $custoEsperado = round(524000.00 * 490 / 500, 2);
-        $this->assertEqualsWithDelta($custoEsperado, (float) $loteDepois->custo_aquisicao, 0.02, 'custo_recalculado_proporcionalmente_inv001');
+        $ativos = Animal::where('lote_id', $lote->id)->where('status', 'ativo');
+        $this->assertSame(2, $ativos->count(), 'baixa_de_10_vacas_do_lote');
+        $this->assertEqualsWithDelta(4700.00, (float) $ativos->sum('custo_aquisicao'), 0.001, 'quem_ficou_mantem_o_proprio_custo_inv001');
+        $this->assertEqualsWithDelta(2600.00, (float) Animal::find($ficam[0])->custo_aquisicao, 0.001);
 
         foreach ($vacas as $vacaId) {
             $this->assertSame('morto', Animal::find($vacaId)->status);

@@ -23,7 +23,7 @@ class SchemaEstruturalTest extends TestCase
 
     private function criarLote(int $fazendaId): Lote
     {
-        return Lote::create(['fazenda_id' => $fazendaId, 'qtd_animais' => 10, 'custo_aquisicao' => 5000]);
+        return Lote::create(['fazenda_id' => $fazendaId, 'nome' => 'Lote de teste']);
     }
 
     private function criarPiquete(int $fazendaId, string $nome = 'Piquete 1', int $diasDescanso = 20): Piquete

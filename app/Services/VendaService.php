@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\Animal;
 use App\Models\FormaPagamento;
 use App\Models\LancamentoFiscal;
-use App\Models\Lote;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\ResponsavelFiscal;
 use App\Models\Usuario;
@@ -119,46 +118,18 @@ class VendaService
 
                 $idsVendidos = $animais->pluck('id')->values()->all();
 
-                // INV-001 — recálculo do(s) lote(s) de origem, proporcional ao que saiu.
-                // VERTICAL-COMPRA.md §9 — animal sem Lote (comprado individualmente,
-                // custo_aquisicao próprio) não passa pela derivação de agregado: seu
-                // custo já É o CPV dele, direto, nunca dividido de um lote que não existe.
-                $cpv = 0.0;
-                // DA2 — o custo de cada animal fica gravado na venda
-                // (venda_animal.custo): é ele que a correção usa depois.
+                // E4 (DA10) — todo animal tem custo próprio, em lote ou não: o CPV é a
+                // soma do custo de cada animal e o lote não é lido nem mexido (formar
+                // lote não muda o custo). O custo de cada animal fica gravado na venda
+                // (venda_animal.custo, DA2): é ele que a correção usa depois.
                 $custosPorAnimal = [];
-
-                $semLote = $animais->whereNull('lote_id');
-                foreach ($semLote as $animal) {
+                foreach ($animais as $animal) {
+                    if ($animal->custo_aquisicao === null) {
+                        throw new DomainException("Animal {$animal->id} sem custo de aquisição: a venda não pode calcular o CPV.");
+                    }
                     $custosPorAnimal[$animal->id] = round((float) $animal->custo_aquisicao, 2);
                 }
-                if ($semLote->isNotEmpty()) {
-                    $cpv += round((float) $semLote->sum('custo_aquisicao'), 2);
-                }
-
-                foreach ($animais->whereNotNull('lote_id')->groupBy('lote_id') as $loteId => $doLote) {
-                    $lote = Lote::where('id', $loteId)->lockForUpdate()->firstOrFail();
-                    $qtdSaida = $doLote->count();
-                    $custoUnitario = $lote->custo_aquisicao / $lote->qtd_animais;
-                    $cpvLote = round($custoUnitario * $qtdSaida, 2);
-                    $cpv += $cpvLote;
-
-                    // O último animal do lote absorve o centavo: a soma dos
-                    // custos gravados bate com o CPV daquele lote.
-                    $custoBase = round($cpvLote / $qtdSaida, 2);
-                    $ultimo = $doLote->last()->id;
-                    foreach ($doLote as $animal) {
-                        $custosPorAnimal[$animal->id] = $animal->id === $ultimo
-                            ? round($cpvLote - $custoBase * ($qtdSaida - 1), 2)
-                            : $custoBase;
-                    }
-
-                    $lote->update([
-                        'qtd_animais' => $lote->qtd_animais - $qtdSaida,
-                        'custo_aquisicao' => $lote->custo_aquisicao - $cpvLote,
-                    ]);
-                }
-                $cpv = round($cpv, 2);
+                $cpv = round(array_sum($custosPorAnimal), 2);
 
                 [$deducaoFiscal, $ehPremissa, $taxaAplicada] = $this->calcularDeducaoFiscal($fazendaId, $valorBruto);
                 $receitaLiquida = round($valorBruto - $cpv - $deducaoFiscal, 2);
@@ -313,6 +284,13 @@ class VendaService
                     ->pluck('custo', 'animal_id')
                     ->map(fn ($c) => $c === null ? null : round((float) $c, 2))
                     ->all();
+                // A marca "o custo era a média do lote" (venda antiga, DA11) passa para a
+                // versão nova junto com o custo, que continua sendo esse mesmo número.
+                $marcasDaVersao = DB::table('venda_animal')
+                    ->where('venda_id', $versao->id)
+                    ->pluck('custo_era_media_do_lote', 'animal_id')
+                    ->map(fn ($m) => (bool) $m)
+                    ->all();
                 foreach ($idsDaVersao as $idDaVersao) {
                     if (($custosDaVersao[$idDaVersao] ?? null) === null) {
                         throw new DomainException("Venda #{$versao->id} sem o custo gravado do animal {$idDaVersao}: a correção não pode calcular o CPV.");
@@ -335,14 +313,6 @@ class VendaService
 
                     foreach ($animaisQueVoltam as $animal) {
                         $animal->update(['status' => 'ativo', 'data_saida' => null]);
-
-                        $lote = Lote::where('id', $animal->lote_id)->lockForUpdate()->first();
-                        if ($lote) {
-                            $lote->update([
-                                'qtd_animais' => $lote->qtd_animais + 1,
-                                'custo_aquisicao' => $lote->custo_aquisicao + $custosDaVersao[$animal->id],
-                            ]);
-                        }
                     }
                 }
 
@@ -385,7 +355,7 @@ class VendaService
                 // cotações (que passa a ignorar o original já corrigido) ficaria
                 // sem nenhuma linha pra esta venda.
                 $correcao->animais()->attach(
-                    collect($novosAnimalIds)->mapWithKeys(fn (int $id) => [$id => ['custo' => $custosDaVersao[$id]]])->all()
+                    collect($novosAnimalIds)->mapWithKeys(fn (int $id) => [$id => ['custo' => $custosDaVersao[$id], 'custo_era_media_do_lote' => $marcasDaVersao[$id] ?? false]])->all()
                 );
 
                 // Mesmo padrão de registrar() — a correção é um novo fato

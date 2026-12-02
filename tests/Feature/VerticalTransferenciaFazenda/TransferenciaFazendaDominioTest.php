@@ -133,8 +133,8 @@ class TransferenciaFazendaDominioTest extends TestCase
     /** INV-051 — Animal de Lote fica fora do corte mínimo. */
     public function test_animal_vinculado_a_lote_e_recusado(): void
     {
-        $lote = Lote::create(['fazenda_id' => $this->fazendaOrigemId, 'qtd_animais' => 5, 'custo_aquisicao' => 5000]);
-        $animalDeLote = Animal::create(['fazenda_id' => $this->fazendaOrigemId, 'lote_id' => $lote->id, 'status' => 'ativo']);
+        $lote = Lote::create(['fazenda_id' => $this->fazendaOrigemId, 'nome' => 'Lote de teste']);
+        $animalDeLote = Animal::create(['fazenda_id' => $this->fazendaOrigemId, 'lote_id' => $lote->id, 'custo_aquisicao' => 1000, 'status' => 'ativo']);
 
         $this->expectException(DomainException::class);
         $this->service->transferir($this->usuarioId, $this->fazendaOrigemId, $this->fazendaDestinoId, [$animalDeLote->id], 'chave-1');

@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\Animal;
-use App\Models\Lote;
 use App\Models\Morte;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
@@ -17,9 +16,9 @@ use Illuminate\Support\Facades\DB;
  * traduzindo SCHEMA-CONTRATO-MORTE.md pra código real. Diferente de
  * Marketplace/GTA, NUNCA chama VendaService — isso fabricaria um resultado
  * financeiro (CPV, receita, ObrigacaoFinanceira) que a Morte, por decisão
- * direta do produtor, nunca tem. Replica o mesmo algoritmo de recálculo
- * proporcional de Lote que VendaService::registrar() já tem provado
- * (INV-001, "venda, morte, perda"), como código próprio.
+ * direta do produtor, nunca tem. Desde a E4 (DA10) a morte não toca o lote
+ * nem o custo de ninguém: cada animal tem o custo dele, e o lote só conta os
+ * animais ativos, lidos dos animais (INV-001, "venda, morte, perda").
  */
 class MorteService
 {
@@ -90,21 +89,9 @@ class MorteService
                 $dataSaida = Carbon::parse($dataMorte)->toDateString();
                 $animais->each(fn (Animal $a) => $a->update(['status' => 'morto', 'data_saida' => $dataSaida]));
 
-                // SCHEMA-CONTRATO-MORTE.md §3/§4 — mesmo algoritmo de
-                // VendaService::registrar(), código próprio: animal com
-                // lote_id recalcula o Lote proporcionalmente; animal sem
-                // lote_id (custo_aquisicao próprio) não tem agregado a
-                // ajustar.
-                foreach ($animais->whereNotNull('lote_id')->groupBy('lote_id') as $loteId => $doLote) {
-                    $lote = Lote::where('id', $loteId)->lockForUpdate()->firstOrFail();
-                    $qtdSaida = $doLote->count();
-                    $custoUnitario = $lote->custo_aquisicao / $lote->qtd_animais;
-                    $custoRemovido = round($custoUnitario * $qtdSaida, 2);
-                    $lote->update([
-                        'qtd_animais' => $lote->qtd_animais - $qtdSaida,
-                        'custo_aquisicao' => $lote->custo_aquisicao - $custoRemovido,
-                    ]);
-                }
+                // E4 (DA10) — a morte não toca o lote nem o custo de ninguém: o lote só
+                // conta os animais ativos, lidos dos animais, e o animal que morreu
+                // continua apontando para o lote dele.
 
                 $morte = Morte::create([
                     'fazenda_id' => $fazendaId,

@@ -51,13 +51,13 @@ class RevisaoAdversarialTest extends TestCase
         Papel::create(['usuario_id' => $jose, 'fazenda_id' => $fazendaA, 'papel' => 'dono']);
         Papel::create(['usuario_id' => $mariazinha, 'fazenda_id' => $fazendaB, 'papel' => 'dono']);
 
-        $loteA = Lote::create(['fazenda_id' => $fazendaA, 'qtd_animais' => 2, 'custo_aquisicao' => 200])->id;
-        $a1 = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => $loteA, 'status' => 'ativo'])->id;
-        $a2 = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => $loteA, 'status' => 'ativo'])->id;
+        $loteA = Lote::create(['fazenda_id' => $fazendaA, 'nome' => 'Lote de teste'])->id;
+        $a1 = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => $loteA, 'custo_aquisicao' => 80, 'status' => 'ativo'])->id;
+        $a2 = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => $loteA, 'custo_aquisicao' => 120, 'status' => 'ativo'])->id;
 
-        $loteB = Lote::create(['fazenda_id' => $fazendaB, 'qtd_animais' => 2, 'custo_aquisicao' => 500])->id;
-        $b1 = Animal::create(['fazenda_id' => $fazendaB, 'lote_id' => $loteB, 'status' => 'ativo'])->id;
-        $b2 = Animal::create(['fazenda_id' => $fazendaB, 'lote_id' => $loteB, 'status' => 'ativo'])->id;
+        $loteB = Lote::create(['fazenda_id' => $fazendaB, 'nome' => 'Lote de teste'])->id;
+        $b1 = Animal::create(['fazenda_id' => $fazendaB, 'lote_id' => $loteB, 'custo_aquisicao' => 210, 'status' => 'ativo'])->id;
+        $b2 = Animal::create(['fazenda_id' => $fazendaB, 'lote_id' => $loteB, 'custo_aquisicao' => 290, 'status' => 'ativo'])->id;
 
         $vendaJose = $this->vendas->registrar($jose, $fazendaA, [$a1, $a2], 999.99, '2026-01-01 10:00:00', 'venda-001');
 
@@ -84,13 +84,13 @@ class RevisaoAdversarialTest extends TestCase
         $jose = Usuario::create(['nome' => 'José'])->id;
         Papel::create(['usuario_id' => $jose, 'fazenda_id' => $fazendaA, 'papel' => 'dono']);
 
-        $loteA = Lote::create(['fazenda_id' => $fazendaA, 'qtd_animais' => 3, 'custo_aquisicao' => 300])->id;
-        $a1 = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => $loteA, 'status' => 'ativo'])->id;
-        $a2 = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => $loteA, 'status' => 'ativo'])->id;
-        $a3 = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => $loteA, 'status' => 'ativo'])->id;
+        $loteA = Lote::create(['fazenda_id' => $fazendaA, 'nome' => 'Lote de teste'])->id;
+        $a1 = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => $loteA, 'custo_aquisicao' => 70, 'status' => 'ativo'])->id;
+        $a2 = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => $loteA, 'custo_aquisicao' => 110, 'status' => 'ativo'])->id;
+        $a3 = Animal::create(['fazenda_id' => $fazendaA, 'lote_id' => $loteA, 'custo_aquisicao' => 120, 'status' => 'ativo'])->id;
 
-        $loteB = Lote::create(['fazenda_id' => $fazendaB, 'qtd_animais' => 1, 'custo_aquisicao' => 1000])->id;
-        $animalDeOutraFazenda = Animal::create(['fazenda_id' => $fazendaB, 'lote_id' => $loteB, 'status' => 'ativo'])->id;
+        $loteB = Lote::create(['fazenda_id' => $fazendaB, 'nome' => 'Lote de teste'])->id;
+        $animalDeOutraFazenda = Animal::create(['fazenda_id' => $fazendaB, 'lote_id' => $loteB, 'custo_aquisicao' => 1000, 'status' => 'ativo'])->id;
 
         $venda = $this->vendas->registrar($jose, $fazendaA, [$a1, $a2, $a3], 300.00, '2026-01-01 10:00:00', 'venda-1');
 
@@ -145,10 +145,10 @@ class RevisaoAdversarialTest extends TestCase
         $usuario = Usuario::create(['nome' => 'José'])->id;
         Papel::create(['usuario_id' => $usuario, 'fazenda_id' => $fazenda, 'papel' => 'dono']);
 
-        $lote = Lote::create(['fazenda_id' => $fazenda, 'qtd_animais' => 5, 'custo_aquisicao' => 500])->id;
+        $lote = Lote::create(['fazenda_id' => $fazenda, 'nome' => 'Lote de teste'])->id;
         $animais = [];
-        for ($i = 0; $i < 5; $i++) {
-            $animais[] = Animal::create(['fazenda_id' => $fazenda, 'lote_id' => $lote, 'status' => 'ativo'])->id;
+        foreach ([60, 90, 110, 140, 100] as $custo) {
+            $animais[] = Animal::create(['fazenda_id' => $fazenda, 'lote_id' => $lote, 'custo_aquisicao' => $custo, 'status' => 'ativo'])->id;
         }
         [$a1, $a2, $a3, $a4, $a5] = $animais;
 
@@ -165,9 +165,9 @@ class RevisaoAdversarialTest extends TestCase
             DomainException::class
         );
 
-        $loteDepois = Lote::find($lote);
-        $this->assertSame(1, $loteDepois->qtd_animais, 'a5 é um único animal físico — só pode creditar o lote uma vez, mesmo com duas correções pedindo a mesma coisa');
-        $this->assertEqualsWithDelta(100.00, (float) $loteDepois->custo_aquisicao, 0.01);
+        $ativos = Animal::where('lote_id', $lote)->where('status', 'ativo');
+        $this->assertSame(1, $ativos->count(), 'a5 é um único animal físico — só volta uma vez, mesmo com duas correções pedindo a mesma coisa');
+        $this->assertEqualsWithDelta(100.00, (float) $ativos->sum('custo_aquisicao'), 0.01);
         $this->assertSame('ativo', Animal::find($a5)->status);
     }
 }

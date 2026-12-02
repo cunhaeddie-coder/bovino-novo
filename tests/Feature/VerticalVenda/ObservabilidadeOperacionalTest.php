@@ -96,8 +96,8 @@ class ObservabilidadeOperacionalTest extends TestCase
         $fazenda = Fazenda::create(['nome' => 'Observabilidade'])->id;
         $usuario = Usuario::create(['nome' => 'U'])->id;
         Papel::create(['usuario_id' => $usuario, 'fazenda_id' => $fazenda, 'papel' => 'dono']);
-        $lote = Lote::create(['fazenda_id' => $fazenda, 'qtd_animais' => 1, 'custo_aquisicao' => 100])->id;
-        $animal = Animal::create(['fazenda_id' => $fazenda, 'lote_id' => $lote, 'status' => 'ativo'])->id;
+        $lote = Lote::create(['fazenda_id' => $fazenda, 'nome' => 'Lote de teste'])->id;
+        $animal = Animal::create(['fazenda_id' => $fazenda, 'lote_id' => $lote, 'custo_aquisicao' => 100, 'status' => 'ativo'])->id;
 
         return [$fazenda, $usuario, $animal];
     }

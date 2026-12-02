@@ -23,7 +23,7 @@ class IsolamentoTest extends TestCase
         $mariazinha = Usuario::create(['nome' => 'Mariazinha'])->id;
         Papel::create(['usuario_id' => $jose, 'fazenda_id' => $fazendaA, 'papel' => 'dono']);
         Papel::create(['usuario_id' => $mariazinha, 'fazenda_id' => $fazendaB, 'papel' => 'dono']);
-        $lote = Lote::create(['fazenda_id' => $fazendaA, 'qtd_animais' => 10, 'custo_aquisicao' => 20000])->id;
+        $lote = Lote::create(['fazenda_id' => $fazendaA, 'nome' => 'Lote de teste'])->id;
 
         $service = app(RotacaoPastagemService::class);
         $registro = $service->registrar($jose, $fazendaA, $lote, null, null, ['nome' => 'Piquete 1', 'dias_descanso' => 20], '2026-01-01 08:00:00', 'troca-1');
@@ -40,8 +40,8 @@ class IsolamentoTest extends TestCase
         $mariazinha = Usuario::create(['nome' => 'Mariazinha'])->id;
         Papel::create(['usuario_id' => $jose, 'fazenda_id' => $fazendaA, 'papel' => 'dono']);
         Papel::create(['usuario_id' => $mariazinha, 'fazenda_id' => $fazendaB, 'papel' => 'dono']);
-        $loteA = Lote::create(['fazenda_id' => $fazendaA, 'qtd_animais' => 10, 'custo_aquisicao' => 20000])->id;
-        $loteB = Lote::create(['fazenda_id' => $fazendaB, 'qtd_animais' => 8, 'custo_aquisicao' => 16000])->id;
+        $loteA = Lote::create(['fazenda_id' => $fazendaA, 'nome' => 'Lote de teste'])->id;
+        $loteB = Lote::create(['fazenda_id' => $fazendaB, 'nome' => 'Lote de teste'])->id;
 
         $service = app(RotacaoPastagemService::class);
         $resultadoA = $service->registrar($jose, $fazendaA, $loteA, null, null, ['nome' => 'Piquete 1', 'dias_descanso' => 20], '2026-01-01 08:00:00', 'chave-igual');
@@ -59,8 +59,8 @@ class IsolamentoTest extends TestCase
         $mariazinha = Usuario::create(['nome' => 'Mariazinha'])->id;
         Papel::create(['usuario_id' => $jose, 'fazenda_id' => $fazendaA, 'papel' => 'dono']);
         Papel::create(['usuario_id' => $mariazinha, 'fazenda_id' => $fazendaB, 'papel' => 'dono']);
-        $loteA = Lote::create(['fazenda_id' => $fazendaA, 'qtd_animais' => 10, 'custo_aquisicao' => 20000])->id;
-        $loteB = Lote::create(['fazenda_id' => $fazendaB, 'qtd_animais' => 8, 'custo_aquisicao' => 16000])->id;
+        $loteA = Lote::create(['fazenda_id' => $fazendaA, 'nome' => 'Lote de teste'])->id;
+        $loteB = Lote::create(['fazenda_id' => $fazendaB, 'nome' => 'Lote de teste'])->id;
 
         $service = app(RotacaoPastagemService::class);
         $resultadoA = $service->registrar($jose, $fazendaA, $loteA, null, null, ['nome' => 'Piquete X', 'dias_descanso' => 20], '2026-01-01 08:00:00', 'a1');

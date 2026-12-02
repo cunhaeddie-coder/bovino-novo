@@ -118,8 +118,9 @@ class TransferenciaFazendaService
                         throw new DomainException('Um ou mais animais não pertencem à Fazenda de origem informada.');
                     }
 
-                    // INV-051 — Animal de Lote fica fora do corte mínimo
-                    // (custo agregado não sabe ser dividido). Tudo ou nada:
+                    // INV-051 — Animal de Lote fica fora do corte mínimo (a
+                    // transferência de lote inteiro não foi definida; o custo já é do
+                    // animal desde a E4, o motivo da recusa é outro). Tudo ou nada:
                     // um único animal inválido recusa a transferência
                     // inteira.
                     foreach ($animaisOrigem as $animal) {

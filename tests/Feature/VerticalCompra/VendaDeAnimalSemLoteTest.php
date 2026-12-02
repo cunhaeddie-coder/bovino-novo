@@ -63,8 +63,9 @@ class VendaDeAnimalSemLoteTest extends TestCase
     public function test_venda_mista_animal_com_lote_e_sem_lote_na_mesma_transacao(): void
     {
         // Um animal com Lote (mesmo mecanismo já provado do Vertical Venda).
-        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'qtd_animais' => 2, 'custo_aquisicao' => 2000.00]);
-        $animalComLote = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote->id, 'status' => 'ativo']);
+        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'nome' => 'Lote de teste']);
+        $animalComLote = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote->id, 'custo_aquisicao' => 1200.00, 'status' => 'ativo']);
+        Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote->id, 'custo_aquisicao' => 800.00, 'status' => 'ativo']);
 
         // Um animal sem Lote (Compra individual).
         $compra = $this->compras->registrar($this->jose, $this->fazenda, $this->marilia, [3000.00], '2026-02-26', 'compra-individual');
@@ -72,11 +73,11 @@ class VendaDeAnimalSemLoteTest extends TestCase
 
         $venda = $this->vendas->registrar($this->jose, $this->fazenda, [$animalComLote->id, $animalSemLote->id], 10000.00, '2026-02-26 10:00:00', 'venda-mista');
 
-        // CPV esperado: 1000.00 (metade do lote de 2000/2 animais) + 3000.00 (direto do animal sem lote).
-        $this->assertEqualsWithDelta(4000.00, $venda['cpv'], 0.01, 'cpv_soma_os_dois_caminhos_corretamente');
+        // CPV esperado: 1200.00 (custo do animal do lote) + 3000.00 (animal sem lote): cada animal tem custo próprio.
+        $this->assertEqualsWithDelta(4200.00, $venda['cpv'], 0.01, 'cpv_soma_os_dois_caminhos_corretamente');
 
-        $loteDepois = $lote->fresh();
-        $this->assertEqualsWithDelta(1, $loteDepois->qtd_animais, 0.01, 'lote_reduzido_só_pelo_animal_que_realmente_pertencia_a_ele');
-        $this->assertEqualsWithDelta(1000.00, $loteDepois->custo_aquisicao, 0.01, 'custo_do_lote_reduzido_só_pela_parte_do_lote');
+        $ativosDoLote = Animal::where('lote_id', $lote->id)->where('status', 'ativo');
+        $this->assertSame(1, $ativosDoLote->count(), 'lote_reduzido_só_pelo_animal_que_realmente_pertencia_a_ele');
+        $this->assertEqualsWithDelta(800.00, (float) $ativosDoLote->sum('custo_aquisicao'), 0.01, 'o_custo_do_animal_que_ficou_nao_muda');
     }
 }

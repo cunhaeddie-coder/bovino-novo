@@ -3,39 +3,92 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Lote;
-use App\Models\Usuario;
-use DomainException;
+use App\Services\LoteService;
 use Illuminate\Http\Request;
 
 /**
- * Leitura de apoio pra tela de Lotes (módulo Rebanho, wireframe
- * "Navegação Completa" aprovado 16/09/2026) — nenhuma escrita aqui,
- * isolamento por Fazenda igual a todo Service de domínio (INV-029).
- * Lote não tem nome/título (SCHEMA-CONTRATO-COMPRA.md) — é só um
- * agregado de qtd_animais/custo_aquisicao, referenciado por id.
+ * Lote da fazenda (E4, DA10/DA12): agrupa animais e nada mais. Quantidade,
+ * soma e média são lidas dos animais ativos, nunca de coluna do lote. A regra
+ * mora no LoteService; aqui só valida o formato e responde. Lote de outra
+ * fazenda recebe "não encontrado" (INV-029).
  */
 class LoteController extends Controller
 {
+    public function __construct(private readonly LoteService $lotes) {}
+
     public function index(Request $request)
     {
         $dados = $request->validate([
             'fazenda_id' => ['required', 'integer'],
+            'incluir_desfeitos' => ['nullable'],
         ]);
 
-        $usuario = Usuario::findOrFail($request->user()->id);
-        if (! $usuario->temRelacaoComFazenda((int) $dados['fazenda_id'])) {
-            throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$dados['fazenda_id']}.");
-        }
+        return response()->json([
+            'lotes' => $this->lotes->listar($request->user()->id, (int) $dados['fazenda_id'], $request->boolean('incluir_desfeitos')),
+        ]);
+    }
 
-        $lotes = Lote::where('fazenda_id', $dados['fazenda_id'])->orderBy('id')->get();
+    public function show(Request $request, int $lote)
+    {
+        $dados = $request->validate(['fazenda_id' => ['required', 'integer']]);
 
-        $lotes->each(function (Lote $lote) {
-            $lote->custo_medio = $lote->qtd_animais > 0
-                ? round($lote->custo_aquisicao / $lote->qtd_animais, 2)
-                : null;
-        });
+        return response()->json(['lote' => $this->lotes->ler($request->user()->id, (int) $dados['fazenda_id'], $lote)]);
+    }
 
-        return response()->json(['lotes' => $lotes]);
+    public function store(Request $request)
+    {
+        $dados = $request->validate([
+            'fazenda_id' => ['required', 'integer'],
+            'nome' => ['required', 'string', 'max:80'],
+            'animal_ids' => ['required', 'array', 'min:1'],
+            'animal_ids.*' => ['integer'],
+            'chave_idempotencia' => ['required', 'string'],
+        ]);
+
+        $r = $this->lotes->criar($request->user()->id, (int) $dados['fazenda_id'], $dados['nome'], $dados['animal_ids'], $dados['chave_idempotencia']);
+
+        return response()->json($this->resposta($r), $r['reenvio_detectado'] ? 200 : 201);
+    }
+
+    public function colocar(Request $request, int $lote)
+    {
+        $dados = $this->validarAcao($request);
+        $r = $this->lotes->colocar($request->user()->id, (int) $dados['fazenda_id'], $lote, $dados['animal_ids'], $dados['chave_idempotencia']);
+
+        return response()->json($this->resposta($r));
+    }
+
+    public function tirar(Request $request, int $lote)
+    {
+        $dados = $this->validarAcao($request);
+        $r = $this->lotes->tirar($request->user()->id, (int) $dados['fazenda_id'], $lote, $dados['animal_ids'], $dados['chave_idempotencia']);
+
+        return response()->json($this->resposta($r));
+    }
+
+    public function desfazer(Request $request, int $lote)
+    {
+        $dados = $request->validate([
+            'fazenda_id' => ['required', 'integer'],
+            'chave_idempotencia' => ['required', 'string'],
+        ]);
+        $r = $this->lotes->desfazer($request->user()->id, (int) $dados['fazenda_id'], $lote, $dados['chave_idempotencia']);
+
+        return response()->json($this->resposta($r));
+    }
+
+    private function validarAcao(Request $request): array
+    {
+        return $request->validate([
+            'fazenda_id' => ['required', 'integer'],
+            'animal_ids' => ['required', 'array', 'min:1'],
+            'animal_ids.*' => ['integer'],
+            'chave_idempotencia' => ['required', 'string'],
+        ]);
+    }
+
+    private function resposta(array $resultado): array
+    {
+        return ['reenvio_detectado' => $resultado['reenvio_detectado'], 'lote' => $this->lotes->resumoDe($resultado['lote'])];
     }
 }

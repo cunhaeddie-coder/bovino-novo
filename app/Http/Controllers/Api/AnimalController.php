@@ -37,7 +37,7 @@ class AnimalController extends Controller
         $fazendaId = (int) $dados['fazenda_id'];
         $this->garantirRelacao($request, $fazendaId);
 
-        $query = Animal::where('fazenda_id', $fazendaId);
+        $query = Animal::where('fazenda_id', $fazendaId)->with('lote:id,nome');
         if (! empty($dados['status'])) {
             $query->where('status', $dados['status']);
         }

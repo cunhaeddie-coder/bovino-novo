@@ -64,59 +64,59 @@ class CustoPorAnimalTest extends TestCase
         $this->assertSame([$caro => 3000.00], $this->custosGravados($correcao->id), 'a_versao_nova_copia_o_custo_dos_que_ficam');
     }
 
-    public function test_correcao_com_dois_lotes_devolve_o_custo_do_proprio_lote(): void
+    public function test_correcao_com_dois_lotes_devolve_o_animal_com_o_custo_dele(): void
     {
-        $loteA = Lote::create(['fazenda_id' => $this->fazenda, 'qtd_animais' => 2, 'custo_aquisicao' => 2000.00]);
-        $loteB = Lote::create(['fazenda_id' => $this->fazenda, 'qtd_animais' => 2, 'custo_aquisicao' => 6000.00]);
-        $a1 = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $loteA->id, 'status' => 'ativo'])->id;
-        Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $loteA->id, 'status' => 'ativo']);
-        $b1 = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $loteB->id, 'status' => 'ativo'])->id;
-        Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $loteB->id, 'status' => 'ativo']);
+        $loteA = Lote::create(['fazenda_id' => $this->fazenda, 'nome' => 'Lote A']);
+        $loteB = Lote::create(['fazenda_id' => $this->fazenda, 'nome' => 'Lote B']);
+        $a1 = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $loteA->id, 'custo_aquisicao' => 1850.00, 'status' => 'ativo'])->id;
+        Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $loteA->id, 'custo_aquisicao' => 2150.00, 'status' => 'ativo']);
+        $b1 = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $loteB->id, 'custo_aquisicao' => 3420.00, 'status' => 'ativo'])->id;
+        Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $loteB->id, 'custo_aquisicao' => 2580.00, 'status' => 'ativo']);
 
-        $venda = $this->vendas->registrar($this->jose, $this->fazenda, [$a1, $b1], 5000.00, '2026-02-01 10:00:00', 'venda-lotes')['venda'];
-        $this->assertSame([$a1 => 1000.00, $b1 => 3000.00], $this->custosGravados($venda->id));
-        $this->assertEqualsWithDelta(1000.00, (float) $loteA->fresh()->custo_aquisicao, 0.01);
+        $venda = $this->vendas->registrar($this->jose, $this->fazenda, [$a1, $b1], 6000.00, '2026-02-01 10:00:00', 'venda-lotes')['venda'];
+        $this->assertSame([$a1 => 1850.00, $b1 => 3420.00], $this->custosGravados($venda->id));
+        $this->assertEqualsWithDelta(5270.00, (float) $venda->cpv, 0.01);
 
-        $correcao = $this->vendas->corrigir($this->jose, $venda->id, [$b1], 3500.00, 'correcao-lotes')['correcao'];
+        $correcao = $this->vendas->corrigir($this->jose, $venda->id, [$b1], 4000.00, 'correcao-lotes')['correcao'];
 
-        $this->assertSame(2, $loteA->fresh()->qtd_animais);
-        $this->assertEqualsWithDelta(2000.00, (float) $loteA->fresh()->custo_aquisicao, 0.01, 'lote_A_volta_a_2000');
-        $this->assertEqualsWithDelta(3000.00, (float) $correcao->cpv, 0.01);
-        // O lote B, de onde o animal continua vendido, não muda.
-        $this->assertSame(1, $loteB->fresh()->qtd_animais);
-        $this->assertEqualsWithDelta(3000.00, (float) $loteB->fresh()->custo_aquisicao, 0.01);
+        $this->assertEqualsWithDelta(3420.00, (float) $correcao->cpv, 0.01);
+        $this->assertSame('ativo', Animal::find($a1)->status);
+        $this->assertSame($loteA->id, (int) Animal::find($a1)->lote_id, 'o_animal_volta_ao_lote_dele');
+        $this->assertEqualsWithDelta(1850.00, (float) Animal::find($a1)->custo_aquisicao, 0.01);
+        $this->assertEqualsWithDelta(4000.00, (float) $loteA->animais()->where('status', 'ativo')->sum('custo_aquisicao'), 0.01);
+        $this->assertSame(1, $loteB->animais()->where('status', 'ativo')->count(), 'o_lote_B_continua_com_um_animal_ativo');
     }
 
-    public function test_lote_misto_com_avulso_devolve_ao_lote_o_custo_do_lote_e_cpv_do_avulso(): void
+    public function test_lote_misto_com_avulso_tem_cpv_de_cada_animal_e_o_lote_nao_muda(): void
     {
-        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'qtd_animais' => 2, 'custo_aquisicao' => 4000.00]);
-        $doLote = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote->id, 'status' => 'ativo'])->id;
-        Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote->id, 'status' => 'ativo']);
+        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'nome' => 'Lote de teste']);
+        $doLote = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote->id, 'custo_aquisicao' => 2640.00, 'status' => 'ativo'])->id;
+        Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote->id, 'custo_aquisicao' => 1360.00, 'status' => 'ativo']);
         $avulso = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 500, 'status' => 'ativo'])->id;
 
         $venda = $this->vendas->registrar($this->jose, $this->fazenda, [$doLote, $avulso], 4000.00, '2026-11-01 10:00:00', 'v1')['venda'];
-        $this->assertEqualsWithDelta(2500.00, (float) $venda->cpv, 0.01);
-        $this->assertSame([$doLote => 2000.00, $avulso => 500.00], $this->custosGravados($venda->id));
+        $this->assertEqualsWithDelta(3140.00, (float) $venda->cpv, 0.01);
+        $this->assertSame([$doLote => 2640.00, $avulso => 500.00], $this->custosGravados($venda->id));
 
         $resultado = $this->vendas->corrigir($this->jose, $venda->id, [$avulso], 2000.00, 'c1');
 
         $this->assertEqualsWithDelta(500.00, $resultado['novo_cpv'], 0.01, 'cpv_do_avulso_e_o_custo_dele');
-        $this->assertSame(2, $lote->fresh()->qtd_animais);
-        $this->assertEqualsWithDelta(4000.00, (float) $lote->fresh()->custo_aquisicao, 0.01, 'lote_volta_a_4000_nao_a_3250');
+        $this->assertSame(2, $lote->animais()->where('status', 'ativo')->count());
+        $this->assertEqualsWithDelta(4000.00, (float) $lote->animais()->where('status', 'ativo')->sum('custo_aquisicao'), 0.01, 'lote_volta_a_4000');
     }
 
     public function test_venda_de_todo_o_lote_com_centavo_grava_custos_que_somam_o_cpv(): void
     {
-        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'qtd_animais' => 3, 'custo_aquisicao' => 1000.00]);
-        $ids = collect(range(1, 3))->map(fn () => Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote->id, 'status' => 'ativo'])->id)->all();
+        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'nome' => 'Lote de teste']);
+        $ids = collect([333.33, 333.33, 333.34])->map(fn ($custo) => Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote->id, 'custo_aquisicao' => $custo, 'status' => 'ativo'])->id)->all();
 
         $venda = $this->vendas->registrar($this->jose, $this->fazenda, $ids, 2000.00, '2026-11-01 10:00:00', 'v-centavo')['venda'];
 
         $custos = $this->custosGravados($venda->id);
-        $this->assertEqualsWithDelta(1000.00, array_sum($custos), 0.001, 'soma_dos_custos_bate_com_o_cpv_do_lote');
+        $this->assertEqualsWithDelta(1000.00, array_sum($custos), 0.001, 'soma_dos_custos_bate_com_o_cpv');
         $this->assertEqualsWithDelta(1000.00, (float) $venda->cpv, 0.001);
         $this->assertEqualsWithDelta(333.33, $custos[$ids[0]], 0.001);
-        $this->assertEqualsWithDelta(333.34, $custos[$ids[2]], 0.001, 'o_ultimo_absorve_o_centavo');
+        $this->assertEqualsWithDelta(333.34, $custos[$ids[2]], 0.001);
     }
 
     public function test_correcao_encadeada_mantem_o_custo_de_cada_animal(): void
