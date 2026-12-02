@@ -150,6 +150,21 @@ class LoteHttpTest extends TestCase
         $this->assertSame('990.00', $lotes[$dois]['custo_medio']);
     }
 
+    public function test_lote_sem_animal_ativo_tem_quantidade_zero_total_zero_e_media_nula(): void
+    {
+        $lote = $this->criar([$this->animais[0]])->json('lote.id');
+        $this->acao($lote, 'tirar', ['animal_ids' => [$this->animais[0]]], 'tirar-1')->assertOk()
+            ->assertJsonPath('lote.qtd_animais', 0)
+            ->assertJsonPath('lote.custo_total', '0.00')
+            ->assertJsonPath('lote.custo_medio', null);
+
+        $lista = $this->como($this->token)->getJson("/api/lotes?fazenda_id={$this->fazenda}")->assertOk();
+        $leitura = $this->como($this->token)->getJson("/api/lotes/{$lote}?fazenda_id={$this->fazenda}")->assertOk();
+
+        $this->assertSame([0, '0.00', null], [$lista->json('lotes.0.qtd_animais'), $lista->json('lotes.0.custo_total'), $lista->json('lotes.0.custo_medio')]);
+        $this->assertSame([0, '0.00', null], [$leitura->json('lote.qtd_animais'), $leitura->json('lote.custo_total'), $leitura->json('lote.custo_medio')]);
+    }
+
     public function test_lista_esconde_lote_desfeito_a_menos_que_peca(): void
     {
         $vivo = $this->criar([$this->animais[0]], 'Vivo', 'criar-1')->json('lote.id');

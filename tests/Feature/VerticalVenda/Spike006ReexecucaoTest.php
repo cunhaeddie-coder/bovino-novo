@@ -66,9 +66,11 @@ class Spike006ReexecucaoTest extends TestCase
 
     private function semearLote(int $fazendaId, int $qtd, float $custo): int
     {
-        $lote = Lote::create(['fazenda_id' => $fazendaId, 'qtd_animais' => $qtd, 'custo_aquisicao' => $custo]);
+        $lote = Lote::create(['fazenda_id' => $fazendaId, 'nome' => 'Lote de teste']);
+        // E4: cada animal tem custo próprio (a parte do custo total, 2 casas).
+        $porAnimal = round($custo / $qtd, 2);
         for ($i = 0; $i < $qtd; $i++) {
-            Animal::create(['fazenda_id' => $fazendaId, 'lote_id' => $lote->id, 'status' => 'ativo']);
+            Animal::create(['fazenda_id' => $fazendaId, 'lote_id' => $lote->id, 'custo_aquisicao' => $porAnimal, 'status' => 'ativo']);
         }
 
         return $lote->id;
@@ -102,12 +104,11 @@ class Spike006ReexecucaoTest extends TestCase
         $this->assertSame(10, $ativosB, 'a5_fazenda_b_intacta');
 
         // a6 — INV-001, patrimônio recalculado
-        $loteAAtual = Lote::find($this->loteA);
-        $custoEsperado = round(524000.00 * 122 / 150, 2);
-        $this->assertEqualsWithDelta($custoEsperado, (float) $loteAAtual->custo_aquisicao, 0.02, 'a6_patrimonio_recalculado_inv001');
+        $custoEsperado = round(round(524000.00 / 150, 2) * 122, 2);
+        $this->assertEqualsWithDelta($custoEsperado, (float) Animal::where('lote_id', $this->loteA)->where('status', 'ativo')->sum('custo_aquisicao'), 0.02, 'a6_patrimonio_lido_dos_animais_ativos_inv001');
 
         // a7
-        $cpvEsperado = round(524000.00 * 28 / 150, 2);
+        $cpvEsperado = round(round(524000.00 / 150, 2) * 28, 2);
         $this->assertEqualsWithDelta($cpvEsperado, $venda['cpv'], 0.02, 'a7_cpv_correto');
 
         // a8 — VERTICAL-VENDA.md exige "reconhecida", nunca "positiva" (seção 11: pode ser negativa).
@@ -181,7 +182,7 @@ class Spike006ReexecucaoTest extends TestCase
         $this->assertSame(['ativo', 'ativo'], $statusAnimaisQueSairam, 'b5_animais_excluidos_voltam_a_ativo');
 
         // b6
-        $cpvEsperado = round(524000.00 * 28 / 150, 2);
+        $cpvEsperado = round(round(524000.00 / 150, 2) * 28, 2);
         // DA2: o CPV da correção é a soma dos custos gravados dos 26 que ficam
         // (custo de cada animal arredondado a 2 casas; o último dos 28
         // absorve o centavo e saiu da venda).

@@ -22,6 +22,7 @@ use App\Services\NegociacaoService;
 use App\Services\SeparacaoVendaService;
 use App\Services\VendaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
@@ -119,8 +120,8 @@ class VendaDetalheHttpTest extends TestCase
 
         $a2640 = $this->animal($this->fazendaA, 2640);
         $a3180 = $this->animal($this->fazendaA, 3180);
-        $lote = Lote::create(['fazenda_id' => $this->fazendaA, 'qtd_animais' => 3, 'custo_aquisicao' => 5100.00]);
-        $doLote = collect(range(1, 3))->map(fn () => Animal::create(['fazenda_id' => $this->fazendaA, 'lote_id' => $lote->id, 'status' => 'ativo']));
+        $lote = Lote::create(['fazenda_id' => $this->fazendaA, 'nome' => 'Lote de teste']);
+        $doLote = collect([1700.00, 1500.00, 1900.00])->map(fn ($custo) => Animal::create(['fazenda_id' => $this->fazendaA, 'lote_id' => $lote->id, 'custo_aquisicao' => $custo, 'status' => 'ativo']));
 
         return [$comprado, $a2640, $a3180, $doLote[0], $lote];
     }
@@ -144,7 +145,7 @@ class VendaDetalheHttpTest extends TestCase
         $r->assertJsonPath('venda.correcoes', []);
         $this->assertSame([$comprado->id, $a2640->id, $a3180->id, $doLote->id], array_column($r->json('venda.animais'), 'id'));
         $this->assertSame(['1250.00', '2640.00', '3180.00', '1700.00'], array_column($r->json('venda.animais'), 'custo'));
-        $this->assertSame([false, false, false, true], array_column($r->json('venda.animais'), 'custo_e_media_do_lote'));
+        $this->assertSame([false, false, false, false], array_column($r->json('venda.animais'), 'custo_e_media_do_lote'), 'venda nova: o custo é o do animal, mesmo em lote');
 
         $r->assertJsonPath('venda.animais.0.categoria', 'boi');
         $r->assertJsonPath('venda.animais.0.raca', 'Nelore');
@@ -159,6 +160,17 @@ class VendaDetalheHttpTest extends TestCase
         $r->assertJsonPath('venda.animais.0.situacao.data', '2026-11-15');
         $r->assertJsonPath('venda.animais.0.situacao.venda_id', $venda->id);
         $r->assertJsonPath('venda.animais.0.situacao.canal', 'direta');
+    }
+
+    public function test_venda_antiga_marcada_pela_migracao_diz_que_o_custo_era_a_media_do_lote(): void
+    {
+        [$comprado, $a2640, $a3180, $doLote] = $this->animaisDaVendaDeQuatro();
+        $venda = $this->vender([$comprado, $doLote], 5000, '2026-11-15 10:30:00', 'venda-antiga');
+        DB::table('venda_animal')->where('venda_id', $venda->id)->where('animal_id', $doLote->id)->update(['custo_era_media_do_lote' => true]);
+
+        $r = $this->como($this->tokenA)->getJson("/api/vendas/{$venda->id}?fazenda_id={$this->fazendaA}")->assertOk();
+
+        $this->assertSame([false, true], array_column($r->json('venda.animais'), 'custo_e_media_do_lote'));
     }
 
     public function test_venda_corrigida_duas_vezes_mostra_o_que_mudou_e_a_situacao_de_hoje_de_quem_voltou(): void
@@ -199,7 +211,7 @@ class VendaDetalheHttpTest extends TestCase
         $this->assertSame([$doLote->id], array_column($correcoes[1]['animais_que_sairam'], 'id'));
         $saiu2 = $correcoes[1]['animais_que_sairam'][0];
         $this->assertSame('1700.00', $saiu2['custo']);
-        $this->assertTrue($saiu2['custo_e_media_do_lote']);
+        $this->assertFalse($saiu2['custo_e_media_do_lote']);
         $this->assertSame('no_rebanho', $saiu2['situacao']['tipo']);
         $this->assertSame($doLote->lote_id, $saiu2['situacao']['lote_id']);
 

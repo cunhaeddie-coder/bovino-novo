@@ -197,7 +197,7 @@ class CustoComLoteTest extends TestCase
     private function concluirGta(int $usuario, int $fazenda, array $animais): int
     {
         $gtas = app(GtaService::class);
-        $gta = $gtas->registrar($usuario, $fazenda, $animais, 'Frigorífico Central', 3, 6000.00, '2026-12-05 08:00:00', 'gta')['gta'];
+        $gta = $gtas->registrar($usuario, $fazenda, $animais, 'Frigorífico Central', 2, 6000.00, '2026-12-05 08:00:00', 'gta')['gta'];
 
         return $gtas->concluir($usuario, $gta->id)['venda']->id;
     }

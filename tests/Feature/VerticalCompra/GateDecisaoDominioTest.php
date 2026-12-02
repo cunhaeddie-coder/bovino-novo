@@ -95,8 +95,8 @@ class GateDecisaoDominioTest extends TestCase
 
     public function test_venda_recusa_chave_idempotencia_vazia_em_registrar(): void
     {
-        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'qtd_animais' => 1, 'custo_aquisicao' => 200])->id;
-        $animal = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote, 'status' => 'ativo'])->id;
+        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'nome' => 'Lote de teste'])->id;
+        $animal = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote, 'custo_aquisicao' => 200, 'status' => 'ativo'])->id;
 
         $this->assertThrows(
             fn () => $this->vendas->registrar($this->jose, $this->fazenda, [$animal], 1000.00, '2026-01-01 10:00:00', ''),
@@ -109,9 +109,9 @@ class GateDecisaoDominioTest extends TestCase
 
     public function test_venda_recusa_chave_idempotencia_vazia_em_corrigir(): void
     {
-        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'qtd_animais' => 2, 'custo_aquisicao' => 200])->id;
-        $a1 = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote, 'status' => 'ativo'])->id;
-        $a2 = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote, 'status' => 'ativo'])->id;
+        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'nome' => 'Lote de teste'])->id;
+        $a1 = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote, 'custo_aquisicao' => 80, 'status' => 'ativo'])->id;
+        $a2 = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => $lote, 'custo_aquisicao' => 120, 'status' => 'ativo'])->id;
 
         $venda = $this->vendas->registrar($this->jose, $this->fazenda, [$a1, $a2], 1000.00, '2026-01-01 10:00:00', 'venda-original');
 

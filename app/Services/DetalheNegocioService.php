@@ -77,7 +77,7 @@ class DetalheNegocioService
         }
 
         $versaoIds = array_map(fn (Venda $v) => $v->id, $cadeia);
-        $custos = DB::table('venda_animal')->whereIn('venda_id', $versaoIds)->get(['venda_id', 'animal_id', 'custo'])->groupBy('venda_id');
+        $custos = DB::table('venda_animal')->whereIn('venda_id', $versaoIds)->get(['venda_id', 'animal_id', 'custo', 'custo_era_media_do_lote'])->groupBy('venda_id');
         $custosDe = fn (int $id) => $custos->get($id, collect())->mapWithKeys(fn ($l) => [$l->animal_id => $l->custo])->all();
 
         $idsDosAnimais = [];
@@ -88,16 +88,20 @@ class DetalheNegocioService
         $situacoes = $this->situacoes($fazendaId, $animais);
         $origens = $this->origensDosAnimais($fazendaId, $animais);
 
-        $montar = fn (array $ids, array $custosDaVersao) => collect($ids)
+        // DA11 — "custo era a média do lote" vem da linha da venda (a migração marca as
+        // vendas antigas de animal de lote); venda nova sai sempre com false.
+        $mediaDe = fn (int $id) => $custos->get($id, collect())->mapWithKeys(fn ($l) => [$l->animal_id => (bool) $l->custo_era_media_do_lote])->all();
+
+        $montar = fn (array $ids, array $custosDaVersao, array $mediasDaVersao) => collect($ids)
             ->filter(fn ($id) => $animais->has($id))
-            ->map(function ($id) use ($animais, $situacoes, $origens, $custosDaVersao) {
+            ->map(function ($id) use ($animais, $situacoes, $origens, $custosDaVersao, $mediasDaVersao) {
                 $animal = $animais[$id];
 
                 return [
                     'id' => $animal->id,
                     'custo' => isset($custosDaVersao[$id]) ? $this->dinheiro($custosDaVersao[$id]) : null,
                     'lote_id' => $animal->lote_id,
-                    'custo_e_media_do_lote' => $animal->lote_id !== null,
+                    'custo_e_media_do_lote' => $mediasDaVersao[$id] ?? false,
                     'categoria' => $animal->categoria,
                     'raca' => $animal->raca,
                     'finalidade' => $animal->finalidade,
@@ -116,7 +120,8 @@ class DetalheNegocioService
                 'valor_bruto_depois' => $depois->valor_bruto,
                 'animais_que_sairam' => $montar(
                     array_values(array_diff($antes->animal_ids ?? [], $depois->animal_ids ?? [])),
-                    $custosDe($antes->id)
+                    $custosDe($antes->id),
+                    $mediaDe($antes->id)
                 ),
             ];
         }
@@ -131,7 +136,7 @@ class DetalheNegocioService
             'venda_original_id' => $venda->venda_original_id,
             'substituida_por_id' => Venda::where('venda_original_id', $venda->id)->value('id'),
             'origem' => $this->canaisDasVendas($fazendaId, [$venda->id])[$venda->id],
-            'animais' => $montar($venda->animal_ids ?? [], $custosDe($venda->id)),
+            'animais' => $montar($venda->animal_ids ?? [], $custosDe($venda->id), $mediaDe($venda->id)),
             'correcoes' => $correcoes,
         ];
     }

@@ -51,10 +51,10 @@ class VitrineSemDadoPrivadoTest extends TestCase
         app(AuthService::class)->registrar('Visitante', 'visitante@x.com', null, 'senha123');
         $this->tokenSemFazenda = Usuario::where('email', 'visitante@x.com')->firstOrFail()->createToken('teste')->plainTextToken;
 
-        $lote = Lote::create(['fazenda_id' => $this->vendedora, 'qtd_animais' => 2, 'custo_aquisicao' => 4321.09]);
+        $lote = Lote::create(['fazenda_id' => $this->vendedora, 'nome' => 'Lote de teste']);
         $mae = Animal::create(['fazenda_id' => $this->vendedora, 'custo_aquisicao' => 10, 'status' => 'ativo']);
         $a1 = Animal::create([
-            'fazenda_id' => $this->vendedora, 'lote_id' => $lote->id, 'mae_id' => $mae->id,
+            'fazenda_id' => $this->vendedora, 'lote_id' => $lote->id, 'mae_id' => $mae->id, 'custo_aquisicao' => 4321.09,
             'peso_nascimento' => 31.5, 'raca' => 'Nelore', 'categoria' => 'novilha', 'status' => 'ativo',
         ]);
         $a2 = Animal::create(['fazenda_id' => $this->vendedora, 'custo_aquisicao' => 987.65, 'raca' => 'Angus', 'categoria' => 'boi', 'status' => 'ativo']);

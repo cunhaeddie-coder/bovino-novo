@@ -52,8 +52,12 @@ class RotacaoPastagemService
             return ['reenvio_detectado' => true, 'troca' => $existente];
         }
 
-        if (! Lote::where('fazenda_id', $fazendaId)->where('id', $loteId)->exists()) {
+        $loteDaTroca = Lote::where('fazenda_id', $fazendaId)->where('id', $loteId)->first();
+        if (! $loteDaTroca) {
             throw new DomainException("Lote #{$loteId} não encontrado ou não pertence a esta Fazenda.");
+        }
+        if ($loteDaTroca->desfeito_em !== null) {
+            throw new DomainException('Lote já desfeito: não vai para piquete.');
         }
 
         if ($piqueteOrigemId !== null && ! Piquete::where('fazenda_id', $fazendaId)->where('id', $piqueteOrigemId)->exists()) {
@@ -88,6 +92,13 @@ class RotacaoPastagemService
 
         try {
             return DB::transaction(function () use ($fazendaId, $loteId, $piqueteOrigemId, $piqueteDestinoId, $piqueteNovo, $dataTroca, $chaveIdempotencia) {
+                // E4 (DA10) — trava o lote e confere sob a trava: um desfazer que
+                // chegou antes já gravou o desfeito_em.
+                $lote = Lote::where('fazenda_id', $fazendaId)->where('id', $loteId)->lockForUpdate()->first();
+                if (! $lote || $lote->desfeito_em !== null) {
+                    throw new DomainException('Lote já desfeito: não vai para piquete.');
+                }
+
                 $destino = $piqueteDestinoId
                     ? Piquete::findOrFail($piqueteDestinoId)
                     : Piquete::create([

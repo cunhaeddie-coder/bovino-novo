@@ -27,12 +27,10 @@ class Animal extends Model
         'peso_nascimento' => 'decimal:2',
     ];
 
-    // SCHEMA-CONTRATO-COMPRA.md §5 — lote_id e custo_aquisicao são
-    // mutuamente exclusivos: nunca os dois preenchidos, nunca os dois nulos.
-    // Guard de aplicação (não DB CHECK — SQLite não aceita CHECK via ALTER
-    // TABLE em coluna existente, e um guard que só existisse em MySQL
-    // reproduziria exatamente o ponto cego que o Princípio 4b existe pra
-    // evitar). Risco residual do mesmo tipo de INV-026: DB::table('animais')
+    // E4 (DA10): todo animal tem custo_aquisicao, em lote ou não (zero vale:
+    // Nascimento); o lote é livre. Formar lote não muda o custo. Guard de
+    // aplicação, não DB CHECK (SQLite não aceita CHECK via ALTER TABLE).
+    // Risco residual do mesmo tipo de INV-026: DB::table('animais')
     // ->insert()/->update() cru ainda contorna isto.
     //
     // SCHEMA-CONTRATO-TRANSFERENCIA-FAZENDA.md §3 / INV-052 — diferente de
@@ -44,12 +42,8 @@ class Animal extends Model
     protected static function booted(): void
     {
         $regra = function (self $animal) {
-            $temLote = $animal->lote_id !== null;
-            $temCusto = $animal->custo_aquisicao !== null;
-            if ($temLote === $temCusto) {
-                throw new LogicException(
-                    'Animal precisa ter exatamente um entre lote_id e custo_aquisicao — nunca os dois, nunca nenhum.'
-                );
+            if ($animal->custo_aquisicao === null) {
+                throw new LogicException('Animal precisa ter custo_aquisicao (zero vale), esteja em lote ou não.');
             }
         };
 

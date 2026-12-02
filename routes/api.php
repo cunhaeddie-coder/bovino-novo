@@ -56,6 +56,11 @@ Route::middleware('auth:sanctum')->group(function () {
     // Módulo Rebanho (wireframe "Navegação Completa" aprovado 16/09/2026)
     // — mesma disciplina de thin wrapper, leitura de apoio nunca escreve.
     Route::get('/lotes', [LoteController::class, 'index']);
+    Route::post('/lotes', [LoteController::class, 'store']);
+    Route::get('/lotes/{lote}', [LoteController::class, 'show'])->whereNumber('lote');
+    Route::post('/lotes/{lote}/colocar', [LoteController::class, 'colocar'])->whereNumber('lote');
+    Route::post('/lotes/{lote}/tirar', [LoteController::class, 'tirar'])->whereNumber('lote');
+    Route::post('/lotes/{lote}/desfazer', [LoteController::class, 'desfazer'])->whereNumber('lote');
 
     Route::get('/gtas', [GtaController::class, 'index']);
     Route::post('/gtas', [GtaController::class, 'store']);

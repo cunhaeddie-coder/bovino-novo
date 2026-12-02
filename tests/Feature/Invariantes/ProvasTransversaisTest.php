@@ -121,9 +121,10 @@ class ProvasTransversaisTest extends TestCase
     private function venderPorCanal(string $canal): array
     {
         [$fazenda, $usuario] = $this->fazendaComDono("Fazenda {$canal}", "Dono {$canal}");
-        $lote = Lote::create(['fazenda_id' => $fazenda, 'qtd_animais' => 10, 'custo_aquisicao' => 10000.00])->id;
-        $animais = collect(range(1, 10))
-            ->map(fn () => Animal::create(['fazenda_id' => $fazenda, 'lote_id' => $lote, 'status' => 'ativo'])->id)
+        $lote = Lote::create(['fazenda_id' => $fazenda, 'nome' => 'Lote de teste'])->id;
+        // Os 3 que saem custam 800 + 1.200 + 1.000; os 7 que ficam, 1.000 cada.
+        $animais = collect([800.00, 1200.00, 1000.00, 1000.00, 1000.00, 1000.00, 1000.00, 1000.00, 1000.00, 1000.00])
+            ->map(fn ($custo) => Animal::create(['fazenda_id' => $fazenda, 'lote_id' => $lote, 'custo_aquisicao' => $custo, 'status' => 'ativo'])->id)
             ->all();
         $vendidos = array_slice($animais, 0, 3);
 
@@ -135,11 +136,11 @@ class ProvasTransversaisTest extends TestCase
         };
 
         $venda = Venda::findOrFail($vendaId);
-        $loteDepois = Lote::findOrFail($lote);
+        $ativosDoLote = Animal::where('lote_id', $lote)->where('status', 'ativo');
 
         return [
-            'lote_qtd' => $loteDepois->qtd_animais,
-            'lote_custo' => round((float) $loteDepois->custo_aquisicao, 2),
+            'lote_qtd' => $ativosDoLote->count(),
+            'lote_custo' => round((float) $ativosDoLote->sum('custo_aquisicao'), 2),
             'cpv' => round((float) $venda->cpv, 2),
             'deducao_fiscal' => round((float) $venda->deducao_fiscal, 2),
             'receita_liquida' => round((float) $venda->receita_liquida, 2),

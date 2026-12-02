@@ -133,9 +133,9 @@ class ConfiguracaoFiscalDominioTest extends TestCase
     public function test_corrigir_venda_gera_seu_proprio_lancamento_fiscal(): void
     {
         $this->configuracaoFiscalService->definirTaxa($this->usuarioId, $this->fazendaId, 0.10);
-        $lote = Lote::create(['fazenda_id' => $this->fazendaId, 'qtd_animais' => 2, 'custo_aquisicao' => 1000]);
-        $animal1 = Animal::create(['fazenda_id' => $this->fazendaId, 'lote_id' => $lote->id, 'status' => 'ativo'])->id;
-        $animal2 = Animal::create(['fazenda_id' => $this->fazendaId, 'lote_id' => $lote->id, 'status' => 'ativo'])->id;
+        $lote = Lote::create(['fazenda_id' => $this->fazendaId, 'nome' => 'Lote de teste']);
+        $animal1 = Animal::create(['fazenda_id' => $this->fazendaId, 'lote_id' => $lote->id, 'custo_aquisicao' => 400, 'status' => 'ativo'])->id;
+        $animal2 = Animal::create(['fazenda_id' => $this->fazendaId, 'lote_id' => $lote->id, 'custo_aquisicao' => 600, 'status' => 'ativo'])->id;
         $original = $this->vendaService->registrar($this->usuarioId, $this->fazendaId, [$animal1, $animal2], 2000.0, '2026-01-01 10:00:00', 'venda-1')['venda'];
 
         $correcao = $this->vendaService->corrigir($this->usuarioId, $original->id, [$animal1], 1000.0, 'correcao-1');

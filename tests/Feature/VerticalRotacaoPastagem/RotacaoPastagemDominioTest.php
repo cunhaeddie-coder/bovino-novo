@@ -38,7 +38,7 @@ class RotacaoPastagemDominioTest extends TestCase
         $this->fazenda = Fazenda::create(['nome' => 'Fazenda Alegria'])->id;
         $this->jose = Usuario::create(['nome' => 'José'])->id;
         Papel::create(['usuario_id' => $this->jose, 'fazenda_id' => $this->fazenda, 'papel' => 'dono']);
-        $this->lote = Lote::create(['fazenda_id' => $this->fazenda, 'qtd_animais' => 20, 'custo_aquisicao' => 40000])->id;
+        $this->lote = Lote::create(['fazenda_id' => $this->fazenda, 'nome' => 'Lote de teste'])->id;
     }
 
     /** Primeira alocação de um Lote nunca teve Piquete de origem — descanso nunca pode estar interrompido. */
@@ -64,7 +64,7 @@ class RotacaoPastagemDominioTest extends TestCase
         $this->rotacao->registrar($this->jose, $this->fazenda, $this->lote, $piqueteA->id, $piqueteB->id, null, '2026-01-01 08:00:01', 'sai-a');
 
         // Só 5 dias depois (18 exigidos), outro Lote volta pro Piquete A.
-        $outroLote = Lote::create(['fazenda_id' => $this->fazenda, 'qtd_animais' => 10, 'custo_aquisicao' => 20000])->id;
+        $outroLote = Lote::create(['fazenda_id' => $this->fazenda, 'nome' => 'Lote de teste'])->id;
         $registro = $this->rotacao->registrar($this->jose, $this->fazenda, $outroLote, $piqueteB->id, $piqueteA->id, null, '2026-01-06 08:00:00', 'reuso-prematuro');
 
         $this->assertTrue($registro['troca']->descanso_interrompido);
@@ -79,7 +79,7 @@ class RotacaoPastagemDominioTest extends TestCase
         $this->rotacao->registrar($this->jose, $this->fazenda, $this->lote, null, $piqueteA->id, null, '2026-01-01 08:00:00', 'entra-a');
         $this->rotacao->registrar($this->jose, $this->fazenda, $this->lote, $piqueteA->id, $piqueteB->id, null, '2026-01-01 08:00:01', 'sai-a');
 
-        $outroLote = Lote::create(['fazenda_id' => $this->fazenda, 'qtd_animais' => 10, 'custo_aquisicao' => 20000])->id;
+        $outroLote = Lote::create(['fazenda_id' => $this->fazenda, 'nome' => 'Lote de teste'])->id;
         $registro = $this->rotacao->registrar($this->jose, $this->fazenda, $outroLote, $piqueteB->id, $piqueteA->id, null, '2026-01-20 08:00:00', 'ciclo-correto');
 
         $this->assertFalse($registro['troca']->descanso_interrompido);

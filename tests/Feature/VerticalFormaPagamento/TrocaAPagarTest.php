@@ -216,11 +216,11 @@ class TrocaAPagarTest extends TestCase
         $this->assertSame('pago', $p->obrigacaoFinanceira->fresh()->status);
     }
 
-    public function test_caso5_animal_de_lote_vende_pelo_valor_da_troca_com_custo_do_lote(): void
+    public function test_caso5_animal_de_lote_vende_pelo_valor_da_troca_com_custo_do_animal(): void
     {
         [$fazenda, , $token] = $this->fazendaComDono('jose@x.com');
-        $lote = Lote::create(['fazenda_id' => $fazenda, 'qtd_animais' => 3, 'custo_aquisicao' => 5100.00]);
-        $animais = collect(range(1, 3))->map(fn () => Animal::create(['fazenda_id' => $fazenda, 'lote_id' => $lote->id, 'status' => 'ativo']));
+        $lote = Lote::create(['fazenda_id' => $fazenda, 'nome' => 'Lote de teste']);
+        $animais = collect([1850.00, 1100.00, 2150.00])->map(fn ($custo) => Animal::create(['fazenda_id' => $fazenda, 'lote_id' => $lote->id, 'custo_aquisicao' => $custo, 'status' => 'ativo']));
         $p = $this->parcela($fazenda, 'a_pagar', 1990, 'Ração');
 
         $this->liquidar($token, $p->id, [
@@ -230,9 +230,9 @@ class TrocaAPagarTest extends TestCase
 
         $venda = $this->vendaDaTroca($p);
         $this->assertEqualsWithDelta(2050.00, (float) $venda->valor_bruto, 0.001);
-        $this->assertEqualsWithDelta(1700.00, (float) $venda->cpv, 0.001);
-        $this->assertSame(2, $lote->fresh()->qtd_animais);
-        $this->assertEqualsWithDelta(3400.00, (float) $lote->fresh()->custo_aquisicao, 0.001);
+        $this->assertEqualsWithDelta(1850.00, (float) $venda->cpv, 0.001);
+        $this->assertSame(2, $lote->animais()->where('status', 'ativo')->count());
+        $this->assertEqualsWithDelta(3250.00, (float) $lote->animais()->where('status', 'ativo')->sum('custo_aquisicao'), 0.001);
         $dif = $this->diferencaDe($p);
         $this->assertEqualsWithDelta(60.00, (float) $dif->valor, 0.001);
         $this->assertSame('a_receber', $dif->obrigacaoFinanceira->direcao);

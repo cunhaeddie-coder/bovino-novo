@@ -54,10 +54,10 @@ class MigracaoCustoPorAnimalTest extends TestCase
         $fazenda = Fazenda::create(['nome' => 'Fazenda A', 'estado' => 'MT'])->id;
         $barato = Animal::create(['fazenda_id' => $fazenda, 'lote_id' => null, 'custo_aquisicao' => 1000, 'status' => 'vendido'])->id;
         $caro = Animal::create(['fazenda_id' => $fazenda, 'lote_id' => null, 'custo_aquisicao' => 3000, 'status' => 'vendido'])->id;
-        $lote = Lote::create(['fazenda_id' => $fazenda, 'qtd_animais' => 0, 'custo_aquisicao' => 0]);
-        $l1 = Animal::create(['fazenda_id' => $fazenda, 'lote_id' => $lote->id, 'status' => 'vendido'])->id;
-        $l2 = Animal::create(['fazenda_id' => $fazenda, 'lote_id' => $lote->id, 'status' => 'vendido'])->id;
-        $l3 = Animal::create(['fazenda_id' => $fazenda, 'lote_id' => $lote->id, 'status' => 'vendido'])->id;
+        $lote = Lote::create(['fazenda_id' => $fazenda, 'nome' => 'Lote de teste']);
+        $l1 = Animal::create(['fazenda_id' => $fazenda, 'lote_id' => $lote->id, 'custo_aquisicao' => 300, 'status' => 'vendido'])->id;
+        $l2 = Animal::create(['fazenda_id' => $fazenda, 'lote_id' => $lote->id, 'custo_aquisicao' => 300, 'status' => 'vendido'])->id;
+        $l3 = Animal::create(['fazenda_id' => $fazenda, 'lote_id' => $lote->id, 'custo_aquisicao' => 300, 'status' => 'vendido'])->id;
         $avulso = Animal::create(['fazenda_id' => $fazenda, 'lote_id' => null, 'custo_aquisicao' => 500, 'status' => 'vendido'])->id;
 
         $avulsas = $this->venda($fazenda, [$barato, $caro], 4000, null, 'v-avulsas');
