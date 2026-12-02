@@ -13,6 +13,7 @@ use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\DivisaoIgual;
 use DomainException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -283,7 +284,7 @@ class NegociacaoService
             $negociacao->confirmado_comprador_por,
             $negociacao->fazenda_compradora_id,
             $fornecedor->id,
-            DivisaoIgual::dividir($preco, count($animalIds)),
+            $this->itensDaCompra($animais, DivisaoIgual::dividir($preco, count($animalIds))),
             now()->format('Y-m-d H:i:s'),
             $negociacao->chave_idempotencia.':compra'
         )['compra'];
@@ -351,6 +352,24 @@ class NegociacaoService
         $negociacao = Negociacao::lockForUpdate()->findOrFail($negociacaoId);
 
         return [$anuncio, $negociacao];
+    }
+
+    /**
+     * DA9 — a compradora recebe cada animal com o que ele é (sexo, categoria e
+     * raça do anúncio); a origem é "comprado", gravada pela Compra.
+     *
+     * @param  Collection<int,Animal>  $animais  na ordem do id
+     * @param  list<float>  $valores
+     */
+    private function itensDaCompra($animais, array $valores): array
+    {
+        return $animais->values()->map(fn (Animal $a, int $i) => [
+            'valor' => $valores[$i],
+            'sexo' => $a->sexo,
+            'categoria' => $a->categoria,
+            'raca' => $a->raca,
+            'mae_indice' => null,
+        ])->all();
     }
 
     // SCHEMA-CONTRATO-MARKETPLACE.md §5 — a divisão igual do preço é a DivisaoIgual::dividir (último absorve os centavos).
