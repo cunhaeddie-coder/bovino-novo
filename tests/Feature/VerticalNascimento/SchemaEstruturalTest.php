@@ -88,7 +88,7 @@ class SchemaEstruturalTest extends TestCase
         $this->assertNull($filhote->peso_nascimento);
     }
 
-    /** Guard pré-existente do Vertical Compra — custo_aquisicao=0 (não NULL) satisfaz "exatamente um entre lote_id/custo_aquisicao". */
+    /** Guard pré-existente do Vertical Compra — custo_aquisicao=0 (não NULL) satisfaz "pelo menos um entre lote_id/custo_aquisicao". */
     public function test_animal_nascido_ainda_respeita_guard_lote_id_xor_custo_aquisicao(): void
     {
         $fazenda = Fazenda::create(['nome' => 'A']);

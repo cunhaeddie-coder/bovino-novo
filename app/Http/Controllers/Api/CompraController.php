@@ -8,6 +8,7 @@ use App\Models\Compra;
 use App\Models\Usuario;
 use App\Services\CompraService;
 use App\Services\DetalheNegocioService;
+use App\Support\GruposDeAnimais;
 use DomainException;
 use Illuminate\Http\Request;
 
@@ -59,8 +60,11 @@ class CompraController extends Controller
         $dados = $request->validate([
             'fazenda_id' => ['required', 'integer'],
             'fornecedor_id' => ['required', 'integer'],
-            'valores_por_animal' => ['required', 'array', 'min:1'],
+            // Exatamente um dos dois (DA9): `grupos` é o jeito novo; `valores_por_animal`
+            // segue valendo para o site atual até o PR dele.
+            'valores_por_animal' => ['required_without:grupos', 'prohibits:grupos', 'array', 'min:1'],
             'valores_por_animal.*' => ['numeric'],
+            'grupos' => ['required_without:valores_por_animal', 'array', 'min:1'],
             'data_compra' => ['required', 'string'],
             'chave_idempotencia' => ['required', 'string'],
         ]);
@@ -71,7 +75,9 @@ class CompraController extends Controller
             $request->user()->id,
             $dados['fazenda_id'],
             $dados['fornecedor_id'],
-            array_map(fn ($v) => (float) $v, $dados['valores_por_animal']),
+            isset($dados['grupos'])
+                ? GruposDeAnimais::paraCompra($dados['grupos'])
+                : array_map(fn ($v) => (float) $v, $dados['valores_por_animal']),
             $dados['data_compra'],
             $dados['chave_idempotencia']
         );

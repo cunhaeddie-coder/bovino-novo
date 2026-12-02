@@ -36,6 +36,9 @@ class DetalheNegocioService
         $itens = DB::table('compra_itens')->where('compra_id', $compra->id)->orderBy('id')->get(['animal_id', 'valor']);
         $animais = Animal::where('fazenda_id', $fazendaId)->whereIn('id', $itens->pluck('animal_id'))->get()->keyBy('id');
         $situacoes = $this->situacoes($fazendaId, $animais);
+        // DA12 — mãe e crias só valem dentro da mesma compra.
+        $criasPorMae = $animais->filter(fn (Animal $a) => $a->mae_id !== null && $animais->has($a->mae_id))
+            ->groupBy('mae_id')->map(fn ($crias) => $crias->pluck('id')->sort()->values()->all());
 
         return [
             'id' => $compra->id,
@@ -43,13 +46,16 @@ class DetalheNegocioService
             'valor_total' => $compra->valor_total,
             'fornecedor' => ['nome' => Fornecedor::where('id', $compra->fornecedor_id)->value('nome')],
             'origem' => $this->origensDasCompras($fazendaId, collect([$compra]))[$compra->id],
-            'animais' => $itens->filter(fn ($i) => $animais->has($i->animal_id))->map(function ($i) use ($animais, $situacoes) {
+            'animais' => $itens->filter(fn ($i) => $animais->has($i->animal_id))->map(function ($i) use ($animais, $situacoes, $criasPorMae) {
                 $animal = $animais[$i->animal_id];
 
                 return [
                     'id' => $animal->id,
                     'valor_pago' => $this->dinheiro($i->valor),
                     'lote_id' => $animal->lote_id,
+                    'sexo' => $animal->sexo,
+                    'mae_id' => $animal->mae_id !== null && $animais->has($animal->mae_id) ? $animal->mae_id : null,
+                    'crias' => $criasPorMae->get($animal->id, []),
                     'categoria' => $animal->categoria,
                     'raca' => $animal->raca,
                     'finalidade' => $animal->finalidade,
@@ -102,6 +108,7 @@ class DetalheNegocioService
                     'custo' => isset($custosDaVersao[$id]) ? $this->dinheiro($custosDaVersao[$id]) : null,
                     'lote_id' => $animal->lote_id,
                     'custo_e_media_do_lote' => $mediasDaVersao[$id] ?? false,
+                    'sexo' => $animal->sexo,
                     'categoria' => $animal->categoria,
                     'raca' => $animal->raca,
                     'finalidade' => $animal->finalidade,
