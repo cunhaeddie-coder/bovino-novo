@@ -5,10 +5,10 @@ namespace App\Services;
 use App\Models\CompraInsumo;
 use App\Models\CompraInsumoItem;
 use App\Models\FormaPagamento;
-use App\Models\Fornecedor;
 use App\Models\Insumo;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\Usuario;
+use App\Services\Concerns\ConfereFornecedorDaGravacao;
 use App\Services\Concerns\RegistraEventoDominio;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -25,6 +25,7 @@ use Illuminate\Support\Facades\DB;
  */
 class CompraInsumoService
 {
+    use ConfereFornecedorDaGravacao;
     use RegistraEventoDominio;
 
     public function buscar(int $usuarioId, int $compraInsumoId): ?CompraInsumo
@@ -93,9 +94,7 @@ class CompraInsumoService
         // violam FK/isolamento dentro da transação, e violacaoDeUnicidade()
         // confundiria isso com colisão de chave_idempotencia (mesma
         // SQLSTATE 23000). Checado explicitamente, antes da transação.
-        if (! Fornecedor::find($fornecedorId)) {
-            throw new DomainException("Fornecedor #{$fornecedorId} não encontrado.");
-        }
+        $this->fornecedorDaGravacao($fornecedorId, $fazendaId);
         foreach ($itens as $item) {
             if (isset($item['insumo_id']) && ! Insumo::where('id', $item['insumo_id'])->where('fazenda_id', $fazendaId)->exists()) {
                 throw new DomainException("Insumo #{$item['insumo_id']} não encontrado nesta Fazenda.");
@@ -145,6 +144,11 @@ class CompraInsumoService
 
         try {
             return DB::transaction(function () use ($fazendaId, $fornecedorId, $itens, $dataCompra, $chaveIdempotencia) {
+                // DA3 — primeira leitura da transação: o fornecedor, com trava
+                // compartilhada; se sumiu, "não encontrado", nunca erro de chave
+                // estrangeira confundido com reenvio.
+                $this->fornecedorDaGravacao($fornecedorId, $fazendaId, true);
+
                 $valorTotal = round(array_sum(array_map(
                     fn (array $item) => $item['quantidade'] * $item['valor_unitario'],
                     $itens

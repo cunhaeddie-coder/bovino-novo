@@ -46,6 +46,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/animais/racas', [AnimalController::class, 'racas']);
     Route::post('/animais/completar', [AnimalController::class, 'completar']);
     Route::get('/fornecedores', [FornecedorController::class, 'index']);
+    Route::post('/fornecedores', [FornecedorController::class, 'store']);
+    Route::put('/fornecedores/{fornecedor}', [FornecedorController::class, 'update']);
+    Route::post('/fornecedores/{fornecedor}/arquivar', [FornecedorController::class, 'arquivar']);
+    Route::post('/fornecedores/{fornecedor}/reativar', [FornecedorController::class, 'reativar']);
+    Route::post('/fornecedores/{fornecedor}/excluir', [FornecedorController::class, 'excluir']);
     Route::get('/insumos', [InsumoController::class, 'index']);
 
     // Módulo Rebanho (wireframe "Navegação Completa" aprovado 16/09/2026)

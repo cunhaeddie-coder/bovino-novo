@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -13,7 +14,14 @@ class Fornecedor extends Model
 
     // chave_sistema: só o fornecedor genérico do sistema tem (DA8b); fora do
     // fillable, nunca vem de formulário. Ver Fornecedor::genericoDeAnimalRecebido().
-    protected $fillable = ['nome', 'fazenda_id'];
+    // DA2 (etapa 2): fazenda_dona_id é o dono (fornecedor da fazenda); fazenda_id
+    // continua sendo a ponte do Marketplace. arquivado_em e chave_idempotencia
+    // ficam fora: só o FornecedorService grava.
+    protected $fillable = ['nome', 'fazenda_id', 'fazenda_dona_id', 'telefone', 'documento'];
+
+    protected $casts = [
+        'arquivado_em' => 'datetime',
+    ];
 
     public const CHAVE_ANIMAL_RECEBIDO = 'animal-recebido-em-pagamento';
 
@@ -41,6 +49,11 @@ class Fornecedor extends Model
         return $this->hasMany(Compra::class);
     }
 
+    public function arrendamentos(): HasMany
+    {
+        return $this->hasMany(Arrendamento::class);
+    }
+
     public function comprasInsumo(): HasMany
     {
         return $this->hasMany(CompraInsumo::class);
@@ -53,5 +66,11 @@ class Fornecedor extends Model
     public function fazenda(): BelongsTo
     {
         return $this->belongsTo(Fazenda::class);
+    }
+
+    /** Fornecedor da fazenda: dono é a fazenda e não está arquivado (DA2). */
+    public function scopeDaFazenda(Builder $query, int $fazendaId): Builder
+    {
+        return $query->where('fazenda_dona_id', $fazendaId)->whereNull('arquivado_em');
     }
 }
