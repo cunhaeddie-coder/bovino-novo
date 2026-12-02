@@ -362,6 +362,68 @@ class LoteDominioTest extends TestCase
         $this->assertSame(1, EventoDominio::where('tipo', 'lote_criado')->count());
     }
 
+    /**
+     * Simula o outro pedido da mesma chave gravado entre a conferência de fora e a
+     * transação: no primeiro select em lote_historico, chama $outro uma vez. Guarda a
+     * releitura de dentro da transação (DA10); o deadlock em si se prova no MySQL.
+     */
+    private function comOutroPedidoNaConferencia(callable $outro, callable $acao): array
+    {
+        $feito = false;
+        DB::listen(function ($query) use (&$feito, $outro) {
+            if (! $feito && str_starts_with(strtolower($query->sql), 'select') && str_contains($query->sql, 'lote_historico')) {
+                $feito = true;
+                $outro();
+            }
+        });
+
+        $r = $acao();
+        $this->assertTrue($feito, 'o_outro_pedido_foi_gravado_na_conferencia');
+
+        return $r;
+    }
+
+    public function test_criar_com_o_outro_pedido_da_mesma_chave_gravado_entre_a_conferencia_e_a_transacao_devolve_o_reenvio(): void
+    {
+        $ids = [$this->animais[0], $this->animais[1]];
+        $criar = fn () => $this->lotes->criar($this->dono, $this->fazenda, 'Lote', $ids, 'chave-corrida');
+
+        $r = $this->comOutroPedidoNaConferencia($criar, $criar);
+
+        $this->assertTrue($r['reenvio_detectado']);
+        $this->assertSame(1, DB::table('lotes')->count());
+        $this->assertSame(1, DB::table('lote_historico')->where('tipo', 'criado')->count());
+        $this->assertSame(1, EventoDominio::where('tipo', 'lote_criado')->count());
+        $this->assertSame($r['lote']->id, $this->loteDe($this->animais[0]));
+    }
+
+    public function test_colocar_com_o_outro_pedido_da_mesma_chave_gravado_entre_a_conferencia_e_a_transacao_devolve_o_reenvio(): void
+    {
+        $lote = $this->criarLote([$this->animais[0]]);
+        $colocar = fn () => $this->lotes->colocar($this->dono, $this->fazenda, $lote, [$this->animais[1]], 'colocar-corrida');
+
+        $r = $this->comOutroPedidoNaConferencia($colocar, $colocar);
+
+        $this->assertTrue($r['reenvio_detectado']);
+        $this->assertSame($lote, $r['lote']->id);
+        $this->assertSame(1, DB::table('lote_historico')->where('tipo', 'colocados')->count());
+        $this->assertSame(1, EventoDominio::where('tipo', 'lote_animais_colocados')->count());
+        $this->assertSame($lote, $this->loteDe($this->animais[1]));
+    }
+
+    public function test_desfazer_com_o_outro_pedido_da_mesma_chave_gravado_entre_a_conferencia_e_a_transacao_devolve_o_reenvio(): void
+    {
+        $lote = $this->criarLote([$this->animais[0], $this->animais[1]]);
+        $desfazer = fn () => $this->lotes->desfazer($this->dono, $this->fazenda, $lote, 'desfazer-corrida');
+
+        $r = $this->comOutroPedidoNaConferencia($desfazer, $desfazer);
+
+        $this->assertTrue($r['reenvio_detectado']);
+        $this->assertSame($lote, $r['lote']->id);
+        $this->assertSame(1, DB::table('lote_historico')->where('tipo', 'desfeito')->count());
+        $this->assertSame(1, EventoDominio::where('tipo', 'lote_desfeito')->count());
+    }
+
     public function test_mesma_chave_em_fazendas_diferentes_sao_acoes_independentes(): void
     {
         [$fazendaB, $donoB] = $this->fazendaComDono('Fazenda Serra Azul', 'beto@x.com');

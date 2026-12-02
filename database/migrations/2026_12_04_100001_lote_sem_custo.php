@@ -56,9 +56,16 @@ return new class extends Migration
             });
         }
 
+        // Fora da transação e antes dela (DA11, revisão de 02/12): a venda do código de
+        // antes trava os animais e depois o lote; se a migração travasse o lote e depois
+        // os animais, as duas se cruzariam (deadlock 1213). Uma atualização curta por
+        // lote não espera nada e não segura trava depois de terminar.
+        DB::table('lotes')->whereNull('nome')->orderBy('id')->each(function ($lote) {
+            DB::table('lotes')->where('id', $lote->id)->whereNull('nome')->update(['nome' => 'Lote '.$lote->id]);
+        });
+
         DB::transaction(function () {
             DB::table('lotes')->orderBy('id')->each(function ($lote) {
-                DB::table('lotes')->where('id', $lote->id)->whereNull('nome')->update(['nome' => 'Lote '.$lote->id]);
                 $this->daCustoAosAnimaisDoLote($lote);
             });
 

@@ -22,6 +22,10 @@ use Illuminate\Support\Facades\DB;
  * idempotência, UNIQUE(fazenda_id, chave_idempotencia)) e um evento. Ordem fixa
  * de travas: lote primeiro, animais depois (ordem de id), conferindo status e
  * lote_id sob a trava.
+ *
+ * A releitura da chave de idempotência dentro da transação é leitura comum, nunca
+ * lockForUpdate (trava de intervalo no índice único, deadlock), e vem logo depois
+ * da primeira trava, sem leitura comum antes dela.
  */
 class LoteService
 {
@@ -51,7 +55,10 @@ class LoteService
                 // então devolve o reenvio; senão, recusa.
                 $livres = $this->travarAnimaisLivres($fazendaId, $animalIds);
                 if ($livres->count() !== count($animalIds)) {
-                    if ($existente = $this->reenvio($fazendaId, $chaveIdempotencia, true)) {
+                    // Releitura comum, nunca lockForUpdate (trava de intervalo, deadlock; DA10),
+                    // logo depois da primeira trava: a fotografia do REPEATABLE READ nasce na
+                    // primeira leitura sem trava e antes disso não enxergaria o outro pedido.
+                    if ($existente = $this->reenvio($fazendaId, $chaveIdempotencia)) {
                         return $existente;
                     }
                     throw new DomainException('Um ou mais animais não são ativos desta fazenda e sem lote — nenhum efeito parcial aplicado.');
@@ -95,7 +102,12 @@ class LoteService
         try {
             return DB::transaction(function () use ($usuarioId, $fazendaId, $loteId, $chaveIdempotencia) {
                 $lote = $this->travarLote($fazendaId, $loteId);
-                if ($existente = $this->reenvio($fazendaId, $chaveIdempotencia, true)) {
+                // Releitura comum, nunca lockForUpdate: travar a chave que ainda não existe pega uma
+                // trava de intervalo no índice único e dá deadlock (DA10). Tem de vir depois da
+                // primeira trava e antes de qualquer outra leitura comum: a fotografia do
+                // REPEATABLE READ nasce na primeira leitura sem trava, e antes dela não enxergaria
+                // o que o outro pedido gravou.
+                if ($existente = $this->reenvio($fazendaId, $chaveIdempotencia)) {
                     return $existente;
                 }
                 $this->garantirVivo($lote);
@@ -198,7 +210,12 @@ class LoteService
         try {
             return DB::transaction(function () use ($usuarioId, $fazendaId, $loteId, $animalIds, $chaveIdempotencia, $tipo) {
                 $lote = $this->travarLote($fazendaId, $loteId);
-                if ($existente = $this->reenvio($fazendaId, $chaveIdempotencia, true)) {
+                // Releitura comum, nunca lockForUpdate: travar a chave que ainda não existe pega uma
+                // trava de intervalo no índice único e dá deadlock (DA10). Tem de vir depois da
+                // primeira trava e antes de qualquer outra leitura comum: a fotografia do
+                // REPEATABLE READ nasce na primeira leitura sem trava, e antes dela não enxergaria
+                // o que o outro pedido gravou.
+                if ($existente = $this->reenvio($fazendaId, $chaveIdempotencia)) {
                     return $existente;
                 }
                 $this->garantirVivo($lote);
@@ -280,10 +297,9 @@ class LoteService
     }
 
     /** @return array{reenvio_detectado: true, lote: Lote}|null */
-    private function reenvio(int $fazendaId, string $chave, bool $travar = false): ?array
+    private function reenvio(int $fazendaId, string $chave): ?array
     {
-        $historico = LoteHistorico::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chave)
-            ->when($travar, fn ($q) => $q->lockForUpdate())->first();
+        $historico = LoteHistorico::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chave)->first();
 
         return $historico ? ['reenvio_detectado' => true, 'lote' => Lote::findOrFail($historico->lote_id)] : null;
     }
