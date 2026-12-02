@@ -45,10 +45,12 @@ class CompraService
     }
 
     /**
-     * @param  float[]  $valoresPorAnimal  um preço por animal — cada entrada
-     *                                     cria um Animal novo (LAB-SA-012:
-     *                                     nenhum outro atributo biológico
-     *                                     entra no corte mínimo de Compra).
+     * @param  array<int, float|int|string|array>  $valoresPorAnimal  um item por animal — cada entrada
+     *                                                                cria um Animal novo. O item é um número
+     *                                                                (o preço: animal "a sexar", sem categoria)
+     *                                                                ou ['valor','sexo','categoria','raca','mae_indice'];
+     *                                                                mae_indice aponta para um item anterior
+     *                                                                da mesma compra (DA9, etapa 2).
      */
     public function registrar(int $usuarioId, int $fazendaId, int $fornecedorId, array $valoresPorAnimal, string $dataCompra, string $chaveIdempotencia, ?array $parcelas = null): array
     {
@@ -70,22 +72,25 @@ class CompraService
             throw new DomainException('Uma Compra precisa de pelo menos um animal.');
         }
 
+        $valoresPorAnimal = $this->normalizarItens($valoresPorAnimal);
+
         // Gate de Decisão de Domínio (27/08/2026) — declaração direta do
         // produtor: uma aquisição sem pagamento não é o fato Compra, é um
         // fato diferente (Doação — MAPA-DOMINIO.md, conceito novo, fora de
         // escopo deste vertical). Preço <= 0 nunca é uma Compra válida.
-        foreach ($valoresPorAnimal as $valor) {
-            if ($valor <= 0) {
+        foreach ($valoresPorAnimal as $item) {
+            if ($item['valor'] <= 0) {
                 throw new DomainException(
-                    "Compra exige preço positivo por animal (recebido: {$valor}). Aquisição sem pagamento é um fato diferente (Doação), fora do corte mínimo deste vertical."
+                    "Compra exige preço positivo por animal (recebido: {$item['valor']}). Aquisição sem pagamento é um fato diferente (Doação), fora do corte mínimo deste vertical."
                 );
             }
         }
+        $valoresDosAnimais = array_map(fn (array $item) => $item['valor'], $valoresPorAnimal);
 
         // DA27 (1d) — parcelas declaradas: soma igual ao total, conferida antes
         // de gravar qualquer coisa. null = o "à vista" de sempre.
         if ($parcelas !== null) {
-            $this->validarParcelasDeclaradas($parcelas, round(array_sum($valoresPorAnimal), 2));
+            $this->validarParcelasDeclaradas($parcelas, round(array_sum($valoresDosAnimais), 2));
         }
 
         // Revisão de fronteira (27/08/2026) — achado real: sem esta checagem,
@@ -98,13 +103,13 @@ class CompraService
         $this->fornecedorDaGravacao($fornecedorId, $fazendaId);
 
         try {
-            return DB::transaction(function () use ($fazendaId, $fornecedorId, $valoresPorAnimal, $dataCompra, $chaveIdempotencia, $parcelas) {
+            return DB::transaction(function () use ($fazendaId, $fornecedorId, $valoresPorAnimal, $valoresDosAnimais, $dataCompra, $chaveIdempotencia, $parcelas) {
                 // DA3 — primeira leitura da transação: o fornecedor, com trava
                 // compartilhada. Se sumiu entre a conferência e aqui, é "não
                 // encontrado", nunca erro de chave estrangeira.
                 $this->fornecedorDaGravacao($fornecedorId, $fazendaId, true);
 
-                $valorTotal = round(array_sum($valoresPorAnimal), 2);
+                $valorTotal = round(array_sum($valoresDosAnimais), 2);
 
                 [$deducaoFiscal, $ehPremissa] = $this->calcularDeducaoFiscal($fazendaId, $valorTotal);
 
@@ -120,21 +125,30 @@ class CompraService
                 ]);
 
                 $animaisCriados = [];
-                foreach ($valoresPorAnimal as $valor) {
+                foreach ($valoresPorAnimal as $item) {
                     // Lote nunca é automático (VERTICAL-COMPRA.md §8.1/§6) —
                     // todo animal sai da Compra sem lote_id, com seu próprio
-                    // custo_aquisicao.
-                    $animal = Animal::create([
+                    // custo_aquisicao. A origem é sempre "comprado" (DA9); a
+                    // mãe é um animal anterior da mesma compra.
+                    $atributos = [
                         'fazenda_id' => $fazendaId,
                         'lote_id' => null,
-                        'custo_aquisicao' => $valor,
+                        'custo_aquisicao' => $item['valor'],
                         'status' => 'ativo',
-                    ]);
+                        'tipo_origem' => 'comprado',
+                        'categoria' => $item['categoria'],
+                        'raca' => $item['raca'],
+                        'mae_id' => $item['mae_indice'] === null ? null : $animaisCriados[$item['mae_indice']]->id,
+                    ];
+                    if ($item['sexo'] !== null) {
+                        $atributos['sexo'] = $item['sexo'];
+                    }
+                    $animal = Animal::create($atributos);
 
                     CompraItem::create([
                         'compra_id' => $compra->id,
                         'animal_id' => $animal->id,
-                        'valor' => $valor,
+                        'valor' => $item['valor'],
                     ]);
 
                     $animaisCriados[] = $animal;
@@ -180,6 +194,51 @@ class CompraService
             }
             throw $e;
         }
+    }
+
+    /**
+     * DA9 — cada item vira ['valor','sexo','categoria','raca','mae_indice'];
+     * o número vira animal "a sexar", sem categoria (sexo nulo = o padrão do
+     * banco). A mãe é conferida aqui, antes de gravar qualquer coisa.
+     *
+     * @return list<array{valor: float, sexo: ?string, categoria: ?string, raca: ?string, mae_indice: ?int}>
+     */
+    private function normalizarItens(array $itens): array
+    {
+        $itens = array_values($itens);
+        $normalizados = [];
+        foreach ($itens as $i => $item) {
+            if (! is_array($item)) {
+                $normalizados[] = ['valor' => (float) $item, 'sexo' => null, 'categoria' => null, 'raca' => null, 'mae_indice' => null];
+
+                continue;
+            }
+            if (! isset($item['valor']) || ! is_numeric($item['valor'])) {
+                throw new DomainException('Animal '.($i + 1).': informe o valor.');
+            }
+            $normalizados[] = [
+                'valor' => (float) $item['valor'],
+                'sexo' => $item['sexo'] ?? null,
+                'categoria' => $item['categoria'] ?? null,
+                'raca' => $item['raca'] ?? null,
+                'mae_indice' => isset($item['mae_indice']) ? (int) $item['mae_indice'] : null,
+            ];
+        }
+
+        foreach ($normalizados as $i => $item) {
+            if ($item['mae_indice'] === null) {
+                continue;
+            }
+            $mae = $normalizados[$item['mae_indice']] ?? null;
+            if ($item['mae_indice'] < 0 || $item['mae_indice'] >= $i || $mae === null) {
+                throw new DomainException('Animal '.($i + 1).': a mãe precisa ser um animal anterior da mesma compra.');
+            }
+            if ($mae['sexo'] !== 'femea' || ! in_array($mae['categoria'], ['jovem', 'adulto'], true)) {
+                throw new DomainException('Animal '.($i + 1).': a mãe precisa ser fêmea jovem ou adulta.');
+            }
+        }
+
+        return $normalizados;
     }
 
     private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void

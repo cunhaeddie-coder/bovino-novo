@@ -238,6 +238,9 @@ class CompraListaDetalheHttpTest extends TestCase
         foreach ($r->json('compra.animais') as $animal) {
             $this->assertSame('no_rebanho', $animal['situacao']['tipo']);
             $this->assertNull($animal['lote_id']);
+            // DA12 (etapa 2): mae_id e crias só existem dentro da mesma compra; a mãe do vendedor não vaza.
+            $this->assertNull($animal['mae_id']);
+            $this->assertSame([], $animal['crias']);
         }
 
         $r->assertJsonMissingPath('compra.fornecedor.fazenda_id');
@@ -245,7 +248,7 @@ class CompraListaDetalheHttpTest extends TestCase
         foreach (['2137.00', '2311.00', '2459.00', '2137', '2311', '2459'] as $custoDoVendedor) {
             $this->assertStringNotContainsString($custoDoVendedor, $corpo, "custo do vendedor {$custoDoVendedor} vazou");
         }
-        foreach (['negociacao', 'anuncio', 'custo_aquisicao', 'mae_id', 'compra_id', 'fazenda_id'] as $chave) {
+        foreach (['negociacao', 'anuncio', 'custo_aquisicao', 'compra_id', 'fazenda_id'] as $chave) {
             $this->assertStringNotContainsString($chave, $corpo, "chave {$chave} não pode aparecer");
         }
     }
