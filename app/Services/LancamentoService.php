@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\CompraInsumoDesfeita;
 use App\Models\Conta;
 use App\Models\EventoDominio;
 use App\Models\FormaPagamento;
@@ -196,6 +197,7 @@ class LancamentoService
             $obrigacao->venda_id !== null => "Venda #{$obrigacao->venda_id} liquidada",
             $obrigacao->compra_id !== null => "Compra #{$obrigacao->compra_id} liquidada",
             $obrigacao->compra_insumo_id !== null => "Compra de Insumo #{$obrigacao->compra_insumo_id} liquidada",
+            $obrigacao->compra_insumo_desfeita_id !== null => 'Compra de Insumo #'.CompraInsumoDesfeita::findOrFail($obrigacao->compra_insumo_desfeita_id)->compra_insumo_id.' desfeita: valor de volta',
             $obrigacao->folha_pagamento_id !== null => "Folha de Pagamento #{$obrigacao->folha_pagamento_id} liquidada",
             $obrigacao->parcela_arrendamento_id !== null => "Parcela de Arrendamento #{$obrigacao->parcela_arrendamento_id} liquidada",
             $obrigacao->ordem_frete_id !== null => "Frete #{$obrigacao->ordem_frete_id} liquidado",

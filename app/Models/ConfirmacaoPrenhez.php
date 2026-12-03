@@ -37,11 +37,7 @@ class ConfirmacaoPrenhez extends Model
                     'ConfirmacaoPrenhez com resultado=negativo não pode ter data_parto_estimada.'
                 );
             }
-            if ($confirmacao->resultado === 'positivo' && $confirmacao->data_parto_estimada === null) {
-                throw new LogicException(
-                    'ConfirmacaoPrenhez com resultado=positivo precisa ter data_parto_estimada calculada.'
-                );
-            }
+            // P10 (a): o positivo sem a data da cobertura fica com o parto previsto nulo.
         };
 
         // SCHEMA-CONTRATO-MARCACAO-CIO-PRENHEZ.md §7 — mesma disciplina

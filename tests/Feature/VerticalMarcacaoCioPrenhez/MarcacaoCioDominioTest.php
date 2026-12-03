@@ -38,7 +38,7 @@ class MarcacaoCioDominioTest extends TestCase
         $this->jose = Usuario::create(['nome' => 'José'])->id;
         Papel::create(['usuario_id' => $this->jose, 'fazenda_id' => $this->fazenda, 'papel' => 'dono']);
         $this->vaca = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo', 'sexo' => 'femea'])->id;
-        $this->rufiao = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 8000, 'status' => 'ativo', 'sexo' => 'macho', 'finalidade' => 'rufião'])->id;
+        $this->rufiao = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 8000, 'status' => 'ativo', 'sexo' => 'macho', 'categoria' => 'adulto', 'funcao_reprodutiva' => 'rufiao'])->id;
     }
 
     public function test_registro_de_marcacao_de_cio(): void
@@ -72,14 +72,12 @@ class MarcacaoCioDominioTest extends TestCase
         $this->assertSame($primeiro['marcacao']->id, $segundo['marcacao']->id);
     }
 
-    public function test_rufiao_sem_finalidade_registrada_ainda_e_aceito(): void
+    public function test_macho_adulto_sem_marca_de_rufiao_e_recusado(): void
     {
-        // SCHEMA-CONTRATO-MARCACAO-CIO-PRENHEZ.md §2 — sem checagem de
-        // finalidade='rufião', decisão registrada explicitamente.
-        $outroAnimal = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 3000, 'status' => 'ativo', 'sexo' => 'macho'])->id;
+        // DAc5 (P3): quem monta é o touro ou o rufião marcado; o resto está no QuemMontaTest.
+        $outroAnimal = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 3000, 'status' => 'ativo', 'sexo' => 'macho', 'categoria' => 'adulto'])->id;
 
-        $registro = $this->marcacoes->registrar($this->jose, $this->fazenda, $this->vaca, $outroAnimal, '2026-01-01 06:00:00', 'marcacao-sem-finalidade');
-
-        $this->assertFalse($registro['reenvio_detectado']);
+        $this->expectException(\DomainException::class);
+        $this->marcacoes->registrar($this->jose, $this->fazenda, $this->vaca, $outroAnimal, '2026-01-01 06:00:00', 'marcacao-sem-marca');
     }
 }

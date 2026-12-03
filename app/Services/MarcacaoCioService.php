@@ -55,13 +55,20 @@ class MarcacaoCioService
         if (! $vaca) {
             throw new DomainException("Vaca #{$vacaId} não encontrada ou não pertence a esta Fazenda.");
         }
+        if ($vaca->status !== 'ativo') {
+            throw new DomainException("A vaca nº {$vaca->id} não está no rebanho.");
+        }
         $this->exigirSexo($vaca, Animal::SEXO_FEMEA, 'Vaca');
 
         $rufiao = Animal::where('fazenda_id', $fazendaId)->where('id', $rufiaoId)->first();
         if (! $rufiao) {
             throw new DomainException("Rufião #{$rufiaoId} não encontrado ou não pertence a esta Fazenda.");
         }
+        if ($rufiao->status !== 'ativo') {
+            throw new DomainException("O nº {$rufiao->id} não está no rebanho.");
+        }
         $this->exigirSexo($rufiao, Animal::SEXO_MACHO, 'Rufião');
+        $this->exigirQuemMonta($rufiao);
 
         try {
             $marcacao = MarcacaoCio::create([
@@ -84,6 +91,25 @@ class MarcacaoCioService
             }
             throw $e;
         }
+    }
+
+    /** DAc5 (P3 (a)): touro (categoria reprodutor) ou rufião adulto marcado; o garrote marcado só quando virar adulto. */
+    private function exigirQuemMonta(Animal $animal): void
+    {
+        $marca = $animal->funcao_reprodutiva;
+        if ($animal->categoria === 'reprodutor') {
+            return;
+        }
+        if ($marca === Animal::FUNCAO_RUFIAO && $animal->categoria === 'adulto') {
+            return;
+        }
+        if ($animal->categoria === 'jovem' && $marca !== null) {
+            $futuro = $marca === Animal::FUNCAO_TOURO ? 'touro' : 'rufião';
+            throw new DomainException("O garrote nº {$animal->id} é futuro {$futuro}: ele entra em 'Quem montou' quando virar adulto.");
+        }
+
+        $rotulo = ['bezerro' => 'Bezerro', 'jovem' => 'Garrote', 'adulto' => 'Boi'][$animal->categoria] ?? ucfirst((string) $animal->categoria);
+        throw new DomainException("O nº {$animal->id} ({$rotulo}) não é rufião nem touro. Marque o rufião na ficha do animal.");
     }
 
     private function exigirSexo(Animal $animal, string $esperado, string $papel): void

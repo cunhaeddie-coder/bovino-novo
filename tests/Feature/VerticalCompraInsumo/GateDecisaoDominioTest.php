@@ -48,7 +48,7 @@ class GateDecisaoDominioTest extends TestCase
         $this->assertThrows(
             fn () => $this->compras->registrar(
                 $this->jose, $this->fazenda, $this->marilia,
-                [['insumo_novo' => ['nome' => 'Sal'], 'quantidade' => 10, 'valor_unitario' => 0]],
+                [['insumo_novo' => ['nome' => 'Sal', 'unidade' => 'saco'], 'quantidade' => 10, 'valor_unitario' => 0]],
                 '2026-01-01', 'compra-valor-zero'
             ),
             DomainException::class
@@ -63,7 +63,7 @@ class GateDecisaoDominioTest extends TestCase
         $this->assertThrows(
             fn () => $this->compras->registrar(
                 $this->jose, $this->fazenda, $this->marilia,
-                [['insumo_novo' => ['nome' => 'Sal'], 'quantidade' => 10, 'valor_unitario' => -5]],
+                [['insumo_novo' => ['nome' => 'Sal', 'unidade' => 'frasco'], 'quantidade' => 10, 'valor_unitario' => -5]],
                 '2026-01-01', 'compra-valor-negativo'
             ),
             DomainException::class
@@ -78,7 +78,7 @@ class GateDecisaoDominioTest extends TestCase
         $this->assertThrows(
             fn () => $this->compras->registrar(
                 $this->jose, $this->fazenda, $this->marilia,
-                [['insumo_novo' => ['nome' => 'Sal'], 'quantidade' => 0, 'valor_unitario' => 17.99]],
+                [['insumo_novo' => ['nome' => 'Sal', 'unidade' => 'dose'], 'quantidade' => 0, 'valor_unitario' => 17.99]],
                 '2026-01-01', 'compra-quantidade-zero'
             ),
             DomainException::class
@@ -95,8 +95,8 @@ class GateDecisaoDominioTest extends TestCase
             fn () => $this->compras->registrar(
                 $this->jose, $this->fazenda, $this->marilia,
                 [
-                    ['insumo_novo' => ['nome' => 'Sal'], 'quantidade' => 80, 'valor_unitario' => 17.99],
-                    ['insumo_novo' => ['nome' => 'Fosbovi'], 'quantidade' => 10, 'valor_unitario' => 0],
+                    ['insumo_novo' => ['nome' => 'Sal', 'unidade' => 'kg'], 'quantidade' => 80, 'valor_unitario' => 17.99],
+                    ['insumo_novo' => ['nome' => 'Fosbovi', 'unidade' => 'litro'], 'quantidade' => 10, 'valor_unitario' => 0],
                 ],
                 '2026-01-01', 'compra-mista-invalida'
             ),
@@ -112,7 +112,7 @@ class GateDecisaoDominioTest extends TestCase
         $this->assertThrows(
             fn () => $this->compras->registrar(
                 $this->jose, $this->fazenda, $this->marilia,
-                [['insumo_novo' => ['nome' => 'Sal'], 'quantidade' => 10, 'valor_unitario' => 17.99]],
+                [['insumo_novo' => ['nome' => 'Sal', 'unidade' => 'unidade'], 'quantidade' => 10, 'valor_unitario' => 17.99]],
                 '2026-01-01', ''
             ),
             DomainException::class

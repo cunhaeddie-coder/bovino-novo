@@ -50,7 +50,7 @@ class CompraInsumoHttpTest extends TestCase
             'fornecedor_id' => $this->fornecedor,
             'itens' => [
                 ['insumo_id' => $insumo->id, 'quantidade' => 50, 'valor_unitario' => 17],
-                ['insumo_novo' => ['nome' => 'Fosbovi Advance 25kg'], 'quantidade' => 80, 'valor_unitario' => 12],
+                ['insumo_novo' => ['nome' => 'Fosbovi Advance 25kg', 'unidade' => 'saco'], 'quantidade' => 80, 'valor_unitario' => 12],
             ],
             'data_compra' => '2026-09-15',
             'chave_idempotencia' => 'compra-insumo-http-1',

@@ -6,6 +6,7 @@ use App\Models\ConsumoInsumo;
 use App\Models\Insumo;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\UnidadeDoInsumo;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -69,8 +70,9 @@ class ConsumoInsumoService
                 // INV-035 — recheck dentro da transação, sob lockForUpdate:
                 // consumo nunca deixa o estoque negativo.
                 if ((float) $insumo->quantidade < $quantidade) {
+                    // DAc3: a quantidade com a unidade ("Só há 17 doses de X no estoque.").
                     throw new DomainException(
-                        "Consumo de {$quantidade} excede a quantidade disponível ({$insumo->quantidade}) do Insumo #{$insumoId} — nenhum efeito parcial aplicado."
+                        'Só há '.UnidadeDoInsumo::quantidadeDe($insumo->quantidade, $insumo->unidade, $insumo->nome).' no estoque.'
                     );
                 }
 

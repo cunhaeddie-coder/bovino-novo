@@ -127,6 +127,19 @@ class PartoPrevistoTest extends TestCase
         $this->assertSame('2026-05-02', $c->data_base_parto->toDateString());
     }
 
+    public function test_cio_no_mesmo_dia_do_exame_conta(): void
+    {
+        // "até a data do exame" é inclusivo: o cio do dia do exame vira a base.
+        $vaca = $this->vaca();
+        $this->cio($vaca, '2026-06-04', 'pp-cio-4c');
+
+        $c = $this->exame($vaca, 'positivo', '2026-06-04', 'pp-ex-4c');
+
+        $this->assertSame('cio', $c->base_parto);
+        $this->assertSame('2026-06-04', $c->data_base_parto->toDateString());
+        $this->assertSame('2027-03-14', $this->parto($c));
+    }
+
     public function test_so_conta_o_cio_da_propria_vaca_e_a_inseminacao_cumprida(): void
     {
         $vaca = $this->vaca();

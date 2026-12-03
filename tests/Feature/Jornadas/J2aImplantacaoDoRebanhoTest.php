@@ -131,7 +131,7 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
         // ---- 2a.7 compra de insumo (a vacina), do fornecedor B: 20 doses a R$ 6,40 -------------
         Efeitos::de(fn () => $this->acao('/api/compras-insumo', [
             'fornecedor_id' => $fornB, 'data_compra' => '2026-04-15 10:00:00', 'chave_idempotencia' => 'compra-vacina',
-            'itens' => [['insumo_novo' => ['nome' => 'Vacina contra aftosa'], 'quantidade' => 20, 'valor_unitario' => 6.40]],
+            'itens' => [['insumo_novo' => ['nome' => 'Vacina contra aftosa', 'unidade' => 'saco'], 'quantidade' => 20, 'valor_unitario' => 6.40]],
         ])->assertCreated())
             ->exatamente([
                 'compra_insumo_itens' => 1, 'compras_insumo' => 1, 'formas_pagamento' => 1, 'insumos' => 1, 'obrigacoes_financeiras' => 1,

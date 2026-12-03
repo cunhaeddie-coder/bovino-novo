@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Animal;
 use App\Models\ConfirmacaoPrenhez;
 use App\Models\Usuario;
 use App\Services\ConfirmacaoPrenhezService;
+use App\Support\ResumoDoAnimal;
 use DomainException;
 use Illuminate\Http\Request;
 
@@ -27,6 +29,10 @@ class ConfirmacaoPrenhezController extends Controller
         }
 
         $confirmacoes = ConfirmacaoPrenhez::where('fazenda_id', $dados['fazenda_id'])->orderByDesc('data_confirmacao')->get();
+        $animais = Animal::where('fazenda_id', $dados['fazenda_id'])->whereIn('id', $confirmacoes->pluck('vaca_id')->unique())->get()->keyBy('id');
+        $confirmacoes = $confirmacoes->map(fn (ConfirmacaoPrenhez $c) => array_merge($c->toArray(), [
+            'vaca' => ResumoDoAnimal::de($animais[$c->vaca_id]),
+        ]));
 
         return response()->json(['confirmacoes' => $confirmacoes]);
     }

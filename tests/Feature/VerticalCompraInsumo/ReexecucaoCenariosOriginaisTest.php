@@ -62,8 +62,8 @@ class ReexecucaoCenariosOriginaisTest extends TestCase
         $resultado = $this->compras->registrar(
             $this->jose, $this->fazenda, $this->tiago,
             [
-                ['insumo_novo' => ['nome' => 'Vacina Clostridioses'], 'quantidade' => 100, 'valor_unitario' => 8.50],
-                ['insumo_novo' => ['nome' => 'Vermífugo'], 'quantidade' => 20, 'valor_unitario' => 32.00],
+                ['insumo_novo' => ['nome' => 'Vacina Clostridioses', 'unidade' => 'saco'], 'quantidade' => 100, 'valor_unitario' => 8.50],
+                ['insumo_novo' => ['nome' => 'Vermífugo', 'unidade' => 'frasco'], 'quantidade' => 20, 'valor_unitario' => 32.00],
             ],
             '2026-02-01', 'lab-sa-005-compra-vacina-vermifugo'
         );
@@ -91,8 +91,8 @@ class ReexecucaoCenariosOriginaisTest extends TestCase
         $resultado = $this->compras->registrar(
             $this->jose, $this->fazenda, $this->tiago,
             [
-                ['insumo_novo' => ['nome' => 'Vacina Clostridioses'], 'quantidade' => 521, 'valor_unitario' => 8.50],
-                ['insumo_novo' => ['nome' => 'Vermífugo'], 'quantidade' => 104, 'valor_unitario' => 32.00],
+                ['insumo_novo' => ['nome' => 'Vacina Clostridioses', 'unidade' => 'dose'], 'quantidade' => 521, 'valor_unitario' => 8.50],
+                ['insumo_novo' => ['nome' => 'Vermífugo', 'unidade' => 'kg'], 'quantidade' => 104, 'valor_unitario' => 32.00],
             ],
             '2026-02-01', 'lab-fa-008-compra-vacina-vermifugo-escala'
         );
@@ -114,7 +114,7 @@ class ReexecucaoCenariosOriginaisTest extends TestCase
         $compras = app(CompraInsumoService::class);
         $resultado = $compras->registrar(
             $jose, $fazenda, $marilia,
-            [['insumo_novo' => ['nome' => 'Sal Branco 25kg'], 'quantidade' => 4, 'valor_unitario' => 45.00]],
+            [['insumo_novo' => ['nome' => 'Sal Branco 25kg', 'unidade' => 'litro'], 'quantidade' => 4, 'valor_unitario' => 45.00]],
             '2026-02-01', 'reexecucao-vencimento'
         );
 

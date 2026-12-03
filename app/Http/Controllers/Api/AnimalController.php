@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\Animal;
 use App\Models\Usuario;
 use App\Services\AnimalCadastroService;
+use App\Services\FuncaoReprodutivaService;
+use App\Services\NomeDoAnimalService;
 use DomainException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,7 +20,11 @@ use Illuminate\Validation\Rule;
  */
 class AnimalController extends Controller
 {
-    public function __construct(private readonly AnimalCadastroService $cadastro) {}
+    public function __construct(
+        private readonly AnimalCadastroService $cadastro,
+        private readonly NomeDoAnimalService $nomes,
+        private readonly FuncaoReprodutivaService $funcoes,
+    ) {}
 
     public function index(Request $request)
     {
@@ -121,6 +127,40 @@ class AnimalController extends Controller
             'quantidade' => count($resultado['historico']->alteracoes),
             'historico_id' => $resultado['historico']->id,
         ]);
+    }
+
+    /** DAc5 (P4): dar, trocar e apagar o nome (nome nulo apaga). */
+    public function nomear(Request $request, int $animal)
+    {
+        $dados = $request->validate([
+            'fazenda_id' => ['required', 'integer'],
+            'nome' => ['nullable', 'string'],
+            'chave_idempotencia' => ['required', 'string'],
+        ]);
+
+        $resultado = $this->nomes->nomear(
+            $request->user()->id, (int) $dados['fazenda_id'], $animal, $dados['nome'] ?? null, $dados['chave_idempotencia']
+        );
+
+        return response()->json(['reenvio_detectado' => $resultado['reenvio_detectado']]);
+    }
+
+    /** DAc5 (P3): marcar (rufiao|touro) ou tirar (funcao nula) a marca de reprodução. */
+    public function funcaoReprodutiva(Request $request, int $animal)
+    {
+        $dados = $request->validate([
+            'fazenda_id' => ['required', 'integer'],
+            'funcao' => ['nullable', 'string'],
+            'chave_idempotencia' => ['required', 'string'],
+        ]);
+
+        $usuarioId = $request->user()->id;
+        $fazendaId = (int) $dados['fazenda_id'];
+        $resultado = ($dados['funcao'] ?? null) === null
+            ? $this->funcoes->tirar($usuarioId, $fazendaId, $animal, $dados['chave_idempotencia'])
+            : $this->funcoes->marcar($usuarioId, $fazendaId, $animal, $dados['funcao'], $dados['chave_idempotencia']);
+
+        return response()->json(['reenvio_detectado' => $resultado['reenvio_detectado']]);
     }
 
     private function garantirRelacao(Request $request, int $fazendaId): void

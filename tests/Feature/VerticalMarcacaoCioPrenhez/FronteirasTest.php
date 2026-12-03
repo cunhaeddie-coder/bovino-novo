@@ -83,7 +83,7 @@ class FronteirasTest extends TestCase
     public function test_confirmacao_prenhez_chave_vazia_e_recusada(): void
     {
         $this->assertThrows(
-            fn () => $this->confirmacoes->registrar($this->jose, $this->fazenda, $this->vaca, 'positivo', 'ultrassonografia', '2026-01-01 08:00:00', ''),
+            fn () => $this->confirmacoes->registrar($this->jose, $this->fazenda, $this->vaca, 'positivo', 'ultrassom', '2026-01-01 08:00:00', ''),
             DomainException::class
         );
     }
@@ -91,7 +91,7 @@ class FronteirasTest extends TestCase
     public function test_confirmacao_prenhez_resultado_invalido_e_recusado(): void
     {
         $this->assertThrows(
-            fn () => $this->confirmacoes->registrar($this->jose, $this->fazenda, $this->vaca, 'talvez', 'ultrassonografia', '2026-01-01 08:00:00', 'x'),
+            fn () => $this->confirmacoes->registrar($this->jose, $this->fazenda, $this->vaca, 'talvez', 'ultrassom', '2026-01-01 08:00:00', 'x'),
             DomainException::class
         );
     }
@@ -110,7 +110,7 @@ class FronteirasTest extends TestCase
         $vacaDeOutraFazenda = Animal::create(['fazenda_id' => $outraFazenda, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo'])->id;
 
         $this->assertThrows(
-            fn () => $this->confirmacoes->registrar($this->jose, $this->fazenda, $vacaDeOutraFazenda, 'positivo', 'ultrassonografia', '2026-01-01 08:00:00', 'z'),
+            fn () => $this->confirmacoes->registrar($this->jose, $this->fazenda, $vacaDeOutraFazenda, 'positivo', 'ultrassom', '2026-01-01 08:00:00', 'z'),
             DomainException::class
         );
     }
@@ -120,7 +120,7 @@ class FronteirasTest extends TestCase
         $mariazinha = Usuario::create(['nome' => 'Mariazinha'])->id;
 
         $this->assertThrows(
-            fn () => $this->confirmacoes->registrar($mariazinha, $this->fazenda, $this->vaca, 'positivo', 'ultrassonografia', '2026-01-01 08:00:00', 'ataque-mariazinha'),
+            fn () => $this->confirmacoes->registrar($mariazinha, $this->fazenda, $this->vaca, 'positivo', 'ultrassom', '2026-01-01 08:00:00', 'ataque-mariazinha'),
             DomainException::class
         );
     }
