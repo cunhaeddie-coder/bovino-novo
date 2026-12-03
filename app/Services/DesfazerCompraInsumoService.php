@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\CompraInsumo;
 use App\Models\CompraInsumoDesfeita;
+use App\Models\CompraInsumoItem;
 use App\Models\FormaPagamento;
 use App\Models\Insumo;
 use App\Models\ObrigacaoFinanceira;
@@ -42,23 +43,37 @@ class DesfazerCompraInsumoService
             return ['reenvio_detectado' => true, 'desfeita' => $existente, 'compra' => $existente->compraInsumo];
         }
 
+        // Sob REPEATABLE READ, a primeira leitura comum de uma transação fixa a foto do
+        // banco. Os insumos da compra são lidos fora da transação (os itens de uma
+        // compra não mudam) para travá-los antes de qualquer leitura comum: assim a busca
+        // do valor de referência, mais abaixo, enxerga a compra nova que outra tela
+        // gravou enquanto esperávamos a trava (D3 do spike 007: sem isto, o desfazer
+        // devolvia ao insumo o valor da compra antiga). Travar os itens ou a desfeita
+        // em vez disso trava intervalos de índice e dá deadlock com a compra nova.
+        $insumoIds = CompraInsumoItem::where('compra_insumo_id', $compraInsumoId)
+            ->whereIn('compra_insumo_id', CompraInsumo::where('fazenda_id', $fazendaId)->select('id'))
+            ->orderBy('insumo_id')->pluck('insumo_id')->all();
+
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $compraInsumoId, $chaveIdempotencia) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $compraInsumoId, $chaveIdempotencia, $insumoIds) {
                 $compra = CompraInsumo::where('id', $compraInsumoId)->where('fazenda_id', $fazendaId)->lockForUpdate()->first();
                 if (! $compra) {
                     throw new DomainException('Compra de insumo não encontrada.');
                 }
 
+                $insumos = [];
+                foreach ($insumoIds as $insumoId) {
+                    $insumos[$insumoId] = Insumo::where('id', $insumoId)->lockForUpdate()->firstOrFail();
+                }
+
+                // Com a compra travada, ninguém mais a desfaz: estas leituras comuns, depois
+                // da trava dos insumos, já veem o último commit.
                 $jaDesfeita = CompraInsumoDesfeita::where('compra_insumo_id', $compra->id)->first();
                 if ($jaDesfeita) {
                     throw new DomainException('Esta compra já foi desfeita em '.$jaDesfeita->created_at->format('d/m/Y').'.');
                 }
 
                 $itens = $compra->itens()->orderBy('insumo_id')->get();
-                $insumos = [];
-                foreach ($itens as $item) {
-                    $insumos[$item->insumo_id] = Insumo::where('id', $item->insumo_id)->lockForUpdate()->firstOrFail();
-                }
 
                 // INV-035: o que já foi usado não volta ao estoque.
                 foreach ($itens as $item) {
