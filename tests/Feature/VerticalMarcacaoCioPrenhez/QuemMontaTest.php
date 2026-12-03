@@ -74,6 +74,12 @@ class QuemMontaTest extends TestCase
         $this->assertSame($eventos, EventoDominio::count(), 'nenhum_evento');
     }
 
+    public function test_macho_sem_categoria_e_recusado_sem_parenteses_vazios(): void
+    {
+        $semCategoria = $this->animal(['categoria' => null]);
+        $this->recusado($this->vaca(), $semCategoria, 'qm-sem-categoria', "O nº {$semCategoria->id} não é rufião nem touro. Marque o rufião na ficha do animal.");
+    }
+
     public function test_rufiao_adulto_marcado_monta(): void
     {
         $this->aceito($this->vaca(), $this->animal(['funcao_reprodutiva' => 'rufiao']), 'qm-rufiao');

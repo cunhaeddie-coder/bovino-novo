@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Animal;
 use App\Models\Usuario;
 use App\Services\AnimalCadastroService;
+use App\Services\FichaDoAnimal;
 use App\Services\FuncaoReprodutivaService;
 use App\Services\NomeDoAnimalService;
 use DomainException;
@@ -24,6 +25,7 @@ class AnimalController extends Controller
         private readonly AnimalCadastroService $cadastro,
         private readonly NomeDoAnimalService $nomes,
         private readonly FuncaoReprodutivaService $funcoes,
+        private readonly FichaDoAnimal $ficha,
     ) {}
 
     public function index(Request $request)
@@ -86,6 +88,14 @@ class AnimalController extends Controller
             'animais' => $query->orderBy('id')->get(),
             'pendencias' => ['a_sexar' => (int) $resumo->a_sexar, 'sem_categoria' => (int) $resumo->sem_categoria],
         ]);
+    }
+
+    /** DAc7: a ficha do animal com o histórico. */
+    public function show(Request $request, int $animal)
+    {
+        $dados = $request->validate(['fazenda_id' => ['required', 'integer']]);
+
+        return response()->json($this->ficha->de($request->user()->id, (int) $dados['fazenda_id'], $animal));
     }
 
     /** Raças já usadas pela fazenda (qualquer situação), sem repetir por caixa, mais usadas primeiro. */

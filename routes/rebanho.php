@@ -8,3 +8,4 @@ use Illuminate\Support\Facades\Route;
 
 Route::post('/animais/{animal}/nome', [AnimalController::class, 'nomear'])->whereNumber('animal');
 Route::post('/animais/{animal}/funcao-reprodutiva', [AnimalController::class, 'funcaoReprodutiva'])->whereNumber('animal');
+Route::get('/animais/{animal}', [AnimalController::class, 'show'])->whereNumber('animal');

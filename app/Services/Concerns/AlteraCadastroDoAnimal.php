@@ -41,7 +41,7 @@ trait AlteraCadastroDoAnimal
     {
         $animal = Animal::where('fazenda_id', $fazendaId)->where('id', $animalId)->lockForUpdate()->first();
         if ($animal === null) {
-            throw new DomainException('Animal não encontrado nesta fazenda.');
+            throw new DomainException('Animal não encontrado.');
         }
 
         return $animal;

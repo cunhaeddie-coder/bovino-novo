@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Animal;
 use App\Models\EventoSaude;
 use App\Models\Usuario;
 use App\Services\EventoSaudeService;
+use App\Support\ResumoDoAnimal;
 use DomainException;
 use Illuminate\Http\Request;
 
@@ -27,9 +29,27 @@ class EventoSaudeController extends Controller
             throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$dados['fazenda_id']}.");
         }
 
-        $eventos = EventoSaude::where('fazenda_id', $dados['fazenda_id'])->orderByDesc('data_aplicacao')->get();
+        $eventos = EventoSaude::with('consumoInsumo.insumo')
+            ->where('fazenda_id', $dados['fazenda_id'])->orderByDesc('data_aplicacao')->get();
 
-        return response()->json(['eventos' => $eventos]);
+        // DAc8: os animais inteiros, também os que já saíram do rebanho.
+        $ids = $eventos->pluck('animal_ids')->flatten()->unique()->all();
+        $animais = Animal::where('fazenda_id', $dados['fazenda_id'])->whereIn('id', $ids)->get()->keyBy('id');
+
+        $lista = $eventos->map(function (EventoSaude $evento) use ($animais) {
+            $consumo = $evento->consumoInsumo;
+            $insumo = $consumo?->insumo;
+
+            return array_merge($evento->toArray(), [
+                'insumo' => $insumo ? ['id' => $insumo->id, 'nome' => $insumo->nome, 'unidade' => $insumo->unidade] : null,
+                'quantidade' => $consumo?->quantidade,
+                'animais' => collect($evento->animal_ids)
+                    ->map(fn ($id) => $animais->get($id))->filter()
+                    ->map(fn (Animal $a) => ResumoDoAnimal::de($a))->values()->all(),
+            ]);
+        })->values();
+
+        return response()->json(['eventos' => $lista]);
     }
 
     public function store(Request $request)

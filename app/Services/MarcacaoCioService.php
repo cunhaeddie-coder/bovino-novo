@@ -109,7 +109,8 @@ class MarcacaoCioService
         }
 
         $rotulo = ['bezerro' => 'Bezerro', 'jovem' => 'Garrote', 'adulto' => 'Boi'][$animal->categoria] ?? ucfirst((string) $animal->categoria);
-        throw new DomainException("O nº {$animal->id} ({$rotulo}) não é rufião nem touro. Marque o rufião na ficha do animal.");
+        $quem = $rotulo === '' ? "O nº {$animal->id}" : "O nº {$animal->id} ({$rotulo})";
+        throw new DomainException("{$quem} não é rufião nem touro. Marque o rufião na ficha do animal.");
     }
 
     private function exigirSexo(Animal $animal, string $esperado, string $papel): void
