@@ -17,6 +17,18 @@ use Tests\TestCase;
  *
  * O elenco: Marcos Teixeira (produtor), fazenda "Fazenda Três Barras" (MT); fornecedores
  * "Agropecuária Boa Vista" (animais) e "Casa Veterinária Cerrado" (vacina).
+ *
+ * Frase dos acertos (DAc10) -> passo e asserção:
+ *
+ * | Achado | Frase | Passo | Asserção |
+ * |---|---|---|---|
+ * | B6 | a vacina tem unidade (dose) e estoque com entrada e saída | 2a.7, 2a.10 | movimentos +20, depois -3; soma 17 = saldo |
+ * | B9 | a Saúde mostra o insumo, a unidade e os animais inteiros | 2a.10 | `GET /api/eventos-saude`: dose, 3, três vacas |
+ * | P3, P4 | o boi do rebanho existente ganha nome e marca de rufião | 2a.10a | +1 trilha e `nome_do_animal_alterado`; +1 trilha e `funcao_reprodutiva_marcada`; sem marca, 422 sem rastro |
+ * | P3 (a) | só rufião ou touro monta: bezerro e garrote futuro touro recusados | 2a.11 | 422 sem rastro nos dois |
+ * | P10 (a) | o parto previsto conta do cio (02/05/2026), não do exame | 2a.11 | `2027-02-09`, `base_parto = cio` |
+ * | B10 | a ficha do animal traz cio, quem montou, prenhez e a trilha | 2a.11 | ficha da vaca (prenhez, cio com Faísca); ficha de Faísca (marca, nome, montou) |
+ * | B13 | pagos e recebidos batem com a Carteira | 2a.16 | pago 26.228,00 (14.100,00 + 12.000,00 + 128,00); recebido 11.500,00 (5.600,00 + 5.900,00); diferença -14.728,00 |
  */
 class J2aImplantacaoDoRebanhoTest extends TestCase
 {
@@ -131,7 +143,7 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
         // ---- 2a.7 compra de insumo (a vacina), do fornecedor B: 20 doses a R$ 6,40 -------------
         Efeitos::de(fn () => $this->acao('/api/compras-insumo', [
             'fornecedor_id' => $fornB, 'data_compra' => '2026-04-15 10:00:00', 'chave_idempotencia' => 'compra-vacina',
-            'itens' => [['insumo_novo' => ['nome' => 'Vacina contra aftosa', 'unidade' => 'saco'], 'quantidade' => 20, 'valor_unitario' => 6.40]],
+            'itens' => [['insumo_novo' => ['nome' => 'Vacina contra aftosa', 'unidade' => 'dose'], 'quantidade' => 20, 'valor_unitario' => 6.40]],
         ])->assertCreated())
             ->exatamente([
                 'compra_insumo_itens' => 1, 'compras_insumo' => 1, 'formas_pagamento' => 1, 'insumos' => 1, 'obrigacoes_financeiras' => 1,
@@ -139,6 +151,13 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
         $vacina = $this->ler('/api/insumos')->assertOk()->json('insumos.0');
         $this->assertSame('Vacina contra aftosa', $vacina['nome']);
         $this->assertEquals(20, $vacina['quantidade']);
+        $this->assertSame('dose', $vacina['unidade']);
+        // O estoque da vacina (B6): um só movimento, a compra de +20, e a soma é o saldo.
+        $estoque = $this->ler("/api/insumos/{$vacina['id']}")->assertOk()->json();
+        $this->assertSame(['compra'], array_column($estoque['movimentos'], 'tipo'));
+        $this->assertSame(['20.00'], array_column($estoque['movimentos'], 'quantidade'));
+        $this->assertSame('20.00', $estoque['soma_dos_movimentos']);
+        $this->assertSame('Casa Veterinária Cerrado', $estoque['movimentos'][0]['fornecedor']);
         $this->assertSame('128.00', number_format((float) DB::table('compras_insumo')->value('valor_total'), 2, '.', ''));
         // Cada compra está ligada ao fornecedor certo: os animais ao A, a vacina ao B.
         $this->assertSame(2, DB::table('compras')->where('fornecedor_id', $fornA)->count());
@@ -176,9 +195,52 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
             ->exatamente(['consumos_insumo' => 1, 'eventos_saude' => 1], ['consumo_insumo_registrado', 'evento_saude_registrado'], '2a.10 vacinar três vacas');
         $this->assertEquals(17, DB::table('insumos')->where('id', $vacina['id'])->value('quantidade'));
         $this->assertSame([$vacas[2], $vacas[3], $vacas[4]], json_decode(DB::table('eventos_saude')->value('animal_ids'), true), 'as 3 vacas do rebanho existente');
+        // B6: o estoque com a compra (+20) e o uso (-3); a soma dos movimentos é o saldo (17).
+        $estoque = $this->ler("/api/insumos/{$vacina['id']}")->assertOk()->json();
+        $this->assertSame(['uso', 'compra'], array_column($estoque['movimentos'], 'tipo'));
+        $this->assertSame(['-3.00', '20.00'], array_column($estoque['movimentos'], 'quantidade'));
+        $this->assertSame('17.00', $estoque['soma_dos_movimentos']);
+        $this->assertEquals(17, $estoque['insumo']['quantidade']);
+        $this->assertSame(3, $estoque['movimentos'][0]['animais']);
+        // B9: a lista da Saúde traz o insumo com a unidade, a quantidade e os 3 animais inteiros.
+        $eventoSaude = $this->ler('/api/eventos-saude')->assertOk()->json('eventos.0');
+        $this->assertSame('Vacina contra aftosa', $eventoSaude['insumo']['nome']);
+        $this->assertSame('dose', $eventoSaude['insumo']['unidade']);
+        $this->assertEquals(3, $eventoSaude['quantidade']);
+        $this->assertSame([$vacas[2], $vacas[3], $vacas[4]], array_column($eventoSaude['animais'], 'id'));
+        $this->assertSame(['femea'], array_values(array_unique(array_column($eventoSaude['animais'], 'sexo'))));
+
+        // ---- 2a.10a o rebanho existente de 1 boi, que o produtor chama de "Faísca" e marca rufião ---
+        Efeitos::de(fn () => $this->acao('/api/patrimonio-inicial', [
+            'data_referencia' => '2026-04-28', 'chave_idempotencia' => 'rebanho-boi',
+            'grupos' => [['quantidade' => 1, 'sexo' => 'macho', 'categoria' => 'adulto', 'raca' => 'Nelore', 'valor_por_cabeca' => '6300.00']],
+        ])->assertCreated()->assertJsonPath('entrada.valor_total_declarado', '6300.00'))
+            ->exatamente(['animais' => 1, 'entrada_patrimonio_inicial_animais' => 1, 'entradas_patrimonio_inicial' => 1], ['patrimonio_inicial_registrado'], '2a.10a o boi do rebanho existente');
+        $faisca = (int) DB::table('animais')->where('custo_aquisicao', '6300.00')->value('id');
+        $this->assertSame(['macho', 'adulto', 'patrimonio_inicial'], [DB::table('animais')->where('id', $faisca)->value('sexo'), DB::table('animais')->where('id', $faisca)->value('categoria'), DB::table('animais')->where('id', $faisca)->value('tipo_origem')]);
+        // Antes da marca, o boi não monta: recusado, sem rastro.
+        Efeitos::de(fn () => $this->acao('/api/marcacoes-cio', [
+            'vaca_id' => $vacas[1], 'rufiao_id' => $faisca, 'data_marcacao' => '2026-05-02 06:30:00', 'chave_idempotencia' => 'cio-sem-marca',
+        ])->assertStatus(422))->nadaNovo('2a.10a o boi sem marca recusado em Quem montou');
+        // P4: o nome.
+        Efeitos::de(fn () => $this->acao("/api/animais/{$faisca}/nome", ['nome' => 'Faísca', 'chave_idempotencia' => 'nome-faisca'])->assertOk()->assertJsonPath('reenvio_detectado', false))
+            ->exatamente(['animal_cadastro_historico' => 1], ['nome_do_animal_alterado'], '2a.10a o nome do boi');
+        $this->assertSame('Faísca', DB::table('animais')->where('id', $faisca)->value('nome'));
+        Efeitos::de(fn () => $this->acao("/api/animais/{$faisca}/nome", ['nome' => 'Faísca', 'chave_idempotencia' => 'nome-faisca'])->assertOk()->assertJsonPath('reenvio_detectado', true))
+            ->nadaNovo('2a.10a reenvio do nome');
+        // P3: a marca de rufião.
+        Efeitos::de(fn () => $this->acao("/api/animais/{$faisca}/funcao-reprodutiva", ['funcao' => 'rufiao', 'chave_idempotencia' => 'marca-faisca'])->assertOk()->assertJsonPath('reenvio_detectado', false))
+            ->exatamente(['animal_cadastro_historico' => 1], ['funcao_reprodutiva_marcada'], '2a.10a a marca de rufião');
+        $this->assertSame('rufiao', DB::table('animais')->where('id', $faisca)->value('funcao_reprodutiva'));
+        Efeitos::de(fn () => $this->acao("/api/animais/{$faisca}/funcao-reprodutiva", ['funcao' => 'rufiao', 'chave_idempotencia' => 'marca-faisca'])->assertOk()->assertJsonPath('reenvio_detectado', true))
+            ->nadaNovo('2a.10a reenvio da marca');
+        // Um garrote do lote é marcado futuro touro (a marca de quem ainda vai servir).
+        Efeitos::de(fn () => $this->acao("/api/animais/{$garrotes[3]}/funcao-reprodutiva", ['funcao' => 'touro', 'chave_idempotencia' => 'marca-garrote'])->assertOk())
+            ->exatamente(['animal_cadastro_historico' => 1], ['funcao_reprodutiva_marcada'], '2a.10a garrote futuro touro');
+        $this->assertSame('touro', DB::table('animais')->where('id', $garrotes[3])->value('funcao_reprodutiva'));
 
         // ---- 2a.11 Reprodução: marcar o cio e confirmar a prenhez de uma vaca ------------------
-        $rufiao = $bezerros[0]; // um dos 3 machos informados em 2a.4
+        $rufiao = $faisca; // o boi adulto marcado rufião em 2a.10a
         Efeitos::de(fn () => $this->acao('/api/marcacoes-cio', [
             'vaca_id' => $vacas[1], 'rufiao_id' => $rufiao, 'data_marcacao' => '2026-05-02 06:30:00', 'chave_idempotencia' => 'cio-1',
         ])->assertCreated())
@@ -187,11 +249,35 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
             'vaca_id' => $vacas[1], 'resultado' => 'positivo', 'tipo_exame' => 'ultrassom', 'data_confirmacao' => '2026-06-04 09:00:00', 'chave_idempotencia' => 'prenhez-1',
         ])->assertCreated())
             ->exatamente(['confirmacoes_prenhez' => 1], ['confirmacao_prenhez_registrada'], '2a.11 confirmar a prenhez');
-        $this->assertSame('2027-03-14', substr(DB::table('confirmacoes_prenhez')->value('data_parto_estimada'), 0, 10), '4/6/2026 + 283 dias');
+        // P10 (a): o parto previsto conta do cio de 02/05/2026 (+ 283 dias), não do exame de 04/06/2026.
+        $prenhez = DB::table('confirmacoes_prenhez')->first();
+        $this->assertSame('2027-02-09', substr($prenhez->data_parto_estimada, 0, 10), '2/5/2026 + 283 dias');
+        $this->assertSame('cio', $prenhez->base_parto);
+        $this->assertSame('2026-05-02', substr($prenhez->data_base_parto, 0, 10));
+        // Quem montou só pode ser boi rufião ou touro: o bezerro e o garrote futuro touro são recusados, sem rastro.
+        foreach ([['bezerro', $bezerros[0]], ['garrote futuro touro', $garrotes[3]]] as [$quem, $id]) {
+            Efeitos::de(fn () => $this->acao('/api/marcacoes-cio', [
+                'vaca_id' => $vacas[1], 'rufiao_id' => $id, 'data_marcacao' => '2026-05-04 06:30:00', 'chave_idempotencia' => "cio-recusado-{$quem}",
+            ])->assertStatus(422))->nadaNovo("2a.11 {$quem} recusado em Quem montou");
+        }
+        // B10: a ficha da vaca (a prenhez e o cio, com quem montou) e a ficha de Faísca (a trilha e o que montou).
+        $fichaVaca = $this->ler("/api/animais/{$vacas[1]}")->assertOk()->json();
+        $this->assertSame(['prenhez', 'cio'], array_column($fichaVaca['historico'], 'tipo'));
+        $this->assertSame('2027-02-09', $fichaVaca['historico'][0]['data_parto_estimada']);
+        $this->assertSame('cio', $fichaVaca['historico'][0]['base_parto']);
+        $this->assertSame($faisca, $fichaVaca['historico'][1]['quem_montou']['id']);
+        $this->assertSame('Faísca', $fichaVaca['historico'][1]['quem_montou']['nome']);
+        $fichaBoi = $this->ler("/api/animais/{$faisca}")->assertOk()->json();
+        $this->assertSame('Faísca', $fichaBoi['animal']['nome']);
+        $this->assertSame('rufiao', $fichaBoi['animal']['funcao_reprodutiva']);
+        $this->assertSame(['cadastro', 'cadastro', 'montou'], array_column($fichaBoi['historico'], 'tipo'));
+        $this->assertSame(['funcao_reprodutiva' => 'rufiao'], $fichaBoi['historico'][0]['depois']);
+        $this->assertSame(['nome' => 'Faísca'], $fichaBoi['historico'][1]['depois']);
+        $this->assertSame($vacas[1], $fichaBoi['historico'][2]['vaca']['id']);
         // A Reprodução só aceita sexo conhecido: a cria "a sexar" da compra é recusada, sem rastro.
         $criaASexar = $pares[1]->id;
         Efeitos::de(fn () => $this->acao('/api/marcacoes-cio', [
-            'vaca_id' => $criaASexar, 'rufiao_id' => $rufiao, 'data_marcacao' => '2026-05-03 06:30:00', 'chave_idempotencia' => 'cio-recusado',
+            'vaca_id' => $criaASexar, 'rufiao_id' => $faisca, 'data_marcacao' => '2026-05-03 06:30:00', 'chave_idempotencia' => 'cio-recusado',
         ])->assertStatus(422))->nadaNovo('2a.11 a sexar recusada na Reprodução');
 
         // ---- 2a.12 vender 1 vaca do rebanho existente: o CPV é o valor declarado --------------
@@ -249,13 +335,22 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
         // Saldo = 5.600,00 + 5.900,00 - (14.100,00 + 12.000,00 + 128,00): o rebanho existente não custou nada à Carteira.
         $saldo = $lanc->sum(fn ($l) => $l->tipo === 'entrada' ? (float) $l->valor : -(float) $l->valor);
         $this->assertSame('-14728.00', number_format($saldo, 2, '.', ''));
+        // B13: pagos e recebidos da fazenda; a diferença é o saldo da Carteira (o titular só tem esta fazenda).
+        $pagos = $this->ler('/api/pagos-e-recebidos')->assertOk()->json();
+        $this->assertCount(5, $pagos['itens']);
+        $this->assertSame('26228.00', $pagos['total_pago']);
+        $this->assertSame('11500.00', $pagos['total_recebido']);
+        $this->assertSame(['recebido', 'recebido', 'pago', 'pago', 'pago'], array_column($pagos['itens'], 'direcao'));
+        $this->assertSame(['venda', 'venda', 'compra_insumo', 'compra', 'compra'], array_map(fn ($i) => $i['origem']['tipo'], $pagos['itens']));
+        $this->assertSame('Casa Veterinária Cerrado', $pagos['itens'][2]['origem']['outra_parte']);
+        $this->assertSame('-14728.00', number_format((float) $pagos['total_recebido'] - (float) $pagos['total_pago'], 2, '.', ''), 'igual ao saldo da Carteira');
         // Rodar o worker de novo não muda nada.
         Efeitos::de(fn () => $this->processarEventos())->nadaNovo('2a.16 o worker de novo');
 
         // ---- 2a.17 o estado final do rebanho, pela rota de leitura ----------------------------
         $animais = collect($this->ler('/api/animais')->assertOk()->json('animais'));
-        $this->assertCount(27, $animais);
-        $this->assertSame(24, $animais->where('status', 'ativo')->count());
+        $this->assertCount(28, $animais);
+        $this->assertSame(25, $animais->where('status', 'ativo')->count());
         $this->assertSame(3, $animais->where('status', 'vendido')->count());
         $this->assertSame(['a_sexar' => 2, 'sem_categoria' => 0], $this->ler('/api/animais')->json('pendencias'));
     }
