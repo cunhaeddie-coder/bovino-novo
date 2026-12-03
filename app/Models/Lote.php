@@ -9,12 +9,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Lote extends Model
 {
     // E4 (DA10/DA11): quantidade, soma e média do lote são lidas dos animais
-    // ativos, nunca guardadas. qtd_animais e custo_aquisicao ficam no banco
-    // até a migração do 4b, mas o código novo não as lê nem grava: fora do
-    // fillable e escondidas.
+    // ativos, nunca guardadas.
     protected $fillable = ['fazenda_id', 'nome', 'desfeito_em'];
-
-    protected $hidden = ['qtd_animais', 'custo_aquisicao'];
 
     protected $casts = [
         'desfeito_em' => 'datetime',
