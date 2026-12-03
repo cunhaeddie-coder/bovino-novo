@@ -17,9 +17,15 @@ class Animal extends Model
 
     public const SEXOS = [self::SEXO_MACHO, self::SEXO_FEMEA, self::SEXO_A_SEXAR];
 
+    public const FUNCAO_RUFIAO = 'rufiao';
+
+    public const FUNCAO_TOURO = 'touro';
+
+    public const FUNCOES_REPRODUTIVAS = [self::FUNCAO_RUFIAO, self::FUNCAO_TOURO];
+
     protected $table = 'animais';
 
-    protected $fillable = ['fazenda_id', 'lote_id', 'custo_aquisicao', 'status', 'categoria', 'finalidade', 'data_saida', 'tipo_origem', 'mae_id', 'peso_nascimento', 'raca', 'sexo'];
+    protected $fillable = ['fazenda_id', 'lote_id', 'custo_aquisicao', 'status', 'categoria', 'finalidade', 'data_saida', 'tipo_origem', 'mae_id', 'peso_nascimento', 'raca', 'sexo', 'nome', 'funcao_reprodutiva'];
 
     protected $casts = [
         'data_saida' => 'date',
@@ -65,6 +71,31 @@ class Animal extends Model
 
         static::creating($guardaSexo);
         static::updating($guardaSexo);
+
+        // Marca de reprodução (DAc5, P3): nula, rufiao ou touro; só macho.
+        // rufiao: categoria jovem (futuro rufião), adulto ou reprodutor.
+        // touro: só jovem (futuro touro); no adulto, touro é a categoria
+        // reprodutor.
+        $guardaFuncao = function (self $animal) {
+            $funcao = $animal->getAttribute('funcao_reprodutiva');
+            if ($funcao === null) {
+                return;
+            }
+            if (! in_array($funcao, self::FUNCOES_REPRODUTIVAS, true)) {
+                throw new LogicException('Marca de reprodução deve ser rufiao ou touro.');
+            }
+            if ($animal->getAttribute('sexo') !== self::SEXO_MACHO) {
+                throw new LogicException('A marca de reprodução é só de macho.');
+            }
+            $categoria = $animal->getAttribute('categoria');
+            $permitidas = $funcao === self::FUNCAO_RUFIAO ? ['jovem', 'adulto', 'reprodutor'] : ['jovem'];
+            if (! in_array($categoria, $permitidas, true)) {
+                throw new LogicException("A marca {$funcao} não vale para a categoria ".($categoria ?? 'sem categoria').'.');
+            }
+        };
+
+        static::creating($guardaFuncao);
+        static::updating($guardaFuncao);
 
         static::updating(function (self $animal) {
             if ($animal->getOriginal('status') === 'transferido') {

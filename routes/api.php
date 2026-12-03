@@ -141,4 +141,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/formas-pagamento', [FormaPagamentoController::class, 'index']);
     Route::post('/formas-pagamento/{formaPagamento}/liquidar', [FormaPagamentoController::class, 'liquidar']);
     Route::put('/formas-pagamento/{formaPagamento}', [FormaPagamentoController::class, 'update']);
+
+    // Acertos da etapa 2, item 5: arquivos separados para as tarefas paralelas
+    // não dividirem este arquivo.
+    require __DIR__.'/estoque.php';
+    require __DIR__.'/rebanho.php';
+    require __DIR__.'/financeiro.php';
 });

@@ -26,7 +26,9 @@ class ObrigacaoFinanceira extends Model
     // sempre com direcao=a_pagar (a Fazenda deve ao Motorista).
     // SCHEMA-CONTRATO-ACERTO-RESCISAO.md §5 — item_acerto_rescisao_id é o
     // 7º membro, sempre com direcao=a_pagar (a Fazenda deve ao ex-Funcionário).
-    protected $fillable = ['fazenda_id', 'compra_id', 'compra_insumo_id', 'venda_id', 'folha_pagamento_id', 'parcela_arrendamento_id', 'ordem_frete_id', 'item_acerto_rescisao_id', 'direcao', 'valor'];
+    // Acertos da etapa 2 (DAc2/DAc4) — compra_insumo_desfeita_id é o 8º membro,
+    // sempre com direcao=a_receber (o valor da compra desfeita volta à fazenda).
+    protected $fillable = ['fazenda_id', 'compra_id', 'compra_insumo_id', 'venda_id', 'folha_pagamento_id', 'parcela_arrendamento_id', 'ordem_frete_id', 'item_acerto_rescisao_id', 'compra_insumo_desfeita_id', 'direcao', 'valor'];
 
     protected $casts = [
         'valor' => 'decimal:2',
@@ -52,16 +54,17 @@ class ObrigacaoFinanceira extends Model
             $deParcelaArrendamento = $obrigacao->parcela_arrendamento_id !== null;
             $deOrdemFrete = $obrigacao->ordem_frete_id !== null;
             $deItemAcertoRescisao = $obrigacao->item_acerto_rescisao_id !== null;
-            if (($deCompra ? 1 : 0) + ($deCompraInsumo ? 1 : 0) + ($deVenda ? 1 : 0) + ($deFolhaPagamento ? 1 : 0) + ($deParcelaArrendamento ? 1 : 0) + ($deOrdemFrete ? 1 : 0) + ($deItemAcertoRescisao ? 1 : 0) !== 1) {
+            $deCompraInsumoDesfeita = $obrigacao->compra_insumo_desfeita_id !== null;
+            if (($deCompra ? 1 : 0) + ($deCompraInsumo ? 1 : 0) + ($deVenda ? 1 : 0) + ($deFolhaPagamento ? 1 : 0) + ($deParcelaArrendamento ? 1 : 0) + ($deOrdemFrete ? 1 : 0) + ($deItemAcertoRescisao ? 1 : 0) + ($deCompraInsumoDesfeita ? 1 : 0) !== 1) {
                 throw new LogicException(
-                    'ObrigacaoFinanceira precisa ter exatamente um entre compra_id, compra_insumo_id, venda_id, folha_pagamento_id, parcela_arrendamento_id, ordem_frete_id e item_acerto_rescisao_id — nunca mais de um, nunca nenhum.'
+                    'ObrigacaoFinanceira precisa ter exatamente um entre compra_id, compra_insumo_id, venda_id, folha_pagamento_id, parcela_arrendamento_id, ordem_frete_id, item_acerto_rescisao_id e compra_insumo_desfeita_id — nunca mais de um, nunca nenhum.'
                 );
             }
 
-            $direcaoEsperada = $deVenda ? 'a_receber' : 'a_pagar';
+            $direcaoEsperada = ($deVenda || $deCompraInsumoDesfeita) ? 'a_receber' : 'a_pagar';
             if ($obrigacao->direcao !== $direcaoEsperada) {
                 throw new LogicException(
-                    "ObrigacaoFinanceira de venda_id precisa ter direcao='a_receber'; de compra_id/compra_insumo_id/folha_pagamento_id/parcela_arrendamento_id/ordem_frete_id/item_acerto_rescisao_id precisa ter direcao='a_pagar'."
+                    "ObrigacaoFinanceira de venda_id/compra_insumo_desfeita_id precisa ter direcao='a_receber'; de compra_id/compra_insumo_id/folha_pagamento_id/parcela_arrendamento_id/ordem_frete_id/item_acerto_rescisao_id precisa ter direcao='a_pagar'."
                 );
             }
         };
@@ -102,6 +105,11 @@ class ObrigacaoFinanceira extends Model
     public function ordemFrete(): BelongsTo
     {
         return $this->belongsTo(OrdemFrete::class);
+    }
+
+    public function compraInsumoDesfeita(): BelongsTo
+    {
+        return $this->belongsTo(CompraInsumoDesfeita::class);
     }
 
     public function itemAcertoRescisao(): BelongsTo

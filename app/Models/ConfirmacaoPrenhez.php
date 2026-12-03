@@ -10,11 +10,12 @@ class ConfirmacaoPrenhez extends Model
 {
     protected $table = 'confirmacoes_prenhez';
 
-    protected $fillable = ['fazenda_id', 'vaca_id', 'resultado', 'tipo_exame', 'data_confirmacao', 'data_parto_estimada', 'chave_idempotencia'];
+    protected $fillable = ['fazenda_id', 'vaca_id', 'resultado', 'tipo_exame', 'data_confirmacao', 'data_parto_estimada', 'base_parto', 'data_base_parto', 'chave_idempotencia'];
 
     protected $casts = [
         'data_confirmacao' => 'datetime',
         'data_parto_estimada' => 'date',
+        'data_base_parto' => 'date',
     ];
 
     protected static function booted(): void
