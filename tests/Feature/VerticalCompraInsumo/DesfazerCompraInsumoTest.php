@@ -148,7 +148,7 @@ class DesfazerCompraInsumoTest extends TestCase
         $resposta = $this->desfazer($compra, 'curto-desfaz');
 
         $resposta->assertStatus(422);
-        $resposta->assertJsonPath('mensagem', 'Não dá para desfazer: a Vacina contra aftosa tem 12 doses no estoque e esta compra trouxe 20. O que já foi usado não volta ao estoque.');
+        $resposta->assertJsonPath('mensagem', 'Não dá para desfazer: o insumo Vacina contra aftosa tem 12 doses no estoque e esta compra trouxe 20. O que já foi usado não volta ao estoque.');
         $this->assertSame($antes, $this->contagens());
         $this->assertEquals(12, Insumo::find($vacina)->quantidade);
         $this->assertEquals(19, Insumo::find($vacina)->valor_referencia);
@@ -169,7 +169,7 @@ class DesfazerCompraInsumoTest extends TestCase
         $resposta = $this->desfazer($compra, 'dois-desfaz');
 
         $resposta->assertStatus(422);
-        $resposta->assertJsonPath('mensagem', 'Não dá para desfazer: a Vacina contra aftosa tem 12 doses no estoque e esta compra trouxe 20. O que já foi usado não volta ao estoque.');
+        $resposta->assertJsonPath('mensagem', 'Não dá para desfazer: o insumo Vacina contra aftosa tem 12 doses no estoque e esta compra trouxe 20. O que já foi usado não volta ao estoque.');
         $this->assertSame($antes, $this->contagens());
         $this->assertEquals(12, Insumo::find($vacina)->quantidade);
         $this->assertEquals(45, Insumo::find($sal)->quantidade, 'o insumo que bastava também não mudou');

@@ -39,7 +39,7 @@ class InsumoCadastroService
                 return ['insumo' => $insumo, 'efeito' => false];
             }
             if ($insumo->unidade !== null) {
-                throw new DomainException("A unidade da {$insumo->nome} já é ".UnidadeDoInsumo::nome($insumo->unidade, false).'; corrigir fica para a etapa 4.');
+                throw new DomainException("A unidade do insumo {$insumo->nome} já é ".UnidadeDoInsumo::nome($insumo->unidade, false).'; corrigir fica para a etapa 4.');
             }
 
             $insumo->update(['unidade' => $unidade]);
