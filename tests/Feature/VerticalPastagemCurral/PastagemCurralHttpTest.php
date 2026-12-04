@@ -68,7 +68,34 @@ class PastagemCurralHttpTest extends TestCase
 
         $resposta->assertStatus(201);
         $resposta->assertJsonPath('reenvio_detectado', false);
+        $resposta->assertJsonStructure(['movimento' => [
+            'id', 'data', 'lote', 'usuario', 'carga', 'quantidade', 'destinos', 'origens', 'grupos',
+            'reabertos', 'desfeito', 'pode_desfazer', 'motivo_nao_desfaz',
+        ]]);
+        $resposta->assertJsonPath('movimento.quantidade', 3);
+        $resposta->assertJsonPath('movimento.lote.id', $lote);
         $this->assertSame($piquete->id, (int) DB::table('animais')->where('id', $ids[0])->value('piquete_id'));
+    }
+
+    public function test_desfazer_o_movimento_via_http(): void
+    {
+        [$lote, $ids] = $this->loteComAnimais(2);
+        $piquete = Piquete::create(['fazenda_id' => $this->fazenda, 'nome' => 'Piquete 7', 'dias_descanso' => 25]);
+        $movimento = (int) $this->auth()->postJson('/api/pastagem/movimentos', [
+            'fazenda_id' => $this->fazenda, 'data' => '2026-12-03', 'chave_idempotencia' => 'mover-http-7',
+            'selecao' => ['tipo' => 'lote', 'lote_id' => $lote, 'de_piquete_id' => null, 'de_sem_piquete' => false],
+            'destinos' => [['piquete_id' => $piquete->id]],
+        ])->assertStatus(201)->json('movimento.id');
+
+        $resposta = $this->auth()->postJson("/api/pastagem/movimentos/{$movimento}/desfazer", [
+            'fazenda_id' => $this->fazenda, 'chave_idempotencia' => 'desfazer-http-7',
+        ]);
+
+        $resposta->assertStatus(200);
+        $resposta->assertJsonPath('reenvio_detectado', false);
+        $resposta->assertJsonPath('movimento.id', $movimento);
+        $this->assertNotNull($resposta->json('movimento.desfeito'));
+        $this->assertNull(DB::table('animais')->where('id', $ids[0])->value('piquete_id'));
     }
 
     public function test_previa_via_http_nao_grava(): void
@@ -85,6 +112,12 @@ class PastagemCurralHttpTest extends TestCase
         ]);
 
         $resposta->assertStatus(200);
+        $resposta->assertJsonStructure([
+            'selecao' => ['quantidade', 'cabecas_adultas'],
+            'destinos' => [['piquete_id', 'nome', 'animal_ids', 'quantidade', 'descanso', 'dias_vazio', 'prazo_descanso', 'cabecas_adultas_depois', 'capacidade_hoje', 'acima', 'situacao_manual']],
+            'ficam',
+        ]);
+        $resposta->assertJsonPath('selecao.quantidade', 2);
         $this->assertDatabaseCount('movimentos_pastagem', 0);
     }
 

@@ -159,11 +159,37 @@ trait PreparaMovimento
         return (int) $r->json('movimento.id');
     }
 
-    /** Confere o 422 e um trecho da mensagem. */
-    private function assertRecusa($resposta, string $trecho): void
+    /** Confere o 422 e a frase exata da mensagem (a da DAp7). */
+    private function assertRecusa($resposta, string $frase): void
     {
         $resposta->assertStatus(422);
-        $this->assertStringContainsString($trecho, (string) $resposta->json('mensagem'));
+        $this->assertSame($frase, $resposta->json('mensagem'));
+    }
+
+    /** Linha das configurações da fazenda (a conta das categorias e a estação), gravada direto. */
+    private function configurarFazenda(array $campos): void
+    {
+        DB::table('configuracoes_fazenda')->updateOrInsert(
+            ['fazenda_id' => $this->fazenda],
+            $campos + ['created_at' => now(), 'updated_at' => now()]
+        );
+    }
+
+    /** Põe a situação à mão direto no piquete (o estado de antes). */
+    private function situacaoAMao(int $piquete, string $codigo, string $desde): void
+    {
+        DB::table('piquetes')->where('id', $piquete)->update(['situacao_manual' => $codigo, 'situacao_manual_desde' => $desde]);
+    }
+
+    /** @return array<int,object> as linhas do histórico do piquete de um tipo, em ordem, com `alteracoes` já decodificado */
+    private function historicoDoPiquete(int $piquete, string $tipo): array
+    {
+        return DB::table('piquete_historico')->where('piquete_id', $piquete)->where('tipo', $tipo)->orderBy('id')->get()
+            ->map(function ($linha) {
+                $linha->alteracoes = json_decode($linha->alteracoes, true);
+
+                return $linha;
+            })->all();
     }
 
     // ---- o que ficou gravado -----------------------------------------------------

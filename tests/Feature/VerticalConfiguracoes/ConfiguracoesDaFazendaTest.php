@@ -42,12 +42,9 @@ class ConfiguracoesDaFazendaTest extends TestCase
         foreach (['unidade_area', 'unidade_area_nome', 'unidade_area_hectares', 'capacidade_estacao', 'conta_bezerro', 'conta_jovem'] as $campo) {
             $this->assertNull($r->json("pastagem.{$campo}"), $campo);
         }
-        $this->assertEmpty($r->json('pastagem.meses_seca'));
+        $this->assertSame([], $r->json('pastagem.meses_seca'), 'meses_seca sai sempre como lista');
         $this->assertSame([], $r->json('tipos_pastagem'));
-        $faltas = $r->json('faltam');
-        foreach (['unidade_area', 'capacidade', 'categorias'] as $assunto) {
-            $this->assertContains($assunto, $faltas, $assunto);
-        }
+        $this->assertSame(['unidade_area', 'capacidade', 'categorias'], $r->json('faltam'));
         $this->assertNull($this->linha(), 'ler não cria a linha: ela nasce na primeira gravação');
         $this->assertSame(0, $this->historico()->count());
     }
@@ -219,6 +216,149 @@ class ConfiguracoesDaFazendaTest extends TestCase
         $this->assertSame(['Beatriz Lima', 'Ana Ribeiro'], array_column($r->json('historico'), 'usuario'));
         $this->assertSame([0.3, 0.6], array_map('floatval', [$r->json('historico.0.alteracoes.conta_bezerro.1'), $r->json('historico.0.alteracoes.conta_jovem.1')]));
         $this->assertSame([null, 'hectare'], $r->json('historico.1.alteracoes.unidade_area'));
+    }
+
+    public function test_a_resposta_da_gravacao_traz_reenvio_detectado_a_pastagem_e_as_faltas(): void
+    {
+        $r = $this->salvar(['unidade_area' => 'alqueire_mineiro'], 'resp-1')->assertOk();
+
+        $this->assertSame(['reenvio_detectado', 'pastagem', 'faltam'], array_keys($r->json()));
+        $this->assertFalse($r->json('reenvio_detectado'));
+        $this->assertSame('alqueire_mineiro', $r->json('pastagem.unidade_area'));
+        $this->assertSame(['capacidade', 'categorias'], $r->json('faltam'));
+
+        $r2 = $this->salvar(['capacidade_estacao' => 'aguas_seca', 'meses_seca' => [6, 7]], 'resp-2')->assertOk();
+        $this->assertSame([6, 7], $r2->json('pastagem.meses_seca'));
+        $this->assertSame(['categorias'], $r2->json('faltam'));
+    }
+
+    public function test_campos_de_dois_assuntos_no_mesmo_pedido_sao_recusados_sem_efeito(): void
+    {
+        $mensagem = 'Mande um assunto por vez.';
+
+        $this->salvar(['unidade_area' => 'hectare', 'conta_bezerro' => 0.4], 'dois-1')->assertStatus(422)->assertJsonPath('mensagem', $mensagem);
+        $this->salvar(['capacidade_estacao' => 'media_ano', 'conta_jovem' => 0.7], 'dois-2')->assertStatus(422)->assertJsonPath('mensagem', $mensagem);
+        $this->salvar(['unidade_area' => 'alqueire_paulista', 'capacidade_estacao' => 'aguas_seca', 'meses_seca' => [8, 9]], 'dois-3')->assertStatus(422)->assertJsonPath('mensagem', $mensagem);
+
+        $this->assertNull($this->linha());
+        $this->assertSame(0, $this->historico()->count());
+        $this->assertSame(0, $this->eventos('configuracao_fazenda_alterada'));
+    }
+
+    public function test_unidade_fora_da_lista_e_recusada_com_a_frase(): void
+    {
+        $this->salvar(['unidade_area' => 'acre'], 'fora-u1')->assertStatus(422)->assertJsonPath('mensagem', 'Escolha uma unidade da lista.');
+        $this->salvar(['unidade_area' => ''], 'fora-u2')->assertStatus(422)->assertJsonPath('mensagem', 'Escolha uma unidade da lista.');
+
+        $this->assertNull($this->linha());
+        $this->assertSame(0, $this->historico()->count());
+    }
+
+    public function test_estacao_fora_da_lista_e_recusada_com_a_frase(): void
+    {
+        $mensagem = 'Escolha a média do ano ou águas e seca.';
+
+        $this->salvar(['capacidade_estacao' => 'inverno'], 'fora-e1')->assertStatus(422)->assertJsonPath('mensagem', $mensagem);
+        $this->salvar(['capacidade_estacao' => ''], 'fora-e2')->assertStatus(422)->assertJsonPath('mensagem', $mensagem);
+
+        $this->assertNull($this->linha());
+        $this->assertSame(0, $this->historico()->count());
+    }
+
+    public function test_unidade_fixa_ignora_o_nome_e_os_hectares_que_vierem(): void
+    {
+        $this->salvar(['unidade_area' => 'hectare', 'unidade_area_nome' => 'Sobra', 'unidade_area_hectares' => 3.5], 'ig-1')->assertOk();
+
+        $linha = $this->linha();
+        $this->assertSame('hectare', $linha->unidade_area);
+        $this->assertNull($linha->unidade_area_nome);
+        $this->assertNull($linha->unidade_area_hectares);
+        $this->assertSame(['unidade_area'], array_keys(json_decode($this->historico()[0]->alteracoes, true)));
+    }
+
+    public function test_outra_aparar_o_nome_e_recusa_nome_longo_e_hectares_acima_do_limite(): void
+    {
+        $this->salvar(['unidade_area' => 'outra', 'unidade_area_nome' => '  Braça quadrada  ', 'unidade_area_hectares' => 0.6], 'ap-1')->assertOk();
+        $this->assertSame('Braça quadrada', $this->linha()->unidade_area_nome);
+
+        $mensagem = 'Informe o nome da unidade e quantos hectares ela tem.';
+        $this->salvar(['unidade_area' => 'outra', 'unidade_area_nome' => str_repeat('a', 41), 'unidade_area_hectares' => 1], 'ap-2')->assertStatus(422)->assertJsonPath('mensagem', $mensagem);
+        $this->salvar(['unidade_area' => 'outra', 'unidade_area_nome' => 'Vara', 'unidade_area_hectares' => 10000], 'ap-3')->assertStatus(422)->assertJsonPath('mensagem', $mensagem);
+        $this->salvar(['unidade_area' => 'outra', 'unidade_area_nome' => 'Vara', 'unidade_area_hectares' => 1.23456], 'ap-4')->assertStatus(422)->assertJsonPath('mensagem', $mensagem);
+
+        $this->assertSame('Braça quadrada', $this->linha()->unidade_area_nome);
+        $this->assertSame(1, $this->historico()->count());
+    }
+
+    public function test_os_meses_de_seca_saem_gravados_em_ordem_crescente(): void
+    {
+        $r = $this->salvar(['capacidade_estacao' => 'aguas_seca', 'meses_seca' => [9, 4, 7]], 'ord-1')->assertOk();
+
+        $this->assertSame([4, 7, 9], $r->json('pastagem.meses_seca'));
+        $this->assertSame([4, 7, 9], json_decode($this->linha()->meses_seca, true));
+    }
+
+    public function test_a_mesma_gravacao_de_novo_com_outra_chave_nao_grava_linha_nem_evento(): void
+    {
+        $this->salvar(['unidade_area' => 'alqueire_paulista'], 'igual-1')->assertOk();
+        $this->salvar(['capacidade_estacao' => 'aguas_seca', 'meses_seca' => [5, 6, 7]], 'igual-2')->assertOk();
+        $this->salvar(['conta_bezerro' => 0.35, 'conta_jovem' => 0.65], 'igual-3')->assertOk();
+        $linhasAntes = $this->historico()->count();
+
+        foreach ([
+            ['unidade_area' => 'alqueire_paulista'],
+            ['capacidade_estacao' => 'aguas_seca', 'meses_seca' => [7, 5, 6]],
+            ['conta_bezerro' => 0.35, 'conta_jovem' => 0.65],
+        ] as $i => $campos) {
+            $r = $this->salvar($campos, "igual-n{$i}")->assertOk();
+            $this->assertFalse($r->json('reenvio_detectado'), 'é outro pedido: não é reenvio');
+        }
+
+        $this->assertSame($linhasAntes, $this->historico()->count());
+        $this->assertSame(3, $this->eventos('configuracao_fazenda_alterada'));
+    }
+
+    public function test_o_historico_leva_so_o_que_mudou_com_o_assunto_das_contas(): void
+    {
+        $this->salvar(['conta_bezerro' => 0.3, 'conta_jovem' => 0.6], 'so-1')->assertOk();
+        $this->salvar(['conta_bezerro' => 0.3, 'conta_jovem' => 0.8], 'so-2')->assertOk();
+
+        $segunda = json_decode($this->historico()[1]->alteracoes, true);
+        $this->assertSame(['conta_jovem'], array_keys($segunda));
+        $this->assertEqualsWithDelta(0.6, (float) $segunda['conta_jovem'][0], 0.001);
+        $this->assertEqualsWithDelta(0.8, (float) $segunda['conta_jovem'][1], 0.001);
+        $this->assertSame('categorias', $this->historico()[1]->assunto);
+    }
+
+    public function test_a_lista_do_historico_traz_em_em_iso_utc_e_tipo_pastagem_nulo_fora_dos_tipos(): void
+    {
+        $this->salvar(['unidade_area' => 'hectare'], 'em-1')->assertOk();
+
+        $linha = $this->dono()->getJson('/api/configuracoes/historico?fazenda_id='.$this->fazenda)->assertOk()->json('historico.0');
+
+        $this->assertSame(['id', 'assunto', 'alteracoes', 'usuario', 'em', 'tipo_pastagem'], array_keys($linha));
+        $this->assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/', $linha['em']);
+        $this->assertNull($linha['tipo_pastagem']);
+    }
+
+    public function test_o_historico_dos_tipos_traz_o_tipo_de_hoje_com_id_e_nome(): void
+    {
+        $tipo = $this->como($this->token)->postJson('/api/configuracoes/tipos-pastagem', [
+            'fazenda_id' => $this->fazenda, 'nome' => 'Piatã', 'chave_idempotencia' => 'hist-t1',
+        ])->assertSuccessful()->json('tipo.id');
+        $this->como($this->token)->putJson("/api/configuracoes/tipos-pastagem/{$tipo}", [
+            'fazenda_id' => $this->fazenda, 'nome' => 'Piatã Novo', 'chave_idempotencia' => 'hist-t2',
+        ])->assertSuccessful();
+
+        $historico = $this->dono()->getJson('/api/configuracoes/historico?fazenda_id='.$this->fazenda)->assertOk()->json('historico');
+
+        $this->assertCount(2, $historico);
+        foreach ($historico as $linha) {
+            $this->assertSame('tipo_pastagem', $linha['assunto']);
+            $this->assertSame(['id' => $tipo, 'nome' => 'Piatã Novo'], $linha['tipo_pastagem'], 'o nome de hoje, também na linha antiga');
+        }
+        $this->assertSame(['Piatã', 'Piatã Novo'], $historico[0]['alteracoes']['nome']);
+        $this->assertSame([null, 'Piatã'], $historico[1]['alteracoes']['nome']);
     }
 
     public function test_reenvio_com_a_mesma_chave_nao_tem_efeito(): void

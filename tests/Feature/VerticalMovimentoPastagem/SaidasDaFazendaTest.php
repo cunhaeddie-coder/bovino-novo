@@ -11,6 +11,7 @@ use App\Services\MorteService;
 use App\Services\VendaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Tests\Feature\VerticalMovimentoPastagem\Concerns\PreparaMovimento;
 use Tests\TestCase;
 
@@ -158,5 +159,19 @@ class SaidasDaFazendaTest extends TestCase
         $grota = $this->piquete('Grota', 30);
         $movimento = $this->moverAnimaisEm([$ids[2]], $grota, '2026-12-05');
         $this->assertSame([$ids[2] => $this->retiro], $this->origensDo($movimento));
+    }
+
+    public function test_a_correcao_da_venda_com_o_ultimo_piquete_arquivado_devolve_o_animal_sem_piquete(): void
+    {
+        [, $ids] = $this->gadoNoRetiro(3);
+        $venda = app(VendaService::class)->registrar($this->dono, $this->fazenda, $ids, 8800.00, '2026-11-12 10:00:00', 'venda-1')['venda'];
+        // Com todos vendidos o Retiro está vazio e pode ser arquivado.
+        DB::table('piquetes')->where('id', $this->retiro)->update(['arquivado_em' => now()]);
+
+        app(VendaService::class)->corrigir($this->dono, $venda->id, [$ids[0], $ids[2]], 5900.00, 'correcao-2');
+
+        $this->assertNull($this->piqueteDe($ids[1]), 'o último piquete está arquivado: volta sem piquete');
+        $this->assertSame($this->retiro, $this->piqueteDe($ids[0]), 'quem continua vendido guarda o último lugar');
+        $this->assertSame('ativo', DB::table('animais')->where('id', $ids[1])->value('status'));
     }
 }

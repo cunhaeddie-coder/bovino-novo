@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\VerticalMovimentoPastagem;
 
+use App\Models\Lote;
 use App\Services\VendaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -32,6 +33,14 @@ class PreviaEDesfazerTest extends TestCase
         }
 
         return $porPiquete;
+    }
+
+    private function piqueteComCapacidade(string $nome, int $media): int
+    {
+        $id = $this->piquete($nome, 30);
+        DB::table('piquetes')->where('id', $id)->update(['capacidade_media' => $media]);
+
+        return $id;
     }
 
     // ---- a prévia --------------------------------------------------------------
@@ -89,15 +98,93 @@ class PreviaEDesfazerTest extends TestCase
         [$lote, $ids] = $this->loteCom(3, 'Garrotes');
         $acude = $this->piquete('Açude', 30);
         $brejo = $this->piquete('Brejo', 30);
-        DB::table('piquetes')->where('id', $brejo)->update(['situacao_manual' => 'vedado', 'situacao_manual_desde' => '2026-03-10']);
+        $this->situacaoAMao($brejo, 'vedado', '2026-03-10');
 
         $this->assertRecusa(
             $this->previa($this->selecaoLote($lote), [['piquete_id' => $acude, 'quantidade' => 9], ['piquete_id' => $brejo]], null, null, ['reabrir' => [$brejo]]),
-            'Só há 3'
+            'Só há 3 animais no lote.'
         );
-        $this->assertRecusa($this->previa($this->selecaoLote($lote), [['piquete_id' => $brejo]]), 'O Brejo está vedado. Confirme para abrir.');
-        $this->previa($this->selecaoLote($lote), [['piquete_id' => $acude]], '2026-12-06')->assertStatus(422);
+        $this->assertRecusa(
+            $this->previa($this->selecaoLote($lote), [['piquete_id' => $acude]], '2026-12-06'),
+            'A data não pode ser depois de hoje.'
+        );
+        $this->assertRecusa(
+            $this->previa($this->selecaoLote($lote), [['piquete_id' => $acude, 'quantidade' => 1], ['piquete_id' => $acude]]),
+            'Escolha cada piquete uma vez só.'
+        );
         $this->assertSame('vedado', DB::table('piquetes')->where('id', $brejo)->value('situacao_manual'), 'a prévia não reabre nada');
+    }
+
+    public function test_previa_para_piquete_com_situacao_a_mao_sem_reabrir_mostra_a_situacao_e_a_gravacao_recusa(): void
+    {
+        [$lote, $ids] = $this->loteCom(3, 'Garrotes');
+        $acude = $this->piquete('Açude', 30);
+        $brejo = $this->piquete('Brejo', 30);
+        $this->situacaoAMao($brejo, 'vedado', '2026-03-10');
+
+        $previa = $this->previa($this->selecaoLote($lote), [['piquete_id' => $brejo]])->assertOk();
+        $this->previa($this->selecaoLote($lote), [['piquete_id' => $acude]])->assertOk()->assertJsonPath('destinos.0.situacao_manual', null);
+
+        $this->assertSame(['codigo' => 'vedado', 'desde' => '2026-03-10'], $this->destinosPorPiquete($previa)[$brejo]['situacao_manual']);
+        $this->assertRecusa($this->mover($this->selecaoLote($lote), [['piquete_id' => $brejo]]), 'Confirme a abertura do Brejo.');
+        $this->assertSame(0, $this->totalDeMovimentos());
+        $this->assertNull($this->piqueteDe($ids[0]));
+    }
+
+    public function test_previa_traz_a_selecao_as_cabecas_adultas_depois_a_capacidade_o_acima_e_os_que_ficam(): void
+    {
+        $this->configurarFazenda(['capacidade_estacao' => 'media_ano', 'conta_bezerro' => 0.40, 'conta_jovem' => 0.50]);
+        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'nome' => 'Lote da conta'])->id;
+        $jovens = $this->animais(6, ['lote_id' => $lote, 'categoria' => 'jovem']);
+        $acude = $this->piqueteComCapacidade('Açude', 10);
+        $grota = $this->piqueteComCapacidade('Grota', 2);
+        $sede = $this->piqueteComCapacidade('Sede', 8);
+        $this->noPiquete($this->animais(4, ['categoria' => 'adulto']), $acude);
+        $this->noPiquete($this->animais(2, ['categoria' => 'adulto']), $grota);
+        // Um dos jovens já está na Sede: ele fica onde está.
+        $this->noPiquete([$jovens[5]], $sede);
+
+        $r = $this->previa($this->selecaoLote($lote), [
+            ['piquete_id' => $acude, 'quantidade' => 4],
+            ['piquete_id' => $grota, 'quantidade' => 1],
+            ['piquete_id' => $sede],
+        ])->assertOk();
+
+        $this->assertEqualsWithDelta(3.0, $r->json('selecao.cabecas_adultas'), 0.001);
+        $this->assertSame(6, $r->json('selecao.quantidade'));
+        $d = $this->destinosPorPiquete($r);
+        $this->assertSame(array_slice($jovens, 0, 4), array_map('intval', $d[$acude]['animal_ids']));
+        $this->assertSame(4, $d[$acude]['quantidade']);
+        $this->assertEqualsWithDelta(6.0, $d[$acude]['cabecas_adultas_depois'], 0.001, '4 adultos + 4 jovens a 0,5');
+        $this->assertSame(10, $d[$acude]['capacidade_hoje']);
+        $this->assertFalse($d[$acude]['acima']);
+        $this->assertEqualsWithDelta(2.5, $d[$grota]['cabecas_adultas_depois'], 0.001, '2 adultos + 1 jovem a 0,5');
+        $this->assertSame(2, $d[$grota]['capacidade_hoje']);
+        $this->assertTrue($d[$grota]['acima']);
+        $this->assertSame([$jovens[4]], array_map('intval', $d[$grota]['animal_ids']));
+        // O último jovem já está na Sede: o destino fica sem ninguém para entrar.
+        $this->assertSame([], $d[$sede]['animal_ids']);
+        $this->assertSame(0, $d[$sede]['quantidade']);
+        $this->assertNull($d[$sede]['descanso']);
+        $this->assertEqualsWithDelta(0.5, $d[$sede]['cabecas_adultas_depois'], 0.001, 'só o que já estava lá');
+        $this->assertSame([$jovens[5]], array_map('intval', $r->json('ficam')));
+        $this->assertSame(0, $this->totalDeMovimentos());
+    }
+
+    public function test_previa_sem_a_conta_das_categorias_deixa_os_nulos(): void
+    {
+        $this->configurarFazenda(['capacidade_estacao' => 'media_ano']);
+        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'nome' => 'Lote sem conta'])->id;
+        $this->animais(3, ['lote_id' => $lote, 'categoria' => 'bezerro']);
+        $retiro = $this->piqueteComCapacidade('Retiro', 12);
+
+        $r = $this->previa($this->selecaoLote($lote), [['piquete_id' => $retiro]])->assertOk();
+
+        $this->assertNull($r->json('selecao.cabecas_adultas'));
+        $this->assertNull($r->json('destinos.0.cabecas_adultas_depois'));
+        $this->assertFalse($r->json('destinos.0.acima'));
+        $this->assertSame(3, $r->json('destinos.0.quantidade'));
+        $this->assertSame([], $r->json('ficam'));
     }
 
     public function test_previa_nao_gasta_a_chave(): void
@@ -127,8 +214,12 @@ class PreviaEDesfazerTest extends TestCase
         ])->assertCreated()->json('movimento.id');
         Carbon::setTestNow('2026-12-05 11:30:00');
 
-        $this->desfazer($movimento, 'desfaz-1')->assertOk();
+        $r = $this->desfazer($movimento, 'desfaz-1')->assertOk();
 
+        $r->assertJsonPath('reenvio_detectado', false);
+        $r->assertJsonPath('movimento.id', $movimento);
+        $this->assertNotNull($r->json('movimento.desfeito.em'));
+        $this->assertFalse($r->json('movimento.pode_desfazer'));
         $this->assertSame($pasto, $this->piqueteDe($ids[0]));
         $this->assertSame($pasto, $this->piqueteDe($ids[2]));
         $this->assertNull($this->piqueteDe($ids[3]), 'ele estava sem piquete antes');
@@ -150,8 +241,7 @@ class PreviaEDesfazerTest extends TestCase
 
         $r = $this->desfazer($movimento, 'desfaz-1');
 
-        $this->assertRecusa($r, "nº {$ids[1]}");
-        $this->assertRecusa($r, 'já saiu da fazenda: este movimento não se desfaz.');
+        $this->assertRecusa($r, "Este movimento não se desfaz: o boi nº {$ids[1]} já saiu da fazenda.");
         $this->assertSame($acude, $this->piqueteDe($ids[0]));
         $this->assertSame($acude, $this->piqueteDe($ids[2]));
         $this->assertNull(DB::table('movimentos_pastagem')->where('id', $movimento)->value('desfeito_em'));
@@ -168,7 +258,7 @@ class PreviaEDesfazerTest extends TestCase
 
         $r = $this->desfazer($primeiro, 'desfaz-primeiro');
 
-        $this->assertRecusa($r, 'já foi movido de novo');
+        $this->assertRecusa($r, "Este movimento não se desfaz: o boi nº {$ids[0]} já foi movido de novo.");
         $this->assertSame($grota, $this->piqueteDe($ids[0]));
         $this->assertSame($acude, $this->piqueteDe($ids[3]));
 
@@ -200,7 +290,7 @@ class PreviaEDesfazerTest extends TestCase
         $desfeitoEm = DB::table('movimentos_pastagem')->where('id', $movimento)->value('desfeito_em');
         Carbon::setTestNow('2026-12-05 16:45:00');
 
-        $this->desfazer($movimento, 'desfaz-igual')->assertOk();
+        $this->desfazer($movimento, 'desfaz-igual')->assertOk()->assertJsonPath('reenvio_detectado', true);
 
         $this->assertSame($desfeitoEm, DB::table('movimentos_pastagem')->where('id', $movimento)->value('desfeito_em'));
         $this->assertSame(1, $this->eventos('movimento_pastagem_desfeito'));
@@ -217,9 +307,54 @@ class PreviaEDesfazerTest extends TestCase
         $comAFazendaDeles = $this->desfazer($movimento, 'desfaz-1', $tokenDeles, $outraFazenda);
         $comAMinhaFazenda = $this->desfazer($movimento, 'desfaz-2', $tokenDeles, $this->fazenda);
 
-        $this->assertContains($comAFazendaDeles->getStatusCode(), [404, 422]);
-        $comAMinhaFazenda->assertStatus(422);
+        $this->assertRecusa($comAFazendaDeles, 'Movimento não encontrado.');
+        $this->assertRecusa($comAMinhaFazenda, 'Movimento não encontrado.');
         $this->assertSame($acude, $this->piqueteDe($ids[0]));
         $this->assertNull(DB::table('movimentos_pastagem')->where('id', $movimento)->value('desfeito_em'));
+    }
+
+    public function test_desfazer_devolve_a_situacao_a_mao_que_o_movimento_abriu(): void
+    {
+        [$lote, $ids] = $this->loteCom(3, 'Garrotes');
+        $brejo = $this->piquete('Brejo', 30);
+        $this->situacaoAMao($brejo, 'vedado', '2026-03-10');
+        $movimento = (int) $this->mover($this->selecaoLote($lote), [['piquete_id' => $brejo]], '2026-12-01', null, ['reabrir' => [$brejo]])->assertCreated()->json('movimento.id');
+        $this->assertNull(DB::table('piquetes')->where('id', $brejo)->value('situacao_manual'));
+
+        $this->desfazer($movimento, 'desfaz-brejo')->assertOk();
+
+        $piquete = DB::table('piquetes')->where('id', $brejo)->first();
+        $this->assertSame('vedado', $piquete->situacao_manual);
+        $this->assertSame('2026-03-10', $this->dia($piquete->situacao_manual_desde));
+        $linhas = $this->historicoDoPiquete($brejo, 'situacao');
+        $this->assertCount(1, $linhas);
+        $this->assertSame("desfaz-brejo:situacao:{$brejo}", $linhas[0]->chave_idempotencia);
+        $this->assertSame($this->dono, (int) $linhas[0]->usuario_id);
+        $this->assertSame($movimento, (int) $linhas[0]->alteracoes['movimento_desfeito_id']);
+        $this->assertSame([null, 'vedado'], $linhas[0]->alteracoes['situacao_manual']);
+        $evento = DB::table('eventos_dominio')->where('fazenda_id', $this->fazenda)->where('tipo', 'movimento_pastagem_desfeito')->first();
+        $devolvidas = json_decode($evento->payload, true)['situacoes_devolvidas'];
+        $this->assertCount(1, $devolvidas);
+        $this->assertStringContainsString((string) $brejo, json_encode($devolvidas));
+        $this->assertNull($this->piqueteDe($ids[0]));
+    }
+
+    public function test_desfazer_nao_devolve_a_situacao_se_ela_mudou_depois_do_movimento(): void
+    {
+        [$lote] = $this->loteCom(2, 'Garrotes');
+        $baixada = $this->piquete('Baixada', 30);
+        $this->situacaoAMao($baixada, 'reforma', '2026-11-04');
+        $movimento = (int) $this->mover($this->selecaoLote($lote), [['piquete_id' => $baixada]], '2026-12-01', null, ['reabrir' => [$baixada]])->assertCreated()->json('movimento.id');
+        // Depois do movimento alguém pôs o piquete como queimado.
+        $this->situacaoAMao($baixada, 'queimado', '2026-12-03');
+
+        $this->desfazer($movimento, 'desfaz-baixada')->assertOk();
+
+        $piquete = DB::table('piquetes')->where('id', $baixada)->first();
+        $this->assertSame('queimado', $piquete->situacao_manual, 'fica a de agora');
+        $this->assertSame('2026-12-03', $this->dia($piquete->situacao_manual_desde));
+        $this->assertSame([], $this->historicoDoPiquete($baixada, 'situacao'));
+        $evento = DB::table('eventos_dominio')->where('fazenda_id', $this->fazenda)->where('tipo', 'movimento_pastagem_desfeito')->first();
+        $this->assertSame([], json_decode($evento->payload, true)['situacoes_devolvidas']);
     }
 }

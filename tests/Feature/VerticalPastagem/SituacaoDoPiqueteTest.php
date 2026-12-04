@@ -49,13 +49,15 @@ class SituacaoDoPiqueteTest extends TestCase
         $situacao = $this->sit($piquete);
 
         $this->assertSame('disponivel', $situacao['codigo']);
+        $this->assertNull($situacao['desde']);
         $this->assertNull($situacao['dias']);
+        $this->assertSame(20, $situacao['prazo'], 'nunca usado: o prazo é o dias_descanso');
     }
 
     public function test_piquete_com_animais_esta_em_uso_com_os_dias_desde_a_entrada(): void
     {
-        $a = $this->piquete($this->fazenda, 'Em Uso Nove', ['dias_descanso' => 20]);
-        $b = $this->piquete($this->fazenda, 'Em Uso Vinte', ['dias_descanso' => 20]);
+        $a = $this->piquete($this->fazenda, 'Em Uso Nove', ['dias_descanso' => 20, 'dias_uso' => 7]);
+        $b = $this->piquete($this->fazenda, 'Em Uso Vinte', ['dias_descanso' => 20, 'dias_uso' => 12]);
         $this->mover($this->fazenda, $this->dono, '2026-12-01', $a, $this->animaisEm($this->fazenda, null, 3));
         $this->mover($this->fazenda, $this->dono, '2026-11-20', $b, $this->animaisEm($this->fazenda, null, 5));
 
@@ -65,9 +67,11 @@ class SituacaoDoPiqueteTest extends TestCase
         $this->assertSame('em_uso', $sa['codigo']);
         $this->assertSame('2026-12-01', $sa['desde']);
         $this->assertSame(9, $sa['dias']);
+        $this->assertSame(7, $sa['prazo'], 'em uso: o prazo é o dias_uso');
         $this->assertSame('em_uso', $sb['codigo']);
         $this->assertSame('2026-11-20', $sb['desde']);
         $this->assertSame(20, $sb['dias']);
+        $this->assertSame(12, $sb['prazo']);
     }
 
     public function test_vazio_pelo_movimento_fica_em_descanso_com_os_dias_e_vira_disponivel_no_prazo(): void
@@ -216,7 +220,8 @@ class SituacaoDoPiqueteTest extends TestCase
     {
         $piquete = $this->piquete($this->fazenda, 'Detalhe', ['dias_descanso' => 20]);
         $para = $this->piquete($this->fazenda, 'Detalhe Destino');
-        $ficam = $this->animaisEm($this->fazenda, null, 2);
+        $lote = $this->lote($this->fazenda, 'Garrotes do Detalhe');
+        $ficam = $this->animaisEm($this->fazenda, null, 2, ['lote_id' => $lote]);
         $saem = $this->animaisEm($this->fazenda, null, 1);
         $this->mover($this->fazenda, $this->dono, '2026-12-03', $piquete, array_merge($ficam, $saem));
         $this->mover($this->fazenda, $this->dono, '2026-12-06', $para, $saem, $piquete);
@@ -227,5 +232,12 @@ class SituacaoDoPiqueteTest extends TestCase
         $resposta->assertJsonPath('piquete.situacao.dias', 7);
         $this->assertEqualsCanonicalizing($ficam, collect($resposta->json('piquete.animais'))->pluck('id')->all());
         $this->assertNotEmpty($resposta->json('piquete.historico'));
+        foreach ($resposta->json('piquete.animais') as $animal) {
+            $this->assertArrayHasKey('lote', $animal);
+            $this->assertSame(['id' => $lote, 'nome' => 'Garrotes do Detalhe'], $animal['lote']);
+        }
+        $solto = $this->animalEm($this->fazenda, $piquete);
+        $depois = $this->como($this->token)->getJson("/api/piquetes/{$piquete}?fazenda_id={$this->fazenda}")->json('piquete.animais');
+        $this->assertNull(collect($depois)->firstWhere('id', $solto)['lote'], 'sem lote: lote nulo');
     }
 }

@@ -71,7 +71,7 @@ class LotacaoDoPiqueteTest extends TestCase
         $this->assertEqualsWithDelta(4.25, $f['cabecas_adultas'], 0.001);
         $this->assertSame(20, $f['capacidade_hoje']);
         $this->assertFalse($f['acima']);
-        $this->assertSame([], $this->piqueteLido($cheio)['faltam']);
+        $this->assertSame([], $this->piqueteLido($cheio)['ocupacao']['faltam']);
     }
 
     public function test_sem_a_conta_de_bezerro_ou_jovem_a_lotacao_e_nula_e_a_falta_e_categorias(): void
@@ -86,11 +86,11 @@ class LotacaoDoPiqueteTest extends TestCase
 
         $j = $this->piqueteLido($comJovem);
         $this->assertNull($j['ocupacao']['cabecas_adultas']);
-        $this->assertContains('categorias', $j['faltam']);
-        $this->assertNotContains('capacidade', $j['faltam']);
+        $this->assertContains('categorias', $j['ocupacao']['faltam']);
+        $this->assertNotContains('capacidade', $j['ocupacao']['faltam']);
         $a = $this->piqueteLido($soAdultos);
         $this->assertEqualsWithDelta(7.0, $a['ocupacao']['cabecas_adultas'], 0.001);
-        $this->assertNotContains('categorias', $a['faltam']);
+        $this->assertNotContains('categorias', $a['ocupacao']['faltam']);
         $b = $this->piqueteLido($soBezerros);
         $this->assertEqualsWithDelta(2.0, $b['ocupacao']['cabecas_adultas'], 0.001);
     }
@@ -104,7 +104,7 @@ class LotacaoDoPiqueteTest extends TestCase
 
         $this->assertNull($lido['ocupacao']['cabecas_adultas']);
         $this->assertNull($lido['ocupacao']['capacidade_hoje']);
-        $this->assertEqualsCanonicalizing(['categorias', 'capacidade'], $lido['faltam']);
+        $this->assertSame(['categorias', 'capacidade'], $lido['ocupacao']['faltam'], 'nesta ordem');
     }
 
     public function test_animal_sem_categoria_fica_a_parte_e_fora_da_conta(): void
@@ -142,7 +142,7 @@ class LotacaoDoPiqueteTest extends TestCase
         $lido = $this->piqueteLido($piquete);
 
         $this->assertNull($lido['ocupacao']['capacidade_hoje']);
-        $this->assertContains('capacidade', $lido['faltam']);
+        $this->assertContains('capacidade', $lido['ocupacao']['faltam']);
         $this->assertFalse($lido['ocupacao']['acima']);
         $this->assertEqualsWithDelta(4.0, $lido['ocupacao']['cabecas_adultas'], 0.001);
     }
@@ -206,6 +206,79 @@ class LotacaoDoPiqueteTest extends TestCase
         $this->assertSame(6, $d['por_lote'][0]['quantidade']);
         $this->assertSame(10, $d['por_lote'][0]['total_do_lote']);
         $this->assertSame(0, $d['soltos']);
+    }
+
+    public function test_por_categoria_traz_sempre_as_cinco_chaves_com_zero(): void
+    {
+        $this->configurar($this->fazenda, ['capacidade_estacao' => 'media_ano', 'conta_bezerro' => 0.5, 'conta_jovem' => 0.5]);
+        $soAdultos = $this->piquete($this->fazenda, 'Só Adultos Cinco', ['capacidade_media' => 25]);
+        $vazio = $this->piquete($this->fazenda, 'Vazio Cinco', ['capacidade_media' => 25]);
+        $this->povoar($soAdultos, ['adulto' => 6, 'reprodutor' => 1]);
+
+        $cheio = $this->piqueteLido($soAdultos)['ocupacao'];
+        $this->assertSame(['adulto' => 6, 'reprodutor' => 1, 'bezerro' => 0, 'jovem' => 0, 'sem_categoria' => 0], $cheio['por_categoria']);
+        $this->assertSame(['adulto' => 0, 'reprodutor' => 0, 'bezerro' => 0, 'jovem' => 0, 'sem_categoria' => 0], $cheio['soltos_por_categoria']);
+
+        $nenhum = $this->piqueteLido($vazio)['ocupacao'];
+        $this->assertSame(['adulto' => 0, 'reprodutor' => 0, 'bezerro' => 0, 'jovem' => 0, 'sem_categoria' => 0], $nenhum['por_categoria']);
+        $this->assertSame(0, $nenhum['soltos']);
+        $this->assertEqualsWithDelta(0.0, $nenhum['cabecas_adultas'], 0.001);
+    }
+
+    public function test_soltos_por_categoria_conta_so_os_animais_sem_lote(): void
+    {
+        $this->configurar($this->fazenda, ['capacidade_estacao' => 'media_ano', 'conta_bezerro' => 0.5, 'conta_jovem' => 0.75]);
+        $piquete = $this->piquete($this->fazenda, 'Soltos e Em Lote', ['capacidade_media' => 40]);
+        $lote = $this->lote($this->fazenda, 'Bezerros do Desmame');
+        $this->povoar($piquete, ['adulto' => 2, 'jovem' => 1, 'sem_categoria' => 1]);
+        $this->povoar($piquete, ['bezerro' => 5, 'adulto' => 3], ['lote_id' => $lote]);
+
+        $ocupacao = $this->piqueteLido($piquete)['ocupacao'];
+
+        $this->assertSame(['adulto' => 5, 'reprodutor' => 0, 'bezerro' => 5, 'jovem' => 1, 'sem_categoria' => 1], $ocupacao['por_categoria']);
+        $this->assertSame(4, $ocupacao['soltos']);
+        $this->assertSame(['adulto' => 2, 'reprodutor' => 0, 'bezerro' => 0, 'jovem' => 1, 'sem_categoria' => 1], $ocupacao['soltos_por_categoria']);
+    }
+
+    public function test_por_lote_vem_da_maior_quantidade_para_a_menor_e_no_empate_pelo_id_do_lote(): void
+    {
+        $this->configurar($this->fazenda, ['capacidade_estacao' => 'media_ano']);
+        $piquete = $this->piquete($this->fazenda, 'Vários Lotes', ['capacidade_media' => 80]);
+        $pequeno = $this->lote($this->fazenda, 'Lote Pequeno');
+        $grande = $this->lote($this->fazenda, 'Lote Grande');
+        $empateA = $this->lote($this->fazenda, 'Empate A');
+        $empateB = $this->lote($this->fazenda, 'Empate B');
+        $this->povoar($piquete, ['adulto' => 2], ['lote_id' => $pequeno]);
+        $this->povoar($piquete, ['adulto' => 9], ['lote_id' => $grande]);
+        $this->povoar($piquete, ['adulto' => 4], ['lote_id' => $empateB]);
+        $this->povoar($piquete, ['adulto' => 4], ['lote_id' => $empateA]);
+        $fora = $this->piquete($this->fazenda, 'Outro Piquete');
+        $this->povoar($fora, ['adulto' => 5], ['lote_id' => $grande]);
+
+        $porLote = $this->piqueteLido($piquete)['ocupacao']['por_lote'];
+
+        $this->assertSame([$grande, $empateA, $empateB, $pequeno], array_column($porLote, 'lote_id'));
+        $this->assertSame([9, 4, 4, 2], array_column($porLote, 'quantidade'));
+        $this->assertSame(14, $porLote[0]['total_do_lote'], 'o total do lote conta os ativos de todos os piquetes');
+    }
+
+    public function test_falta_informar_do_cadastro_vem_separado_das_faltas_da_lotacao(): void
+    {
+        $this->configurar($this->fazenda, ['capacidade_estacao' => 'media_ano', 'conta_bezerro' => 0.5]);
+        $semConta = $this->piquete($this->fazenda, 'Cadastro Completo', ['capacidade_media' => 18]);
+        $semNumero = $this->piquete($this->fazenda, 'Sem Número da Capacidade');
+        $this->povoar($semConta, ['jovem' => 2]);
+        $this->povoar($semNumero, ['adulto' => 3]);
+
+        $a = $this->piqueteLido($semConta);
+        $this->assertSame(['categorias'], $a['ocupacao']['faltam']);
+        $this->assertNotContains('categorias', $a['falta_informar'], 'a conta é da fazenda, não do cadastro do piquete');
+        $this->assertNotContains('capacidade', $a['falta_informar']);
+
+        $b = $this->piqueteLido($semNumero);
+        $this->assertSame(['capacidade'], $b['ocupacao']['faltam']);
+        $this->assertContains('capacidade', $b['falta_informar']);
+        $this->assertArrayNotHasKey('faltam', $b, 'o faltam fica dentro da ocupação');
     }
 
     public function test_cada_piquete_traz_os_proprios_numeros(): void

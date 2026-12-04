@@ -102,7 +102,8 @@ class SituacaoManualTest extends TestCase
         $piquete = $this->piquete($this->fazenda, 'Pasto Calculado');
 
         foreach (['em_uso', 'em_descanso', 'disponivel', 'Em uso', 'alagado'] as $i => $valor) {
-            $this->situacao($piquete, $valor, '2026-12-05', "sit-3-{$i}")->assertStatus(422);
+            $this->situacao($piquete, $valor, '2026-12-05', "sit-3-{$i}")->assertStatus(422)
+                ->assertJsonPath('mensagem', 'Escolha reforma, vedado ou queimado.');
         }
 
         $this->assertNull($this->linha($piquete)->situacao_manual);
@@ -114,12 +115,68 @@ class SituacaoManualTest extends TestCase
     {
         $piquete = $this->piquete($this->fazenda, 'Pasto da Data');
 
-        $this->situacao($piquete, 'vedado', '2026-12-11', 'sit-4a')->assertStatus(422);
-        $this->situacao($piquete, 'vedado', null, 'sit-4b')->assertStatus(422);
+        $this->situacao($piquete, 'vedado', '2026-12-11', 'sit-4a')->assertStatus(422)->assertJsonPath('mensagem', 'A data não pode ser depois de hoje.');
+        $this->situacao($piquete, 'vedado', null, 'sit-4b')->assertStatus(422)->assertJsonPath('mensagem', 'Informe a data.');
         $this->situacao($piquete, 'vedado', '2026-12-10', 'sit-4c')->assertOk();
 
         $this->assertSame('vedado', $this->linha($piquete)->situacao_manual);
         $this->assertCount(1, $this->historico($piquete));
+    }
+
+    public function test_a_resposta_traz_reenvio_detectado_e_o_piquete_com_a_situacao_lida(): void
+    {
+        $piquete = $this->piquete($this->fazenda, 'Pasto da Resposta', ['dias_descanso' => 14]);
+
+        $r = $this->situacao($piquete, 'queimado', '2026-12-04', 'resp-1')->assertOk();
+
+        $this->assertFalse($r->json('reenvio_detectado'));
+        $this->assertSame($piquete, $r->json('piquete.id'));
+        $this->assertSame('queimado', $r->json('piquete.situacao.codigo'));
+        $this->assertSame('2026-12-04', $r->json('piquete.situacao.desde'));
+        $this->assertSame(6, $r->json('piquete.situacao.dias'));
+        $this->assertNull($r->json('piquete.situacao.prazo'));
+
+        $reenvio = $this->situacao($piquete, 'queimado', '2026-12-04', 'resp-1')->assertOk();
+        $this->assertTrue($reenvio->json('reenvio_detectado'));
+        $this->assertSame('queimado', $reenvio->json('piquete.situacao.codigo'));
+    }
+
+    public function test_voltar_ao_calculo_ignora_a_data_e_a_resposta_traz_a_situacao_calculada(): void
+    {
+        $piquete = $this->piquete($this->fazenda, 'Pasto da Volta', ['dias_descanso' => 18]);
+        $this->situacao($piquete, 'vedado', '2026-11-30', 'volta-1')->assertOk();
+
+        $r = $this->situacao($piquete, null, '2026-12-09', 'volta-2')->assertOk();
+
+        $this->assertSame('disponivel', $r->json('piquete.situacao.codigo'), 'nunca recebeu gado');
+        $this->assertNull($this->linha($piquete)->situacao_manual_desde, 'a data mandada com null é ignorada');
+    }
+
+    public function test_a_mesma_situacao_com_outra_data_troca_a_data(): void
+    {
+        $piquete = $this->piquete($this->fazenda, 'Pasto da Data Nova');
+        $this->situacao($piquete, 'reforma', '2026-11-15', 'dn-1')->assertOk();
+
+        $this->situacao($piquete, 'reforma', '2026-12-02', 'dn-2')->assertOk();
+
+        $this->assertSame('2026-12-02', substr((string) $this->linha($piquete)->situacao_manual_desde, 0, 10));
+        $historico = $this->historico($piquete);
+        $this->assertCount(2, $historico);
+        $this->assertEquals(['2026-11-15', '2026-12-02'], array_map(fn ($v) => substr((string) $v, 0, 10), $historico[1]['alteracoes']['situacao_manual_desde']));
+        $this->assertArrayNotHasKey('situacao_manual', $historico[1]['alteracoes'] ?? [], 'a situação não mudou: só a data');
+    }
+
+    public function test_o_historico_guarda_a_situacao_e_a_data_com_o_antes_e_o_depois(): void
+    {
+        $piquete = $this->piquete($this->fazenda, 'Pasto do Antes e Depois');
+
+        $this->situacao($piquete, 'vedado', '2026-11-22', 'ad-1')->assertOk();
+        $this->situacao($piquete, 'queimado', '2026-12-05', 'ad-2')->assertOk();
+
+        $historico = $this->historico($piquete);
+        $this->assertSame([null, 'vedado'], $historico[0]['alteracoes']['situacao_manual']);
+        $this->assertSame('2026-11-22', substr((string) $historico[0]['alteracoes']['situacao_manual_desde'][1], 0, 10));
+        $this->assertSame(['vedado', 'queimado'], $historico[1]['alteracoes']['situacao_manual']);
     }
 
     public function test_reenvio_com_a_mesma_chave_nao_grava_de_novo(): void
@@ -149,7 +206,7 @@ class SituacaoManualTest extends TestCase
         [$outraFazenda] = $this->fazendaComDono('Sítio do Lago', 'lago@sitio.com');
         $alheio = $this->piquete($outraFazenda, 'Pasto Alheio');
 
-        $this->situacao($alheio, 'reforma', '2026-12-01', 'sit-6')->assertStatus(422);
+        $this->situacao($alheio, 'reforma', '2026-12-01', 'sit-6')->assertStatus(422)->assertJsonPath('mensagem', 'Piquete não encontrado.');
 
         $this->assertNull($this->linha($alheio)->situacao_manual);
         $this->assertSame(0, DB::table('piquete_historico')->count());

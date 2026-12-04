@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\VerticalPastagem\Concerns;
 
+use App\Models\Papel;
+use App\Services\AuthService;
 use Illuminate\Support\Facades\DB;
 use Tests\Feature\VerticalLote\Concerns\PreparaLote;
 
@@ -102,6 +104,67 @@ trait PreparaPiquetes
     private function devolverAoAtivo(array $animais): void
     {
         DB::table('animais')->whereIn('id', $animais)->update(['status' => 'ativo', 'data_saida' => null]);
+    }
+
+    /** Um segundo usuário na mesma fazenda, para o nome de quem fez aparecer diferente. */
+    private function usuarioDaFazenda(int $fazenda, string $nome, string $email): int
+    {
+        $usuario = app(AuthService::class)->registrar($nome, $email, null, 'senha123');
+        Papel::create(['usuario_id' => $usuario->id, 'fazenda_id' => $fazenda, 'papel' => 'dono']);
+
+        return $usuario->id;
+    }
+
+    /**
+     * Movimento com vários destinos (o fato da DAp3), para o histórico do piquete.
+     * Os animais passam a ficar no destino, a menos que o movimento seja desfeito.
+     *
+     * @param  array<int,int[]>  $destinos  piquete de destino => animais que foram para ele
+     * @param  array{descanso?:array<int,array{descanso:string,dias_vazio:?int,prazo_descanso:?int}>,lote?:?int,desfeito?:bool,desfeito_por?:int,desfeito_em?:string,criado_em?:string,origens?:array<int,?int>}  $opcoes
+     *                                                                                                                                                                                                                     `origens`: animal => piquete de origem (o que não estiver na lista vem de `$origem`)
+     */
+    private function moverVarios(int $fazenda, int $usuario, string $data, array $destinos, ?int $origem = null, array $opcoes = []): int
+    {
+        $desfeito = $opcoes['desfeito'] ?? false;
+        $criado = $opcoes['criado_em'] ?? now()->toDateTimeString();
+        $movimento = DB::table('movimentos_pastagem')->insertGetId([
+            'fazenda_id' => $fazenda, 'usuario_id' => $usuario, 'data' => $data, 'lote_id' => $opcoes['lote'] ?? null,
+            'desfeito_em' => $desfeito ? ($opcoes['desfeito_em'] ?? now()) : null,
+            'desfeito_por' => $desfeito ? ($opcoes['desfeito_por'] ?? $usuario) : null,
+            'chave_idempotencia' => uniqid('mov'), 'created_at' => $criado, 'updated_at' => $criado,
+        ]);
+        foreach ($destinos as $piquete => $animais) {
+            $linhaDestino = DB::table('movimento_pastagem_destinos')->insertGetId(array_merge(
+                ['movimento_id' => $movimento, 'piquete_id' => $piquete, 'descanso' => 'primeira_entrada'],
+                $opcoes['descanso'][$piquete] ?? []
+            ));
+            foreach ($animais as $animal) {
+                DB::table('movimento_pastagem_animais')->insert([
+                    'movimento_id' => $movimento, 'destino_id' => $linhaDestino, 'animal_id' => $animal,
+                    'piquete_origem_id' => array_key_exists($animal, $opcoes['origens'] ?? []) ? $opcoes['origens'][$animal] : $origem,
+                ]);
+                if (! $desfeito) {
+                    DB::table('animais')->where('id', $animal)->update(['piquete_id' => $piquete]);
+                }
+            }
+        }
+
+        return $movimento;
+    }
+
+    /** Linha do histórico do piquete (DAp3), gravada direto com o dia e a hora dela. */
+    private function linhaDoHistorico(int $fazenda, int $piquete, int $usuario, string $tipo, array $alteracoes, string $quando): int
+    {
+        return DB::table('piquete_historico')->insertGetId([
+            'fazenda_id' => $fazenda, 'piquete_id' => $piquete, 'usuario_id' => $usuario, 'tipo' => $tipo,
+            'alteracoes' => json_encode($alteracoes), 'chave_idempotencia' => uniqid('hist'), 'created_at' => $quando,
+        ]);
+    }
+
+    /** O detalhe do piquete (DAp6): o item da leitura com os animais e o histórico. */
+    private function detalheDoPiquete(string $token, int $fazenda, int $piquete): array
+    {
+        return $this->como($token)->getJson("/api/piquetes/{$piquete}?fazenda_id={$fazenda}")->assertOk()->json('piquete');
     }
 
     private function situacaoDe(string $token, int $fazenda, int $piquete): array

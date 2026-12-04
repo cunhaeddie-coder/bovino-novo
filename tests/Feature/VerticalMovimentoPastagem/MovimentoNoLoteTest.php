@@ -91,8 +91,11 @@ class MovimentoNoLoteTest extends TestCase
         $this->noPiquete($doLote, $acude);
         $livres = $this->animais(3, ['categoria' => 'jovem']);
 
-        $this->colocar($lote, $livres, ['levar_para_piquete_id' => $acude])->assertOk();
+        $r = $this->colocar($lote, $livres, ['levar_para_piquete_id' => $acude])->assertOk();
 
+        // A resposta da ação traz o resumo com os piquetes: 2 que já estavam e 3 que chegaram.
+        $this->assertSame([['piquete_id' => $acude, 'nome' => 'Açude', 'quantidade' => 5]], $r->json('lote.piquetes'));
+        $this->assertSame(0, $r->json('lote.sem_piquete'));
         foreach ($livres as $id) {
             $this->assertSame($lote, (int) DB::table('animais')->where('id', $id)->value('lote_id'));
             $this->assertSame($acude, $this->piqueteDe($id));
@@ -103,6 +106,8 @@ class MovimentoNoLoteTest extends TestCase
         $this->assertSame('2026-12-05', $this->dia($movimento->data));
         $this->assertSame([$livres[0] => null, $livres[1] => null, $livres[2] => null], $this->origensDo((int) $movimento->id));
         $this->assertSame($livres, $this->animaisLevadosPara((int) $movimento->id, $acude));
+        $this->assertSame($lote, (int) $movimento->lote_id, 'o movimento do levar é do lote');
+        $this->assertSame('colocar-1:levar', $movimento->chave_idempotencia);
         $this->assertSame(1, $this->eventos('animais_movidos'));
         $this->assertSame(1, DB::table('lote_historico')->where('lote_id', $lote)->where('tipo', 'colocados')->count());
     }
@@ -124,9 +129,10 @@ class MovimentoNoLoteTest extends TestCase
 
     public function test_colocar_recusado_nao_move_ninguem(): void
     {
-        [$lote] = $this->loteCom(2, 'Garrotes');
+        [$lote, $doLote] = $this->loteCom(2, 'Garrotes');
         [, $deOutroLote] = $this->loteCom(1, 'Outro lote');
         $acude = $this->piquete('Açude', 30);
+        $this->noPiquete($doLote, $acude);
         $livres = $this->animais(2);
 
         // Um dos três já é de outro lote: o colocar todo é recusado.
@@ -146,11 +152,110 @@ class MovimentoNoLoteTest extends TestCase
         DB::table('piquetes')->where('id', $arquivado)->update(['arquivado_em' => now()]);
         $livres = $this->animais(2);
 
-        $this->colocar($lote, $livres, ['levar_para_piquete_id' => $arquivado])->assertStatus(422);
+        $r = $this->colocar($lote, $livres, ['levar_para_piquete_id' => $arquivado]);
+
+        $this->assertRecusa($r, 'Escolha um dos piquetes onde o lote está.');
 
         $this->assertNull(DB::table('animais')->where('id', $livres[0])->value('lote_id'), 'o colocar não aconteceu');
         $this->assertSame(0, DB::table('lote_historico')->where('lote_id', $lote)->where('tipo', 'colocados')->count());
         $this->assertSame(0, $this->totalDeMovimentos());
+    }
+
+    public function test_levar_para_piquete_onde_o_lote_nao_esta_recusa_sem_colocar(): void
+    {
+        [$lote, $doLote] = $this->loteCom(2, 'Garrotes');
+        $acude = $this->piquete('Açude', 30);
+        $grota = $this->piquete('Grota', 40);
+        $this->noPiquete($doLote, $acude);
+        $livres = $this->animais(2);
+
+        $r = $this->colocar($lote, $livres, ['levar_para_piquete_id' => $grota]);
+
+        $this->assertRecusa($r, 'Escolha um dos piquetes onde o lote está.');
+        $this->assertNull(DB::table('animais')->where('id', $livres[0])->value('lote_id'), 'o colocar também não aconteceu');
+        $this->assertNull($this->piqueteDe($livres[0]));
+        $this->assertSame(0, $this->totalDeMovimentos());
+        $this->assertSame(0, DB::table('lote_historico')->where('lote_id', $lote)->where('tipo', 'colocados')->count());
+    }
+
+    public function test_colocado_que_ja_esta_no_piquete_do_lote_nao_ganha_linha_e_sem_ninguem_a_mover_nao_ha_movimento(): void
+    {
+        [$lote, $doLote] = $this->loteCom(2, 'Garrotes');
+        $cerrado = $this->piquete('Cerrado', 26);
+        $this->noPiquete($doLote, $cerrado);
+        $soltoLa = $this->animal(['categoria' => 'jovem']);
+        $this->noPiquete([$soltoLa], $cerrado);
+
+        $this->colocar($lote, [$soltoLa], ['levar_para_piquete_id' => $cerrado])->assertOk();
+
+        $this->assertSame($lote, (int) DB::table('animais')->where('id', $soltoLa)->value('lote_id'), 'foi colocado');
+        $this->assertSame($cerrado, $this->piqueteDe($soltoLa));
+        $this->assertSame(0, $this->totalDeMovimentos(), 'ninguém a mover: sem movimento');
+        $this->assertSame(0, $this->eventos('animais_movidos'));
+    }
+
+    public function test_colocados_uns_no_piquete_e_outros_fora_so_os_de_fora_ganham_linha(): void
+    {
+        [$lote, $doLote] = $this->loteCom(2, 'Garrotes');
+        $baixada = $this->piquete('Baixada', 33);
+        $velho = $this->piquete('Pasto Velho', 21);
+        $this->noPiquete($doLote, $baixada);
+        $jaLa = $this->animal(['categoria' => 'jovem']);
+        $deOutroPasto = $this->animal(['categoria' => 'jovem']);
+        $solto = $this->animal(['categoria' => 'jovem']);
+        $this->noPiquete([$jaLa], $baixada);
+        $this->noPiquete([$deOutroPasto], $velho);
+
+        $this->colocar($lote, [$jaLa, $deOutroPasto, $solto], ['levar_para_piquete_id' => $baixada], 'colocar-9')->assertOk();
+
+        $movimento = DB::table('movimentos_pastagem')->first();
+        $this->assertSame(1, $this->totalDeMovimentos());
+        $this->assertSame([$deOutroPasto => $velho, $solto => null], $this->origensDo((int) $movimento->id));
+        $this->assertSame('colocar-9:levar', $movimento->chave_idempotencia);
+        $this->assertSame($baixada, $this->piqueteDe($deOutroPasto));
+    }
+
+    public function test_o_lote_aberto_traz_o_piquete_de_cada_animal(): void
+    {
+        [$lote, $ids] = $this->loteCom(3, 'Garrotes');
+        $retiro = $this->piquete('Retiro', 28);
+        $this->noPiquete([$ids[0], $ids[2]], $retiro);
+
+        $r = $this->como($this->token)->getJson("/api/lotes/{$lote}?fazenda_id={$this->fazenda}")->assertOk();
+
+        $porAnimal = [];
+        foreach ($r->json('lote.animais') as $a) {
+            $porAnimal[(int) $a['id']] = $a['piquete'];
+        }
+        $this->assertSame(['id' => $retiro, 'nome' => 'Retiro'], $porAnimal[$ids[0]]);
+        $this->assertNull($porAnimal[$ids[1]]);
+        $this->assertSame(['id' => $retiro, 'nome' => 'Retiro'], $porAnimal[$ids[2]]);
+    }
+
+    /**
+     * Q1, ESPERA O PRODUTOR (DAp7, "No lote"): o piquete do lote com situação à
+     * mão (queimado, com o gado do lote dentro). Escrito pela RECOMENDAÇÃO:
+     * aceita sem pedir a abertura e sem mudar a situação. Se o produtor
+     * responder "recusar", este caso muda antes da PG12 ("O Açude está
+     * queimado: use Mover para levar gado para lá.").
+     */
+    public function test_q1_pendente_levar_para_piquete_do_lote_queimado_e_aceito_sem_mudar_a_situacao(): void
+    {
+        [$lote, $doLote] = $this->loteCom(2, 'Garrotes');
+        $acude = $this->piquete('Açude', 30);
+        $this->noPiquete($doLote, $acude);
+        $this->situacaoAMao($acude, 'queimado', '2026-12-02');
+        $livres = $this->animais(2, ['categoria' => 'jovem']);
+
+        $this->colocar($lote, $livres, ['levar_para_piquete_id' => $acude])->assertOk();
+
+        $this->assertSame($acude, $this->piqueteDe($livres[0]));
+        $this->assertSame($acude, $this->piqueteDe($livres[1]));
+        $piquete = DB::table('piquetes')->where('id', $acude)->first();
+        $this->assertSame('queimado', $piquete->situacao_manual, 'a situação não muda');
+        $this->assertSame('2026-12-02', $this->dia($piquete->situacao_manual_desde));
+        $this->assertSame([], $this->historicoDoPiquete($acude, 'reaberto'), 'sem pedir a abertura');
+        $this->assertSame(1, $this->totalDeMovimentos());
     }
 
     public function test_levar_para_piquete_de_outra_fazenda_recusa(): void
@@ -160,7 +265,9 @@ class MovimentoNoLoteTest extends TestCase
         $piqueteDeles = $this->piquete('Açude', 30, $outraFazenda);
         $livres = $this->animais(2);
 
-        $this->colocar($lote, $livres, ['levar_para_piquete_id' => $piqueteDeles])->assertStatus(422);
+        $r = $this->colocar($lote, $livres, ['levar_para_piquete_id' => $piqueteDeles]);
+
+        $this->assertRecusa($r, 'Escolha um dos piquetes onde o lote está.');
 
         $this->assertNull(DB::table('animais')->where('id', $livres[0])->value('lote_id'));
         $this->assertSame(0, $this->totalDeMovimentos());

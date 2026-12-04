@@ -153,6 +153,27 @@ class MigracaoConfiguracoesTest extends TestCase
         $this->assertNotNull($this->indice('configuracoes_fazenda', ['fazenda_id']));
     }
 
+    public function test_subir_de_novo_nao_duplica_nem_apaga_o_que_ja_esta_la(): void
+    {
+        $fazenda = $this->fazenda('Fazenda C');
+        $usuario = $this->usuario('bia@serradourada.com');
+        $this->configuracao($fazenda, ['unidade_area' => 'alqueire_mineiro', 'conta_bezerro' => 0.5]);
+        DB::table('tipos_pastagem')->insert(['fazenda_id' => $fazenda, 'nome' => 'Tifton', 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('configuracao_fazenda_historico')->insert([
+            'fazenda_id' => $fazenda, 'usuario_id' => $usuario, 'assunto' => 'categorias',
+            'alteracoes' => json_encode(['conta_bezerro' => [null, 0.5]]), 'chave_idempotencia' => 'k9', 'created_at' => now(),
+        ]);
+
+        $this->migracao()->up();
+        $this->migracaoD()->up();
+
+        $this->exigeTabelas();
+        $this->assertSame('alqueire_mineiro', DB::table('configuracoes_fazenda')->where('fazenda_id', $fazenda)->value('unidade_area'));
+        $this->assertSame(1, DB::table('tipos_pastagem')->count());
+        $this->assertSame(1, DB::table('configuracao_fazenda_historico')->count());
+        $this->assertNotNull($this->indice('tipos_pastagem', ['fazenda_id', 'nome']));
+    }
+
     public function test_a_linha_nasce_sem_valor_nenhum(): void
     {
         $id = $this->configuracao($this->fazenda());

@@ -35,7 +35,7 @@ class MigracaoPastagemTest extends TestCase
     use RefreshDatabase;
 
     private const COLUNAS_PIQUETE = [
-        'tamanho', 'tamanho_unidade', 'tamanho_hectares_por_unidade', 'tipo_pastagem_id',
+        'tamanho', 'tamanho_unidade', 'tamanho_hectares_por_unidade', 'tamanho_unidade_nome', 'tipo_pastagem_id',
         'capacidade_media', 'capacidade_aguas', 'capacidade_seca', 'dias_uso',
         'situacao_manual', 'situacao_manual_desde', 'observacao', 'arquivado_em',
     ];
@@ -460,6 +460,88 @@ class MigracaoPastagemTest extends TestCase
         $this->assertSame($this->piquete['C'], (int) $lugar('a6'));
         $this->assertSame($this->piquete['A'], (int) $lugar('a7'), 'a troca de 01/09 é a única dele');
         $this->assertNull($lugar('a8'), 'quem nunca esteve numa troca fica sem piquete');
+    }
+
+    public function test_o_animal_que_saiu_da_fazenda_antes_do_dia_da_troca_fica_fora_pelo_historico(): void
+    {
+        $this->bancoAntigoComOCenario();
+        $lote1 = (int) DB::table('lotes')->where('nome', 'Lote 1')->value('id');
+        // Colocados em 02/10, antes da primeira troca do lote, e vendidos em dias diferentes.
+        $this->animalNo('a9', null, 'vendido');
+        $this->animalNo('a10', null, 'vendido');
+        $this->animalNo('a11', null, 'vendido');
+        foreach (['a9' => '2026-10-03', 'a10' => '2026-10-20', 'a11' => '2026-10-05'] as $nome => $saida) {
+            DB::table('animais')->where('id', $this->animal[$nome])->update(['data_saida' => $saida]);
+        }
+        $this->historicoDoLote($lote1, 'colocados', ['a9', 'a10', 'a11'], '2026-10-02 09:00:00', 'lh-9');
+
+        $this->migracao()->up();
+
+        $t1 = $this->movimentoDa('T1');
+        $this->assertSame('pelo_historico', $t1->carga);
+        $this->assertSame(['a1', 'a2', 'a3', 'a10', 'a11'], $this->animaisDo($t1), 'a9 saiu em 03/10, antes da troca de 05/10; a11 saiu no mesmo dia e entra');
+        $this->assertSame(['a1', 'a2', 'a10'], $this->animaisDo($this->movimentoDa('T2')), 'a11 saiu em 05/10, antes de 15/10');
+        $this->assertSame(['a1', 'a2', 'a4'], $this->animaisDo($this->movimentoDa('T3')), 'a10 saiu em 20/10, antes de 25/10');
+        $this->assertNull(DB::table('animais')->where('id', $this->animal['a9'])->value('piquete_id'), 'quem ficou fora de toda troca não ganha lugar');
+        $this->assertSame($this->piquete['A'], (int) DB::table('animais')->where('id', $this->animal['a11'])->value('piquete_id'), 'a11 só esteve na T1, que foi para A');
+        $this->assertSame($this->piquete['B'], (int) DB::table('animais')->where('id', $this->animal['a10'])->value('piquete_id'), 'a10 esteve na T1 e na T2, que foi para B');
+    }
+
+    public function test_o_animal_que_saiu_da_fazenda_antes_do_dia_da_troca_fica_fora_pelo_lote_atual(): void
+    {
+        $this->bancoAntigoComOCenario();
+        $lote2 = (int) DB::table('lotes')->where('nome', 'Lote 2')->value('id');
+        $this->animalNo('a12', $lote2, 'vendido');
+        $this->animalNo('a13', $lote2, 'vendido');
+        DB::table('animais')->where('id', $this->animal['a12'])->update(['data_saida' => '2026-11-05']);
+        DB::table('animais')->where('id', $this->animal['a13'])->update(['data_saida' => '2026-11-10']);
+
+        $this->migracao()->up();
+
+        $t5 = $this->movimentoDa('T5');
+        $this->assertSame('pelo_lote_atual', $t5->carga);
+        $this->assertSame(['a5', 'a6', 'a13'], $this->animaisDo($t5), 'a12 saiu em 05/11, antes de 10/11; a13 saiu no mesmo dia e entra');
+        $this->assertNull(DB::table('animais')->where('id', $this->animal['a12'])->value('piquete_id'));
+        $this->assertSame($this->piquete['C'], (int) DB::table('animais')->where('id', $this->animal['a13'])->value('piquete_id'));
+    }
+
+    public function test_o_destino_carregado_fica_com_dias_vazio_e_prazo_descanso_nulos(): void
+    {
+        $this->bancoAntigoComOCenario();
+
+        $this->migracao()->up();
+
+        foreach (['T1', 'T2', 'T3', 'T4', 'T5', 'T6'] as $troca) {
+            $destino = $this->destinoDo($this->movimentoDa($troca));
+            $this->assertNull($destino->dias_vazio, "{$troca}: a troca não gravou o que conferiu");
+            $this->assertNull($destino->prazo_descanso, "{$troca}: a troca não gravou o que conferiu");
+        }
+    }
+
+    public function test_subir_de_novo_depois_de_uma_troca_nova_leva_so_ela_sem_duplicar_as_ja_carregadas(): void
+    {
+        $this->bancoAntigoComOCenario();
+        $this->migracao()->up();
+        $idsAntes = DB::table('movimentos_pastagem')->orderBy('id')->pluck('id')->all();
+        $linhasAntes = DB::table('movimento_pastagem_animais')->count();
+        // Depois da carga, um animal do outro lote mudou de lugar: a subida seguinte não pode desfazer isso.
+        DB::table('animais')->where('id', $this->animal['a5'])->update(['piquete_id' => $this->piquete['B']]);
+        $lote1 = (int) DB::table('lotes')->where('nome', 'Lote 1')->value('id');
+        $this->trocaDe('T7', $lote1, 'B', 'A', '2026-12-05', false);
+
+        $this->migracao()->up();
+
+        $this->assertSame(7, DB::table('movimentos_pastagem')->count());
+        $this->assertSame($idsAntes, DB::table('movimentos_pastagem')->orderBy('id')->limit(6)->pluck('id')->all(), 'as seis primeiras não se refazem');
+        $t7 = $this->movimentoDa('T7');
+        $this->assertSame('troca:'.$this->troca['T7'], $t7->chave_idempotencia);
+        $this->assertSame(['a1', 'a2', 'a4'], $this->animaisDo($t7));
+        $this->assertSame('cumprido', $this->destinoDo($t7)->descanso, 'A saiu na T4, e a T7 não foi gravada como interrompida');
+        $this->assertSame($linhasAntes + 3, DB::table('movimento_pastagem_animais')->count());
+        $lugar = fn (string $animal) => (int) DB::table('animais')->where('id', $this->animal[$animal])->value('piquete_id');
+        $this->assertSame($this->piquete['A'], $lugar('a1'), 'o lugar vai para os animais da troca nova');
+        $this->assertSame($this->piquete['A'], $lugar('a4'));
+        $this->assertSame($this->piquete['B'], $lugar('a5'), 'quem não está na troca nova fica onde estava');
     }
 
     public function test_a_ordem_da_carga_e_por_data_e_id_e_nao_so_pelo_id(): void

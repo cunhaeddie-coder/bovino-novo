@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\VerticalMovimentoPastagem;
 
+use App\Models\Lote;
 use App\Services\VendaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -54,8 +55,9 @@ class RecusasDoMovimentoTest extends TestCase
         $velho = $this->piquete('Pasto Arquivado', 30);
         DB::table('piquetes')->where('id', $velho)->update(['arquivado_em' => now()]);
 
-        $this->mover($this->selecaoLote($lote), [['piquete_id' => $velho]])->assertStatus(422);
+        $r = $this->mover($this->selecaoLote($lote), [['piquete_id' => $velho]]);
 
+        $this->assertRecusa($r, 'O Pasto Arquivado está arquivado: reative antes de levar gado.');
         $this->nadaMudou($ids);
     }
 
@@ -63,11 +65,11 @@ class RecusasDoMovimentoTest extends TestCase
     {
         [$lote, $ids] = $this->loteCom(3, 'Garrotes');
         $brejo = $this->piquete('Brejo', 30);
-        DB::table('piquetes')->where('id', $brejo)->update(['situacao_manual' => 'vedado', 'situacao_manual_desde' => '2026-03-10']);
+        $this->situacaoAMao($brejo, 'vedado', '2026-03-10');
 
         $r = $this->mover($this->selecaoLote($lote), [['piquete_id' => $brejo]]);
 
-        $this->assertRecusa($r, 'O Brejo está vedado. Confirme para abrir.');
+        $this->assertRecusa($r, 'Confirme a abertura do Brejo.');
         $this->nadaMudou($ids);
         $this->assertSame('vedado', DB::table('piquetes')->where('id', $brejo)->value('situacao_manual'));
     }
@@ -78,7 +80,7 @@ class RecusasDoMovimentoTest extends TestCase
         $baixada = $this->piquete('Baixada', 30);
         DB::table('piquetes')->where('id', $baixada)->update(['situacao_manual' => 'reforma', 'situacao_manual_desde' => '2026-11-10']);
 
-        $this->mover($this->selecaoLote($lote), [['piquete_id' => $baixada]], null, null, ['reabrir' => [$baixada]])->assertCreated();
+        $r = $this->mover($this->selecaoLote($lote), [['piquete_id' => $baixada]], null, 'mover-baixada', ['reabrir' => [$baixada]])->assertCreated();
 
         $piquete = DB::table('piquetes')->where('id', $baixada)->first();
         $this->assertNull($piquete->situacao_manual);
@@ -87,6 +89,8 @@ class RecusasDoMovimentoTest extends TestCase
         $this->assertNotNull($linha);
         $this->assertSame($this->dono, (int) $linha->usuario_id);
         $this->assertSame($baixada, $this->piqueteDe($ids[0]));
+        $this->assertSame("mover-baixada:reaberto:{$baixada}", $linha->chave_idempotencia);
+        $this->assertSame([['piquete_id' => $baixada, 'nome' => 'Baixada']], $r->json('movimento.reabertos'));
     }
 
     public function test_quantidade_maior_que_a_do_lote_recusa(): void
@@ -97,7 +101,7 @@ class RecusasDoMovimentoTest extends TestCase
 
         $r = $this->mover($this->selecaoLote($lote), [['piquete_id' => $acude, 'quantidade' => 7], ['piquete_id' => $grota]]);
 
-        $this->assertRecusa($r, 'Só há 5');
+        $this->assertRecusa($r, 'Só há 5 animais no lote.');
         $this->nadaMudou($ids);
     }
 
@@ -120,7 +124,7 @@ class RecusasDoMovimentoTest extends TestCase
 
         $r = $this->mover($this->selecaoLote($lote), [['piquete_id' => $acude, 'quantidade' => 2], ['piquete_id' => $acude]]);
 
-        $r->assertStatus(422);
+        $this->assertRecusa($r, 'Escolha cada piquete uma vez só.');
         $this->nadaMudou($ids);
     }
 
@@ -131,7 +135,7 @@ class RecusasDoMovimentoTest extends TestCase
 
         $r = $this->mover($this->selecaoLote($lote), [['piquete_id' => $acude]], '2026-12-06');
 
-        $r->assertStatus(422);
+        $this->assertRecusa($r, 'A data não pode ser depois de hoje.');
         $this->nadaMudou($ids);
     }
 
@@ -144,8 +148,8 @@ class RecusasDoMovimentoTest extends TestCase
 
         $r = $this->mover($this->selecaoAnimais([$ids[1]]), [['piquete_id' => $grota]], '2026-12-01');
 
-        $this->assertRecusa($r, "nº {$ids[1]}");
-        $this->assertRecusa($r, 'foi movido em 03/12/2026. A data não pode ser antes disso.');
+        // O animal padrão do preparo é adulto macho: "o boi".
+        $this->assertRecusa($r, "O boi nº {$ids[1]} foi movido em 03/12/2026. A data não pode ser antes disso.");
         $this->assertSame($acude, $this->piqueteDe($ids[1]));
         $this->assertSame(1, $this->totalDeMovimentos());
     }
@@ -183,8 +187,8 @@ class RecusasDoMovimentoTest extends TestCase
 
         $r = $this->mover($this->selecaoAnimais($ids), [['piquete_id' => $acude]]);
 
-        $this->assertRecusa($r, "nº {$ids[1]}");
-        $this->assertRecusa($r, 'não está mais no rebanho');
+        // Jovem e macho: "o garrote".
+        $this->assertRecusa($r, "O garrote nº {$ids[1]} não está mais no rebanho.");
         $this->nadaMudou($ids);
     }
 
@@ -197,7 +201,7 @@ class RecusasDoMovimentoTest extends TestCase
 
         $r = $this->mover($this->selecaoAnimais([$meu, $deles]), [['piquete_id' => $acude]]);
 
-        $r->assertStatus(422);
+        $this->assertRecusa($r, "O nº {$deles} não está no rebanho.");
         $this->nadaMudou([$meu]);
         $this->assertNull($this->piqueteDe($deles));
     }
@@ -208,7 +212,7 @@ class RecusasDoMovimentoTest extends TestCase
         [$loteDeles, $ids] = $this->loteCom(2, 'Lote deles', [], $outraFazenda);
         $acude = $this->piquete('Açude', 30);
 
-        $this->mover($this->selecaoLote($loteDeles), [['piquete_id' => $acude]])->assertStatus(422);
+        $this->assertRecusa($this->mover($this->selecaoLote($loteDeles), [['piquete_id' => $acude]]), 'Lote não encontrado.');
 
         $this->assertNull($this->piqueteDe($ids[0]));
         $this->assertSame(0, $this->totalDeMovimentos());
@@ -220,9 +224,93 @@ class RecusasDoMovimentoTest extends TestCase
         [$lote, $ids] = $this->loteCom(2, 'Garrotes');
         $piqueteDeles = $this->piquete('Açude', 30, $outraFazenda);
 
-        $this->mover($this->selecaoLote($lote), [['piquete_id' => $piqueteDeles]])->assertStatus(422);
+        $this->assertRecusa($this->mover($this->selecaoLote($lote), [['piquete_id' => $piqueteDeles]]), 'Piquete não encontrado.');
 
         $this->nadaMudou($ids);
+    }
+
+    public function test_destino_sem_quantidade_que_nao_e_o_ultimo_recusa(): void
+    {
+        [$lote, $ids] = $this->loteCom(4, 'Garrotes');
+        $acude = $this->piquete('Açude', 30);
+        $grota = $this->piquete('Grota', 30);
+
+        $r = $this->mover($this->selecaoLote($lote), [['piquete_id' => $acude], ['piquete_id' => $grota]]);
+
+        $this->assertRecusa($r, 'Informe quantos animais vão para o Açude.');
+        $this->nadaMudou($ids);
+    }
+
+    public function test_quantidade_que_nao_e_inteiro_maior_que_zero_ou_categoria_sem_quantidade_recusa(): void
+    {
+        [$lote, $ids] = $this->loteCom(4, 'Novilhas');
+        $cerrado = $this->piquete('Cerrado', 26);
+
+        $this->assertRecusa(
+            $this->mover($this->selecaoLote($lote), [['piquete_id' => $cerrado, 'quantidade' => 0]]),
+            'Informe quantos animais vão para o Cerrado.'
+        );
+        $this->assertRecusa(
+            $this->mover($this->selecaoLote($lote), [['piquete_id' => $cerrado, 'quantidade' => 'dois']]),
+            'Informe quantos animais vão para o Cerrado.'
+        );
+        $this->assertRecusa(
+            $this->mover($this->selecaoLote($lote), [['piquete_id' => $cerrado, 'categoria' => 'jovem']]),
+            'Informe quantos animais vão para o Cerrado.'
+        );
+        $this->nadaMudou($ids);
+    }
+
+    public function test_quantidade_maior_que_a_da_categoria_recusa_com_o_plural_da_categoria(): void
+    {
+        $lote = Lote::create(['fazenda_id' => $this->fazenda, 'nome' => 'Lote misturado'])->id;
+        $jovens = $this->animais(3, ['lote_id' => $lote, 'categoria' => 'jovem']);
+        $adultos = $this->animais(4, ['lote_id' => $lote, 'categoria' => 'adulto']);
+        $retiro = $this->piquete('Retiro', 31);
+
+        $r = $this->mover($this->selecaoLote($lote), [['piquete_id' => $retiro, 'quantidade' => 5, 'categoria' => 'jovem']]);
+
+        $this->assertRecusa($r, 'Só há 3 jovens no lote.');
+        $this->nadaMudou(array_merge($jovens, $adultos));
+    }
+
+    public function test_quantidade_maior_que_a_dos_animais_escolhidos_recusa(): void
+    {
+        $ids = $this->animais(4, ['categoria' => 'jovem']);
+        $pasto = $this->piquete('Pasto Novo', 19);
+
+        $r = $this->mover($this->selecaoAnimais($ids), [['piquete_id' => $pasto, 'quantidade' => 6]]);
+
+        $this->assertRecusa($r, 'Só há 4 animais entre os escolhidos.');
+        $this->nadaMudou($ids);
+    }
+
+    public function test_todos_ja_no_lugar_com_dois_destinos_recusa_com_a_frase_dos_dois(): void
+    {
+        [$lote, $ids] = $this->loteCom(4, 'Garrotes');
+        $acude = $this->piquete('Açude', 30);
+        $grota = $this->piquete('Grota', 30);
+        $this->noPiquete([$ids[0], $ids[1]], $acude);
+        $this->noPiquete([$ids[2], $ids[3]], $grota);
+
+        $r = $this->mover($this->selecaoLote($lote), [['piquete_id' => $acude, 'quantidade' => 2], ['piquete_id' => $grota]]);
+
+        $this->assertRecusa($r, 'Esses animais já estão onde você escolheu.');
+        $this->assertSame(0, $this->totalDeMovimentos());
+        $this->assertSame($acude, $this->piqueteDe($ids[0]));
+        $this->assertSame($grota, $this->piqueteDe($ids[3]));
+    }
+
+    public function test_a_data_antes_do_ultimo_movimento_so_conta_os_animais_que_se_movem(): void
+    {
+        [$lote, $ids] = $this->loteCom(3, 'Garrotes');
+        $acude = $this->piquete('Açude', 30);
+        // O primeiro animal foi para o Açude em 03/12 e já está lá: não se move agora.
+        $this->moverAnimaisEm([$ids[0]], $acude, '2026-12-03');
+
+        $r = $this->mover($this->selecaoLote($lote), [['piquete_id' => $acude]], '2026-12-01')->assertCreated();
+
+        $this->assertSame([$ids[1] => null, $ids[2] => null], $this->origensDo((int) $r->json('movimento.id')));
     }
 
     public function test_usuario_sem_relacao_com_a_fazenda_nao_move(): void
