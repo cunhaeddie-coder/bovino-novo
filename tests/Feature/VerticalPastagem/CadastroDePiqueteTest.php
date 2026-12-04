@@ -144,6 +144,15 @@ class CadastroDePiqueteTest extends TestCase
         $this->assertSame(1, DB::table('piquetes')->where('fazenda_id', $this->fazenda)->count());
     }
 
+    public function test_observacao_com_mais_de_1000_letras_e_recusada(): void
+    {
+        $this->criar('Açude', ['observacao' => str_repeat('o', 1001)], 'obs-1')
+            ->assertStatus(422)->assertJsonPath('mensagem', 'Use até 1000 letras na observação.');
+        $this->assertSame(0, DB::table('piquetes')->where('fazenda_id', $this->fazenda)->count());
+
+        $this->criar('Açude', ['observacao' => str_repeat('o', 1000)], 'obs-2')->assertStatus(201);
+    }
+
     public function test_nome_repetido_e_recusado_tambem_contra_o_arquivado_mas_vale_em_outra_fazenda(): void
     {
         $this->piquete($this->fazenda, 'Pasto da Sede');

@@ -161,17 +161,31 @@ class SaidasDaFazendaTest extends TestCase
         $this->assertSame([$ids[2] => $this->retiro], $this->origensDo($movimento));
     }
 
-    public function test_a_correcao_da_venda_com_o_ultimo_piquete_arquivado_devolve_o_animal_sem_piquete(): void
+    public function test_a_correcao_da_venda_com_o_ultimo_piquete_arquivado_e_recusada(): void
     {
         [, $ids] = $this->gadoNoRetiro(3);
         $venda = app(VendaService::class)->registrar($this->dono, $this->fazenda, $ids, 8800.00, '2026-11-12 10:00:00', 'venda-1')['venda'];
         // Com todos vendidos o Retiro está vazio e pode ser arquivado.
-        DB::table('piquetes')->where('id', $this->retiro)->update(['arquivado_em' => now()]);
+        $this->arquivamento($this->retiro, 'arquivar', 'arq-retiro')->assertOk();
+        $vendasAntes = DB::table('vendas')->count();
 
-        app(VendaService::class)->corrigir($this->dono, $venda->id, [$ids[0], $ids[2]], 5900.00, 'correcao-2');
+        try {
+            app(VendaService::class)->corrigir($this->dono, $venda->id, [$ids[0], $ids[2]], 5900.00, 'correcao-2');
+            $this->fail('A correção devia ser recusada.');
+        } catch (\DomainException $e) {
+            $this->assertSame("O boi nº {$ids[1]} volta para o Retiro, que está arquivado: reative o Retiro antes de corrigir a venda.", $e->getMessage());
+        }
 
-        $this->assertNull($this->piqueteDe($ids[1]), 'o último piquete está arquivado: volta sem piquete');
-        $this->assertSame($this->retiro, $this->piqueteDe($ids[0]), 'quem continua vendido guarda o último lugar');
+        $this->assertSame('vendido', DB::table('animais')->where('id', $ids[1])->value('status'));
+        $this->assertSame($this->retiro, $this->piqueteDe($ids[1]));
+        $this->assertSame($vendasAntes, DB::table('vendas')->count(), 'nenhuma venda nova');
+
+        $this->arquivamento($this->retiro, 'reativar', 'reat-retiro')->assertOk();
+        app(VendaService::class)->corrigir($this->dono, $venda->id, [$ids[0], $ids[2]], 5900.00, 'correcao-3');
+
         $this->assertSame('ativo', DB::table('animais')->where('id', $ids[1])->value('status'));
+        $this->assertSame($this->retiro, $this->piqueteDe($ids[1]));
+        $lista = $this->como($this->token)->getJson("/api/piquetes?fazenda_id={$this->fazenda}")->assertOk()->json('piquetes');
+        $this->assertSame('em_uso', collect($lista)->firstWhere('id', $this->retiro)['situacao']['codigo']);
     }
 }

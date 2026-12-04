@@ -297,6 +297,85 @@ class PreviaEDesfazerTest extends TestCase
         $this->assertNull($this->piqueteDe($ids[0]));
     }
 
+    // ---- o desfazer e o piquete de origem arquivado (DAp13, item 1) ---------------
+
+    public function test_desfazer_com_a_origem_arquivada_e_recusado_ate_reativar(): void
+    {
+        [$lote, $ids] = $this->loteCom(3, 'Garrotes');
+        $pasto = $this->piquete('Pasto Velho', 30);
+        $acude = $this->piquete('Açude', 30);
+        $this->noPiquete($ids, $pasto);
+        $movimento = $this->moverLoteEm($lote, $acude, '2026-12-01');
+        $this->arquivamento($pasto, 'arquivar', 'arq-pasto')->assertOk();
+        $frase = 'Este movimento não se desfaz: o Pasto Velho está arquivado. Reative o Pasto Velho para desfazer.';
+
+        $this->assertRecusa($this->desfazer($movimento, 'desfaz-1'), $frase);
+
+        foreach ($ids as $id) {
+            $this->assertSame($acude, $this->piqueteDe($id));
+        }
+        $this->assertNull(DB::table('movimentos_pastagem')->where('id', $movimento)->value('desfeito_em'));
+        $this->assertSame(0, $this->eventos('movimento_pastagem_desfeito'));
+        $lido = collect($this->como($this->token)->getJson("/api/pastagem/movimentos?fazenda_id={$this->fazenda}")->assertOk()->json('movimentos'))
+            ->firstWhere('id', $movimento);
+        $this->assertFalse($lido['pode_desfazer']);
+        $this->assertSame($frase, $lido['motivo_nao_desfaz']);
+
+        $this->arquivamento($pasto, 'reativar', 'reat-pasto')->assertOk();
+        $this->desfazer($movimento, 'desfaz-2')->assertOk();
+        foreach ($ids as $id) {
+            $this->assertSame($pasto, $this->piqueteDe($id));
+        }
+    }
+
+    public function test_desfazer_com_um_vendido_e_a_origem_arquivada_vale_a_frase_da_venda(): void
+    {
+        [$lote, $ids] = $this->loteCom(3, 'Garrotes');
+        $pasto = $this->piquete('Pasto Velho', 30);
+        $acude = $this->piquete('Açude', 30);
+        $this->noPiquete($ids, $pasto);
+        $movimento = $this->moverLoteEm($lote, $acude, '2026-12-01');
+        $this->arquivamento($pasto, 'arquivar', 'arq-pasto')->assertOk();
+        app(VendaService::class)->registrar($this->dono, $this->fazenda, [$ids[1]], 2750.00, '2026-12-03 09:00:00', 'venda-do-garrote');
+
+        $r = $this->desfazer($movimento, 'desfaz-1');
+
+        $this->assertRecusa($r, "Este movimento não se desfaz: o boi nº {$ids[1]} já saiu da fazenda.");
+    }
+
+    public function test_desfazer_com_duas_origens_arquivadas_fala_da_de_menor_id(): void
+    {
+        [$lote, $ids] = $this->loteCom(2, 'Garrotes');
+        $cerrado = $this->piquete('Cerrado', 30);
+        $pasto = $this->piquete('Pasto Velho', 30);
+        $acude = $this->piquete('Açude', 30);
+        // O animal de menor id está no piquete de maior id.
+        $this->noPiquete([$ids[0]], $pasto);
+        $this->noPiquete([$ids[1]], $cerrado);
+        $movimento = $this->moverLoteEm($lote, $acude, '2026-12-01');
+        $this->arquivamento($pasto, 'arquivar', 'arq-pasto')->assertOk();
+        $this->arquivamento($cerrado, 'arquivar', 'arq-grota')->assertOk();
+
+        $r = $this->desfazer($movimento, 'desfaz-1');
+
+        $this->assertRecusa($r, 'Este movimento não se desfaz: o Cerrado está arquivado. Reative o Cerrado para desfazer.');
+    }
+
+    public function test_desfazer_com_a_chave_do_proprio_mover_recusa_sem_mudar_nada(): void
+    {
+        [$lote, $ids] = $this->loteCom(2, 'Garrotes');
+        $acude = $this->piquete('Açude', 30);
+        $this->mover($this->selecaoLote($lote), [['piquete_id' => $acude]], '2026-12-01', 'chave-do-mover')->assertCreated();
+        $movimento = (int) DB::table('movimentos_pastagem')->value('id');
+
+        $r = $this->desfazer($movimento, 'chave-do-mover');
+
+        $this->assertRecusa($r, 'Esta chave já foi usada em outra ação.');
+        $this->assertSame($acude, $this->piqueteDe($ids[0]));
+        $this->assertNull(DB::table('movimentos_pastagem')->where('id', $movimento)->value('desfeito_em'));
+        $this->assertSame(0, $this->eventos('movimento_pastagem_desfeito'));
+    }
+
     public function test_desfazer_movimento_de_outra_fazenda_recusa(): void
     {
         [$outraFazenda, , $tokenDeles] = $this->fazendaComDono('Fazenda Vizinha', 'ines@vizinha.com');
@@ -308,7 +387,8 @@ class PreviaEDesfazerTest extends TestCase
         $comAMinhaFazenda = $this->desfazer($movimento, 'desfaz-2', $tokenDeles, $this->fazenda);
 
         $this->assertRecusa($comAFazendaDeles, 'Movimento não encontrado.');
-        $this->assertRecusa($comAMinhaFazenda, 'Movimento não encontrado.');
+        // Usuário sem relação com a minha fazenda: a recusa da casa, que o mover também dá (DAp13, item 5).
+        $comAMinhaFazenda->assertStatus(422);
         $this->assertSame($acude, $this->piqueteDe($ids[0]));
         $this->assertNull(DB::table('movimentos_pastagem')->where('id', $movimento)->value('desfeito_em'));
     }

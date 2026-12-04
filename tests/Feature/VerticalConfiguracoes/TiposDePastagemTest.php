@@ -243,7 +243,7 @@ class TiposDePastagemTest extends TestCase
     {
         $this->criar('  Capim-elefante  ', 'ap-1')->assertStatus(201)->assertJsonPath('tipo.nome', 'Capim-elefante');
 
-        $this->criar(str_repeat('b', 61), 'ap-2')->assertStatus(422);
+        $this->criar(str_repeat('b', 61), 'ap-2')->assertStatus(422)->assertJsonPath('mensagem', 'Use até 60 letras no nome.');
         $this->criar(str_repeat('b', 60), 'ap-3')->assertStatus(201);
 
         $this->assertSame(2, DB::table('tipos_pastagem')->where('fazenda_id', $this->fazenda)->count());

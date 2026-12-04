@@ -4,8 +4,9 @@ namespace Tests\Feature\VerticalLote;
 
 use App\Models\Animal;
 use App\Models\EventoDominio;
+use App\Models\Piquete;
 use App\Services\LoteService;
-use App\Services\RotacaoPastagemService;
+use App\Services\Pastagem\MovimentoPastagemService;
 use App\Services\VendaService;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -288,14 +289,23 @@ class LoteDominioTest extends TestCase
     {
         $lote = $this->criarLote([$this->animais[0]]);
         $this->lotes->desfazer($this->dono, $this->fazenda, $lote, 'desfazer-1');
+        $piquete = Piquete::create(['fazenda_id' => $this->fazenda, 'nome' => 'Piquete 1', 'dias_descanso' => 20])->id;
 
         try {
-            app(RotacaoPastagemService::class)->registrar($this->dono, $this->fazenda, $lote, null, null, ['nome' => 'Piquete 1', 'dias_descanso' => 20], '2026-12-06 08:00:00', 'troca-1');
-            $this->fail('lote desfeito devia ser recusado na troca de piquete');
-        } catch (DomainException) {
+            app(MovimentoPastagemService::class)->mover($this->dono, $this->fazenda, [
+                'fazenda_id' => $this->fazenda, 'data' => now()->toDateString(), 'chave_idempotencia' => 'mover-1',
+                'selecao' => ['tipo' => 'lote', 'lote_id' => $lote],
+                'destinos' => [['piquete_id' => $piquete]],
+            ]);
+            $this->fail('lote desfeito devia ser recusado no mover');
+        } catch (DomainException $e) {
+            $this->assertSame('Escolha os animais.', $e->getMessage());
         }
 
-        $this->assertSame(0, DB::table('trocas_piquete')->count());
+        $this->assertSame(0, DB::table('movimentos_pastagem')->count());
+        $this->assertSame(0, DB::table('movimento_pastagem_animais')->count());
+        $this->assertNull(DB::table('animais')->where('id', $this->animais[0])->value('piquete_id'));
+        $this->assertSame(0, EventoDominio::where('tipo', 'animais_movidos')->count());
     }
 
     public function test_correcao_depois_do_desfazer_devolve_o_animal_sem_lote(): void

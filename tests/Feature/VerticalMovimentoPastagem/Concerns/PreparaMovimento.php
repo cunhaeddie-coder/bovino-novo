@@ -96,6 +96,14 @@ trait PreparaMovimento
         DB::table('animais')->whereIn('id', $animalIds)->update(['piquete_id' => $piquete]);
     }
 
+    /** Arquiva ou reativa o piquete pela rota (o jeito que a pessoa faz). */
+    private function arquivamento(int $piquete, string $acao, string $chave)
+    {
+        return $this->como($this->token)->postJson("/api/piquetes/{$piquete}/{$acao}", [
+            'fazenda_id' => $this->fazenda, 'chave_idempotencia' => $chave,
+        ]);
+    }
+
     private function piqueteDe(int $animal): ?int
     {
         $valor = DB::table('animais')->where('id', $animal)->value('piquete_id');

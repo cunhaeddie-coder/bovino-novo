@@ -233,13 +233,11 @@ class MovimentoNoLoteTest extends TestCase
     }
 
     /**
-     * Q1, ESPERA O PRODUTOR (DAp7, "No lote"): o piquete do lote com situação à
-     * mão (queimado, com o gado do lote dentro). Escrito pela RECOMENDAÇÃO:
-     * aceita sem pedir a abertura e sem mudar a situação. Se o produtor
-     * responder "recusar", este caso muda antes da PG12 ("O Açude está
-     * queimado: use Mover para levar gado para lá.").
+     * Q1, decidido pelo produtor em 04/12/2026 (Q1 = aceitar; DAp7, "No lote"):
+     * o piquete do lote com situação à mão (queimado, com o gado do lote dentro)
+     * aceita o "levar" sem pedir a abertura e sem mudar a situação.
      */
-    public function test_q1_pendente_levar_para_piquete_do_lote_queimado_e_aceito_sem_mudar_a_situacao(): void
+    public function test_q1_levar_para_piquete_do_lote_queimado_e_aceito_sem_mudar_a_situacao(): void
     {
         [$lote, $doLote] = $this->loteCom(2, 'Garrotes');
         $acude = $this->piquete('Açude', 30);
@@ -271,6 +269,25 @@ class MovimentoNoLoteTest extends TestCase
 
         $this->assertNull(DB::table('animais')->where('id', $livres[0])->value('lote_id'));
         $this->assertSame(0, $this->totalDeMovimentos());
+    }
+
+    public function test_levar_para_piquete_num_lote_desfeito_recusa_antes_do_movimento(): void
+    {
+        [$lote, $doLote] = $this->loteCom(2, 'Garrotes');
+        $acude = $this->piquete('Açude', 30);
+        $this->noPiquete($doLote, $acude);
+        $this->como($this->token)->postJson("/api/lotes/{$lote}/desfazer", [
+            'fazenda_id' => $this->fazenda, 'chave_idempotencia' => 'desfazer-lote-9',
+        ])->assertOk();
+        $livres = $this->animais(2);
+
+        $r = $this->colocar($lote, $livres, ['levar_para_piquete_id' => $acude]);
+
+        $this->assertRecusa($r, 'Lote já desfeito.');
+        $this->assertNull(DB::table('animais')->where('id', $livres[0])->value('lote_id'));
+        $this->assertNull($this->piqueteDe($livres[0]));
+        $this->assertSame(0, $this->totalDeMovimentos());
+        $this->assertSame(0, $this->eventos('animais_movidos'));
     }
 
     // ---- tirar e desfazer o lote -----------------------------------------------------

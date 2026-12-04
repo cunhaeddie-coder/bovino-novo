@@ -434,7 +434,7 @@ class ConfiguracaoFazendaService
             throw new DomainException('Informe o nome.');
         }
         if (mb_strlen($nome) > 60) {
-            throw new DomainException('O nome do tipo vai até 60 letras.');
+            throw new DomainException('Use até 60 letras no nome.');
         }
 
         return $nome;

@@ -69,9 +69,10 @@ class MovimentoPastagemService
      * @param  array<string, mixed>  $corpo  como o de `mover`; `reabrir` é opcional
      * @param  bool  $semMovimentoSeNinguemSeMove  em vez de recusar, devolve nulo quando ninguém precisa se mover
      * @param  ?int  $loteId  o lote do movimento numa seleção de animais (o "levar" é do lote)
+     * @param  bool  $levarDoLote  o "levar" do colocar no lote (Q1, aceitar): o destino com situação à mão é aceito sem pedir a abertura e a situação não muda
      * @return ?array{id: int, reenvio: bool}
      */
-    public function moverNaTransacao(int $usuarioId, int $fazendaId, array $corpo, string $chave, bool $semMovimentoSeNinguemSeMove = false, ?int $loteId = null): ?array
+    public function moverNaTransacao(int $usuarioId, int $fazendaId, array $corpo, string $chave, bool $semMovimentoSeNinguemSeMove = false, ?int $loteId = null, bool $levarDoLote = false): ?array
     {
         $data = $this->dia($corpo['data'] ?? null);
 
@@ -91,7 +92,7 @@ class MovimentoPastagemService
         $reabrir = array_map('intval', is_array($corpo['reabrir'] ?? null) ? $corpo['reabrir'] : []);
         foreach ($plano['destinos'] as $d) {
             $p = $d['piquete'];
-            if ($d['movem']->isNotEmpty() && $p->situacao_manual !== null && ! in_array((int) $p->id, $reabrir, true)) {
+            if (! $levarDoLote && $d['movem']->isNotEmpty() && $p->situacao_manual !== null && ! in_array((int) $p->id, $reabrir, true)) {
                 throw new DomainException("Confirme a abertura do {$p->nome}.");
             }
         }
@@ -124,7 +125,7 @@ class MovimentoPastagemService
             Animal::whereIn('id', $d['movem']->pluck('id')->all())->update(['piquete_id' => $p->id]);
             $destinosGravados[] = ['piquete_id' => (int) $p->id, 'quantidade' => $d['movem']->count()];
 
-            if ($p->situacao_manual !== null) {
+            if (! $levarDoLote && $p->situacao_manual !== null) {
                 $codigoAntes = $p->situacao_manual;
                 $desde = substr((string) $p->situacao_manual_desde, 0, 10);
                 $p->forceFill(['situacao_manual' => null, 'situacao_manual_desde' => null])->save();
@@ -226,9 +227,9 @@ class MovimentoPastagemService
     public function desfazer(int $usuarioId, int $fazendaId, int $movimentoId, string $chave): array
     {
         $chave = $this->chave($chave);
-        // Movimento de outra fazenda e usuário sem relação com ela recebem a mesma frase.
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId) || ! MovimentoPastagem::where('fazenda_id', $fazendaId)->where('id', $movimentoId)->exists()) {
+        // A recusa da casa primeiro (como o mover); depois o movimento que não é da fazenda.
+        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        if (! MovimentoPastagem::where('fazenda_id', $fazendaId)->where('id', $movimentoId)->exists()) {
             throw new DomainException('Movimento não encontrado.');
         }
 
@@ -258,7 +259,11 @@ class MovimentoPastagemService
                     ->join('movimentos_pastagem as m', 'm.id', '=', 'l.movimento_id')
                     ->whereIn('l.animal_id', $idsDosAnimais)->whereNull('m.desfeito_em')->where('m.id', '>', $movimentoId)
                     ->pluck('l.animal_id')->map(fn ($id) => (int) $id)->all();
-                [$pode, $motivo] = MovimentoLido::regraDoDesfazer($linhas, $movidosDeNovo);
+                // DAp13: os piquetes de origem, em ordem de id, e o arquivado_em conferido sob a trava.
+                $idsDasOrigens = $linhas->pluck('piquete_origem_id')->filter()->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
+                $arquivados = Piquete::whereIn('id', $idsDasOrigens)->orderBy('id')->lockForUpdate()->get()
+                    ->whereNotNull('arquivado_em')->pluck('nome', 'id')->all();
+                [$pode, $motivo] = MovimentoLido::regraDoDesfazer($linhas, $movidosDeNovo, $arquivados);
                 if (! $pode) {
                     throw new DomainException($motivo);
                 }
@@ -520,7 +525,6 @@ class MovimentoPastagemService
     {
         $recebem = array_values(array_filter($plano['destinos'], fn ($d) => $d['movem']->isNotEmpty()));
         $linhas = LinhaDoTempoDoPiquete::naData($fazendaId, array_map(fn ($d) => (int) $d['piquete']->id, $recebem), $data);
-        $saindo = collect($plano['destinos'])->flatMap(fn ($d) => $d['movem'])->groupBy('piquete_id')->map->count();
 
         $resultado = [];
         foreach ($recebem as $d) {
@@ -528,7 +532,8 @@ class MovimentoPastagemService
             $linha = $linhas[(int) $p->id];
             $prazo = $p->dias_descanso === null ? null : (int) $p->dias_descanso;
 
-            if ($linha['ocupantes'] - (int) ($saindo[$p->id] ?? 0) > 0) {
+            // Quem sai no mesmo movimento não conta como saída: a entrada vale antes da saída do dia.
+            if ($linha['ocupantes'] > 0) {
                 $resultado[(int) $p->id] = ['ja_ocupado', null, $prazo];
             } elseif (! $linha['ja_recebeu']) {
                 $resultado[(int) $p->id] = ['primeira_entrada', null, $prazo];

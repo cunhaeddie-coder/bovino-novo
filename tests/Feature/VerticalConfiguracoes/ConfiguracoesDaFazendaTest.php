@@ -245,6 +245,23 @@ class ConfiguracoesDaFazendaTest extends TestCase
         $this->assertSame(0, $this->eventos('configuracao_fazenda_alterada'));
     }
 
+    public function test_pedido_sem_nenhum_campo_de_assunto_e_recusado_sem_efeito(): void
+    {
+        $this->salvar([], 'vazio-1')->assertStatus(422)->assertJsonPath('mensagem', 'Informe o que mudar.');
+
+        $this->assertNull($this->linha());
+        $this->assertSame(0, $this->historico()->count());
+        $this->assertSame(0, $this->eventos('configuracao_fazenda_alterada'));
+    }
+
+    public function test_conta_da_categoria_nula_e_recusada_sem_efeito(): void
+    {
+        $this->salvar(['conta_bezerro' => null], 'nulo-1')->assertStatus(422)->assertJsonPath('mensagem', 'Use um número de 0 a 1, como 0,5.');
+
+        $this->assertNull($this->linha());
+        $this->assertSame(0, $this->historico()->count());
+    }
+
     public function test_unidade_fora_da_lista_e_recusada_com_a_frase(): void
     {
         $this->salvar(['unidade_area' => 'acre'], 'fora-u1')->assertStatus(422)->assertJsonPath('mensagem', 'Escolha uma unidade da lista.');

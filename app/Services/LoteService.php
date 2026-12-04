@@ -7,6 +7,7 @@ use App\Models\Lote;
 use App\Models\LoteHistorico;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Services\Pastagem\MovimentoPastagemService;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -77,9 +78,9 @@ class LoteService
     }
 
     /** @return array{reenvio_detectado: bool, lote: Lote} */
-    public function colocar(int $usuarioId, int $fazendaId, int $loteId, array $animalIds, string $chaveIdempotencia): array
+    public function colocar(int $usuarioId, int $fazendaId, int $loteId, array $animalIds, string $chaveIdempotencia, ?int $levarParaPiqueteId = null): array
     {
-        return $this->mexer($usuarioId, $fazendaId, $loteId, $animalIds, $chaveIdempotencia, 'colocados');
+        return $this->mexer($usuarioId, $fazendaId, $loteId, $animalIds, $chaveIdempotencia, 'colocados', $levarParaPiqueteId);
     }
 
     /** @return array{reenvio_detectado: bool, lote: Lote} */
@@ -143,7 +144,9 @@ class LoteService
             ->selectRaw('lote_id, COUNT(*) as qtd, SUM(custo_aquisicao) as total')
             ->get()->keyBy('lote_id');
 
-        return $lotes->map(fn (Lote $lote) => $this->resumo($lote, (int) ($somas[$lote->id]->qtd ?? 0), (float) ($somas[$lote->id]->total ?? 0)))->all();
+        $piquetes = $this->piquetesDosLotes($lotes->pluck('id')->all());
+
+        return $lotes->map(fn (Lote $lote) => $this->resumo($lote, (int) ($somas[$lote->id]->qtd ?? 0), (float) ($somas[$lote->id]->total ?? 0), $piquetes[$lote->id] ?? ['piquetes' => [], 'sem_piquete' => 0]))->all();
     }
 
     /** @return array<string, mixed> */
@@ -155,7 +158,9 @@ class LoteService
         $resposta = $this->resumoDe($lote);
 
         $animais = DB::table('animais')->where('lote_id', $lote->id)->orderBy('id')->get();
+        $nomesDosPiquetes = DB::table('piquetes')->whereIn('id', $animais->pluck('piquete_id')->filter()->unique()->all())->pluck('nome', 'id');
         $resposta['animais'] = $animais->where('status', 'ativo')->map(fn ($a) => [
+            'piquete' => $a->piquete_id === null ? null : ['id' => (int) $a->piquete_id, 'nome' => $nomesDosPiquetes[$a->piquete_id] ?? null],
             'id' => (int) $a->id,
             'sexo' => $a->sexo,
             'categoria' => $a->categoria,
@@ -184,12 +189,12 @@ class LoteService
     {
         $ativos = DB::table('animais')->where('lote_id', $lote->id)->where('status', 'ativo');
 
-        return $this->resumo($lote, (clone $ativos)->count(), (float) (clone $ativos)->sum('custo_aquisicao'));
+        return $this->resumo($lote, (clone $ativos)->count(), (float) (clone $ativos)->sum('custo_aquisicao'), $this->piquetesDosLotes([$lote->id])[$lote->id] ?? ['piquetes' => [], 'sem_piquete' => 0]);
     }
 
     // ---- por dentro ----------------------------------------------------------
 
-    private function mexer(int $usuarioId, int $fazendaId, int $loteId, array $animalIds, string $chaveIdempotencia, string $tipo): array
+    private function mexer(int $usuarioId, int $fazendaId, int $loteId, array $animalIds, string $chaveIdempotencia, string $tipo, ?int $levarParaPiqueteId = null): array
     {
         $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
         $this->garantirChave($chaveIdempotencia);
@@ -201,7 +206,7 @@ class LoteService
         $animalIds = $this->idsDosAnimais($animalIds);
 
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $loteId, $animalIds, $chaveIdempotencia, $tipo) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $loteId, $animalIds, $chaveIdempotencia, $tipo, $levarParaPiqueteId) {
                 $lote = $this->travarLote($fazendaId, $loteId);
                 // Releitura comum, nunca lockForUpdate: travar a chave que ainda não existe pega uma
                 // trava de intervalo no índice único e dá deadlock (DA10). Tem de vir depois da
@@ -218,6 +223,14 @@ class LoteService
                     if ($livres->count() !== count($animalIds)) {
                         throw new DomainException('Um ou mais animais não são ativos desta fazenda e sem lote — nenhum efeito parcial aplicado.');
                     }
+                    if ($levarParaPiqueteId !== null) {
+                        // Sob a trava do lote: só vale piquete onde o lote tem animal ativo (DAp7, "No lote").
+                        $estaLa = Animal::where('lote_id', $lote->id)->where('status', 'ativo')
+                            ->where('piquete_id', $levarParaPiqueteId)->orderBy('id')->lockForUpdate()->exists();
+                        if (! $estaLa) {
+                            throw new DomainException('Escolha um dos piquetes onde o lote está.');
+                        }
+                    }
                     Animal::whereIn('id', $animalIds)->update(['lote_id' => $lote->id]);
                 } else {
                     $achados = Animal::where('fazenda_id', $fazendaId)->whereIn('id', $animalIds)
@@ -230,6 +243,15 @@ class LoteService
                 }
 
                 $this->gravar($usuarioId, $fazendaId, $lote, $tipo, $animalIds, $chaveIdempotencia, $tipo === 'colocados' ? 'lote_animais_colocados' : 'lote_animais_retirados');
+
+                if ($levarParaPiqueteId !== null) {
+                    // O "levar": mesma transação, data de hoje, só os que ainda não estão lá (nenhum: sem movimento).
+                    app(MovimentoPastagemService::class)->moverNaTransacao($usuarioId, $fazendaId, [
+                        'data' => Carbon::today()->toDateString(),
+                        'selecao' => ['tipo' => 'animais', 'animal_ids' => $animalIds],
+                        'destinos' => [['piquete_id' => $levarParaPiqueteId]],
+                    ], "{$chaveIdempotencia}:levar", true, $lote->id, levarDoLote: true);
+                }
 
                 return ['reenvio_detectado' => false, 'lote' => $lote->fresh()];
             });
@@ -334,7 +356,7 @@ class LoteService
     }
 
     /** @return array<string, mixed> */
-    private function resumo(Lote $lote, int $qtd, float $total): array
+    private function resumo(Lote $lote, int $qtd, float $total, array $pastagem): array
     {
         $total = round($total, 2);
 
@@ -345,7 +367,40 @@ class LoteService
             'qtd_animais' => $qtd,
             'custo_total' => $this->dinheiro($total),
             'custo_medio' => $qtd > 0 ? $this->dinheiro(round($total / $qtd, 2)) : null,
+            'piquetes' => $pastagem['piquetes'],
+            'sem_piquete' => $pastagem['sem_piquete'],
         ];
+    }
+
+    /**
+     * Onde está o gado ativo de cada lote, numa leitura só (sem consulta por lote).
+     *
+     * @param  int[]  $loteIds
+     * @return array<int, array{piquetes: array<int, array{piquete_id: int, nome: string, quantidade: int}>, sem_piquete: int}>
+     */
+    private function piquetesDosLotes(array $loteIds): array
+    {
+        $linhas = DB::table('animais as a')
+            ->leftJoin('piquetes as p', 'p.id', '=', 'a.piquete_id')
+            ->whereIn('a.lote_id', $loteIds)->where('a.status', 'ativo')
+            ->groupBy('a.lote_id', 'a.piquete_id', 'p.nome')
+            ->selectRaw('a.lote_id, a.piquete_id, p.nome, COUNT(*) as qtd')
+            ->get();
+
+        $saida = [];
+        foreach ($linhas as $l) {
+            $saida[$l->lote_id] ??= ['piquetes' => [], 'sem_piquete' => 0];
+            if ($l->piquete_id === null) {
+                $saida[$l->lote_id]['sem_piquete'] = (int) $l->qtd;
+            } else {
+                $saida[$l->lote_id]['piquetes'][] = ['piquete_id' => (int) $l->piquete_id, 'nome' => $l->nome, 'quantidade' => (int) $l->qtd];
+            }
+        }
+        foreach ($saida as &$item) {
+            usort($item['piquetes'], fn ($x, $y) => [$y['quantidade'], $x['piquete_id']] <=> [$x['quantidade'], $y['piquete_id']]);
+        }
+
+        return $saida;
     }
 
     private function dinheiro(float $valor): string

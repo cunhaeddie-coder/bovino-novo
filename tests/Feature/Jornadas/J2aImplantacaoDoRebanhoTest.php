@@ -178,14 +178,27 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
         // Formar e mexer no lote não muda o custo de nenhum animal.
         $this->assertSame(6, DB::table('animais')->whereIn('id', $garrotes)->where('custo_aquisicao', '2350.00')->count());
 
-        // ---- 2a.9 levar o lote para um piquete novo (Pastagem) -------------------------------
-        Efeitos::de(fn () => $this->acao('/api/trocas-piquete', [
-            'lote_id' => $lote, 'piquete_novo' => ['nome' => 'Piquete do Açude', 'dias_descanso' => 35],
-            'data_troca' => '2026-04-20', 'chave_idempotencia' => 'troca-1',
+        // ---- 2a.9a cadastrar o piquete (Pastagem) --------------------------------------------
+        Efeitos::de(fn () => $this->acao('/api/piquetes', [
+            'nome' => 'Piquete do Açude', 'dias_descanso' => 35, 'chave_idempotencia' => 'piquete-1',
         ])->assertCreated())
-            ->exatamente(['piquetes' => 1, 'trocas_piquete' => 1], ['troca_piquete_registrada'], '2a.9 lote no piquete novo');
-        $this->assertSame('Piquete do Açude', DB::table('piquetes')->value('nome'));
-        $this->assertSame($lote, (int) DB::table('trocas_piquete')->value('lote_id'));
+            ->exatamente(['piquetes' => 1, 'piquete_historico' => 1], ['piquete_cadastrado'], '2a.9a o piquete cadastrado');
+        $acude = (int) DB::table('piquetes')->where('nome', 'Piquete do Açude')->value('id');
+
+        // ---- 2a.9b mover o lote inteiro para o piquete ---------------------------------------
+        $doLote = DB::table('animais')->where('lote_id', $lote)->where('status', 'ativo')->orderBy('id')->pluck('id')->all();
+        Efeitos::de(fn () => $this->acao('/api/pastagem/movimentos', [
+            'data' => '2026-04-20', 'chave_idempotencia' => 'mover-1',
+            'selecao' => ['tipo' => 'lote', 'lote_id' => $lote],
+            'destinos' => [['piquete_id' => $acude]],
+        ])->assertCreated())
+            ->exatamente(
+                ['movimentos_pastagem' => 1, 'movimento_pastagem_destinos' => 1, 'movimento_pastagem_animais' => count($doLote)],
+                ['animais_movidos'],
+                '2a.9b o lote inteiro no piquete'
+            );
+        $this->assertSame(count($doLote), DB::table('animais')->whereIn('id', $doLote)->where('piquete_id', $acude)->count(), 'cada animal do lote fica no piquete');
+        $this->assertSame('primeira_entrada', DB::table('movimento_pastagem_destinos')->value('descanso'));
 
         // ---- 2a.10 vacinar 3 vacas (Saúde): 3 doses saem do estoque da vacina -----------------
         Efeitos::de(fn () => $this->acao('/api/eventos-saude', [

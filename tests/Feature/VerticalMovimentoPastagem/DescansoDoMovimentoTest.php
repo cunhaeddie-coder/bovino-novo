@@ -193,4 +193,28 @@ class DescansoDoMovimentoTest extends TestCase
 
         $this->assertSame('primeira_entrada', $this->destinoDo($movimento, $mangueira)->descanso);
     }
+
+    public function test_troca_de_lugar_entre_dois_piquetes_grava_ja_ocupado_nos_dois(): void
+    {
+        [$lote, $ids] = $this->loteCom(4, 'Garrotes');
+        $acude = $this->piquete('Açude', 30);
+        $grota = $this->piquete('Grota', 30);
+        $this->moverAnimaisEm([$ids[0], $ids[1]], $acude, '2026-12-01');
+        $this->moverAnimaisEm([$ids[2], $ids[3]], $grota, '2026-12-02');
+        $selecao = $this->selecaoLote($lote);
+        $destinos = [['piquete_id' => $grota, 'quantidade' => 2], ['piquete_id' => $acude]];
+
+        $previa = $this->previa($selecao, $destinos)->assertOk();
+        $movimento = (int) $this->mover($selecao, $destinos)->assertCreated()->json('movimento.id');
+
+        foreach ([$acude, $grota] as $piquete) {
+            $destino = $this->destinoDo($movimento, $piquete);
+            $this->assertSame('ja_ocupado', $destino->descanso);
+            $this->assertNull($destino->dias_vazio);
+        }
+        foreach ($previa->json('destinos') as $d) {
+            $this->assertSame('ja_ocupado', $d['descanso']);
+            $this->assertNull($d['dias_vazio']);
+        }
+    }
 }

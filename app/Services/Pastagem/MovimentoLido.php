@@ -33,9 +33,11 @@ class MovimentoLido
             ->get(['l.movimento_id', 'l.destino_id', 'l.animal_id', 'l.piquete_origem_id', 'a.sexo', 'a.categoria', 'a.status'])
             ->groupBy('movimento_id');
 
-        $nomesDePiquete = DB::table('piquetes')
+        $piquetes = DB::table('piquetes')
             ->whereIn('id', collect([$destinos->flatten(1)->pluck('piquete_id'), $linhas->flatten(1)->pluck('piquete_origem_id')])->flatten()->filter()->unique()->all())
-            ->pluck('nome', 'id');
+            ->get(['id', 'nome', 'arquivado_em']);
+        $nomesDePiquete = $piquetes->pluck('nome', 'id');
+        $arquivados = $piquetes->whereNotNull('arquivado_em')->pluck('nome', 'id')->all();
         $lotes = DB::table('lotes')->whereIn('id', $movimentos->pluck('lote_id')->filter()->unique()->all())->pluck('nome', 'id');
         $usuarios = DB::table('usuarios')
             ->whereIn('id', $movimentos->pluck('usuario_id')->merge($movimentos->pluck('desfeito_por'))->filter()->unique()->all())
@@ -48,7 +50,7 @@ class MovimentoLido
             $doMovimento = $linhas->get($id, collect());
             $desfeito = $m->desfeito_em !== null;
 
-            [$pode, $motivo] = $desfeito ? [false, null] : self::regraDoDesfazer($doMovimento, $depois[$id] ?? []);
+            [$pode, $motivo] = $desfeito ? [false, null] : self::regraDoDesfazer($doMovimento, $depois[$id] ?? [], $arquivados);
 
             $lidos[(int) $id] = [
                 'id' => (int) $id,
@@ -109,13 +111,15 @@ class MovimentoLido
 
     /**
      * A regra do desfazer, lida sem trava (DAp7): todos os animais ativos e
-     * nenhum movido de novo depois. Fala do animal de menor id.
+     * nenhum movido de novo depois e nenhum voltando a um piquete arquivado (DAp13).
+     * Fala do animal de menor id e, nas origens arquivadas, do piquete de menor id.
      *
      * @param  iterable<object>  $linhas
      * @param  array<int, int>  $movidosDeNovo  ids dos animais com movimento não desfeito depois deste
+     * @param  array<int, string>  $arquivados  nome por id dos piquetes arquivados (basta trazer os das origens)
      * @return array{0: bool, 1: ?string}
      */
-    public static function regraDoDesfazer(iterable $linhas, array $movidosDeNovo): array
+    public static function regraDoDesfazer(iterable $linhas, array $movidosDeNovo, array $arquivados = []): array
     {
         $saiu = collect($linhas)->where('status', '!=', 'ativo')->sortBy('animal_id')->first();
         if ($saiu) {
@@ -124,6 +128,14 @@ class MovimentoLido
         $movido = collect($linhas)->whereIn('animal_id', $movidosDeNovo)->sortBy('animal_id')->first();
         if ($movido) {
             return [false, 'Este movimento não se desfaz: '.RotuloDoAnimal::de($movido->sexo, $movido->categoria, (int) $movido->animal_id).' já foi movido de novo.'];
+        }
+
+        $origemArquivada = collect($linhas)->pluck('piquete_origem_id')->filter()->map(fn ($id) => (int) $id)
+            ->unique()->sort()->first(fn ($id) => array_key_exists($id, $arquivados));
+        if ($origemArquivada !== null) {
+            $nome = $arquivados[$origemArquivada];
+
+            return [false, "Este movimento não se desfaz: o {$nome} está arquivado. Reative o {$nome} para desfazer."];
         }
 
         return [true, null];

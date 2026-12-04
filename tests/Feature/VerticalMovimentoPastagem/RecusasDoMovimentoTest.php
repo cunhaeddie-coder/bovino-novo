@@ -93,6 +93,36 @@ class RecusasDoMovimentoTest extends TestCase
         $this->assertSame([['piquete_id' => $baixada, 'nome' => 'Baixada']], $r->json('movimento.reabertos'));
     }
 
+    public function test_destinos_vazios_recusa(): void
+    {
+        [$lote, $ids] = $this->loteCom(3, 'Garrotes');
+
+        $this->assertRecusa($this->mover($this->selecaoLote($lote), []), 'Escolha o piquete para onde levar o gado.');
+        $this->nadaMudou($ids);
+    }
+
+    public function test_categoria_fora_da_lista_com_quantidade_recusa_com_a_frase_da_quantidade(): void
+    {
+        [$lote, $ids] = $this->loteCom(3, 'Garrotes');
+        $acude = $this->piquete('Açude', 30);
+
+        $r = $this->mover($this->selecaoLote($lote), [['piquete_id' => $acude, 'categoria' => 'touro', 'quantidade' => 1]]);
+
+        $this->assertRecusa($r, 'Informe quantos animais vão para o Açude.');
+        $this->nadaMudou($ids);
+    }
+
+    public function test_lote_de_um_animal_com_quantidade_dois_recusa_no_singular(): void
+    {
+        [$lote, $ids] = $this->loteCom(1, 'Solitário');
+        $acude = $this->piquete('Açude', 30);
+
+        $r = $this->mover($this->selecaoLote($lote), [['piquete_id' => $acude, 'quantidade' => 2]]);
+
+        $this->assertRecusa($r, 'Só há 1 animal no lote.');
+        $this->nadaMudou($ids);
+    }
+
     public function test_quantidade_maior_que_a_do_lote_recusa(): void
     {
         [$lote, $ids] = $this->loteCom(5, 'Garrotes');
