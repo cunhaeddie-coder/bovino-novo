@@ -1,0 +1,152 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Animal;
+use App\Models\AnimalCadastroHistorico;
+use App\Models\ConfirmacaoPrenhez;
+use App\Models\EtapaProtocolo;
+use App\Models\EventoSaude;
+use App\Models\Insumo;
+use App\Models\MarcacaoCio;
+use App\Models\Usuario;
+use App\Support\ResumoDoAnimal;
+use DomainException;
+
+/**
+ * DAc7 (B10): a ficha do animal, com os dados e o histórico (cio, montou,
+ * prenhez, protocolo, saúde, cadastro) do mais novo ao mais antigo. Leitura
+ * pura, sem escrita. Outra fazenda e animal que não existe dão a mesma resposta.
+ */
+class FichaDoAnimal
+{
+    /** @return array{animal: array, historico: array} */
+    public function de(int $usuarioId, int $fazendaId, int $animalId): array
+    {
+        $usuario = Usuario::findOrFail($usuarioId);
+        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
+            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
+        }
+
+        $animal = Animal::with(['lote:id,nome', 'mae'])->where('fazenda_id', $fazendaId)->where('id', $animalId)->first();
+        if ($animal === null) {
+            throw new DomainException('Animal não encontrado.');
+        }
+
+        $itens = array_merge(
+            $this->cios($animal),
+            $this->montou($animal),
+            $this->prenhezes($animal),
+            $this->protocolos($animal),
+            $this->saude($animal),
+            $this->cadastro($animal),
+        );
+
+        // Do mais novo ao mais antigo: data, depois id da origem.
+        usort($itens, fn ($a, $b) => [$b['data'], $b['_id']] <=> [$a['data'], $a['_id']]);
+        $historico = array_map(function ($i) {
+            unset($i['_id']);
+
+            return $i;
+        }, $itens);
+
+        return [
+            'animal' => [
+                'id' => $animal->id,
+                'nome' => $animal->nome,
+                'sexo' => $animal->sexo,
+                'categoria' => $animal->categoria,
+                'raca' => $animal->raca,
+                'status' => $animal->status,
+                'tipo_origem' => $animal->tipo_origem,
+                'custo_aquisicao' => $animal->custo_aquisicao,
+                'lote' => $animal->lote ? ['id' => $animal->lote->id, 'nome' => $animal->lote->nome] : null,
+                'mae' => $animal->mae ? ResumoDoAnimal::de($animal->mae) : null,
+                'funcao_reprodutiva' => $animal->funcao_reprodutiva,
+                'data_saida' => $animal->data_saida?->format('Y-m-d'),
+            ],
+            'historico' => array_values($historico),
+        ];
+    }
+
+    private function cios(Animal $animal): array
+    {
+        return MarcacaoCio::with('rufiao')->where('fazenda_id', $animal->fazenda_id)->where('vaca_id', $animal->id)->get()
+            ->map(fn (MarcacaoCio $m) => [
+                'data' => $m->data_marcacao->format('Y-m-d'), '_id' => $m->id, 'tipo' => 'cio',
+                'marcacao_id' => $m->id, 'quem_montou' => $m->rufiao ? ResumoDoAnimal::de($m->rufiao) : null,
+            ])->all();
+    }
+
+    private function montou(Animal $animal): array
+    {
+        return MarcacaoCio::with('vaca')->where('fazenda_id', $animal->fazenda_id)->where('rufiao_id', $animal->id)->get()
+            ->map(fn (MarcacaoCio $m) => [
+                'data' => $m->data_marcacao->format('Y-m-d'), '_id' => $m->id, 'tipo' => 'montou',
+                'marcacao_id' => $m->id, 'vaca' => $m->vaca ? ResumoDoAnimal::de($m->vaca) : null,
+            ])->all();
+    }
+
+    private function prenhezes(Animal $animal): array
+    {
+        return ConfirmacaoPrenhez::where('fazenda_id', $animal->fazenda_id)->where('vaca_id', $animal->id)->get()
+            ->map(fn (ConfirmacaoPrenhez $c) => [
+                'data' => $c->data_confirmacao->format('Y-m-d'), '_id' => $c->id, 'tipo' => 'prenhez',
+                'confirmacao_id' => $c->id, 'resultado' => $c->resultado, 'tipo_exame' => $c->tipo_exame,
+                'data_parto_estimada' => $c->data_parto_estimada?->format('Y-m-d'),
+                'base_parto' => $c->base_parto,
+                'data_base_parto' => $c->data_base_parto?->format('Y-m-d'),
+            ])->all();
+    }
+
+    /** Cada etapa cumprida de um protocolo que inclui o animal. */
+    private function protocolos(Animal $animal): array
+    {
+        return EtapaProtocolo::with('protocoloReprodutivo')
+            ->where('fazenda_id', $animal->fazenda_id)->whereNotNull('data_realizada')->get()
+            ->filter(fn (EtapaProtocolo $e) => in_array($animal->id, $e->protocoloReprodutivo->animal_ids ?? [], true))
+            ->map(fn (EtapaProtocolo $e) => [
+                'data' => $e->data_realizada->format('Y-m-d'), '_id' => $e->id, 'tipo' => 'protocolo',
+                'protocolo_id' => $e->protocolo_reprodutivo_id, 'etapa' => $e->tipo,
+            ])->values()->all();
+    }
+
+    private function saude(Animal $animal): array
+    {
+        $eventos = EventoSaude::with('consumoInsumo')->where('fazenda_id', $animal->fazenda_id)->get()
+            ->filter(fn (EventoSaude $e) => in_array($animal->id, $e->animal_ids ?? [], true));
+        $insumos = Insumo::whereIn('id', $eventos->pluck('consumoInsumo.insumo_id')->filter()->unique())->get()->keyBy('id');
+
+        return $eventos->map(function (EventoSaude $e) use ($insumos) {
+            $insumo = $insumos->get($e->consumoInsumo?->insumo_id);
+
+            return [
+                'data' => $e->data_aplicacao->format('Y-m-d'), '_id' => $e->id, 'tipo' => 'saude',
+                'evento_saude_id' => $e->id, 'descricao' => $e->descricao,
+                'insumo' => $insumo ? ['nome' => $insumo->nome, 'unidade' => $insumo->unidade] : null,
+                'quantidade' => $e->consumoInsumo?->quantidade,
+                'animais' => count($e->animal_ids ?? []),
+            ];
+        })->values()->all();
+    }
+
+    /** A trilha do cadastro (sexo, categoria, raça, nome, marca de reprodução); a data é a do registro. */
+    private function cadastro(Animal $animal): array
+    {
+        return AnimalCadastroHistorico::with('usuario:id,nome')->where('fazenda_id', $animal->fazenda_id)->get()
+            ->flatMap(function (AnimalCadastroHistorico $h) use ($animal) {
+                $linhas = [];
+                foreach ($h->alteracoes ?? [] as $alteracao) {
+                    if (($alteracao['animal_id'] ?? null) === $animal->id) {
+                        $linhas[] = [
+                            'data' => $h->created_at->format('Y-m-d'), '_id' => $h->id, 'tipo' => 'cadastro',
+                            'antes' => $alteracao['antes'] ?? [], 'depois' => $alteracao['depois'] ?? [],
+                            'por' => $h->usuario?->nome,
+                        ];
+                    }
+                }
+
+                return $linhas;
+            })->values()->all();
+    }
+}

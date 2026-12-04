@@ -61,7 +61,7 @@ class CompraInsumoIsolamentoTest extends TestCase
 
     private function item(string $nome, float $quantidade, float $valorUnitario): array
     {
-        return ['insumo_novo' => ['nome' => $nome], 'quantidade' => $quantidade, 'valor_unitario' => $valorUnitario];
+        return ['insumo_novo' => ['nome' => $nome, 'unidade' => 'saco'], 'quantidade' => $quantidade, 'valor_unitario' => $valorUnitario];
     }
 
     public function test_usuario_da_fazenda_a_nao_registra_compra_de_insumo_na_fazenda_b(): void

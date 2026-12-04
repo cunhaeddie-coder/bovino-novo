@@ -7,6 +7,8 @@ use App\Http\Controllers\Controller;
 use App\Models\CompraInsumo;
 use App\Models\Usuario;
 use App\Services\CompraInsumoService;
+use App\Services\DesfazerCompraInsumoService;
+use App\Services\EstoqueDoInsumo;
 use DomainException;
 use Illuminate\Http\Request;
 
@@ -19,8 +21,13 @@ class CompraInsumoController extends Controller
 {
     use ConfereFornecedorDaRota;
 
-    public function __construct(private readonly CompraInsumoService $comprasInsumo) {}
+    public function __construct(
+        private readonly CompraInsumoService $comprasInsumo,
+        private readonly DesfazerCompraInsumoService $desfazedor,
+        private readonly EstoqueDoInsumo $estoque,
+    ) {}
 
+    // DAc4: cada compra com o fornecedor, os itens (com a unidade) e o desfazer.
     public function index(Request $request)
     {
         $dados = $request->validate(['fazenda_id' => ['required', 'integer']]);
@@ -30,7 +37,25 @@ class CompraInsumoController extends Controller
             throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$dados['fazenda_id']}.");
         }
 
-        $compras = CompraInsumo::where('fazenda_id', $dados['fazenda_id'])->orderByDesc('data_compra')->get();
+        $compras = CompraInsumo::where('fazenda_id', $dados['fazenda_id'])
+            ->with(['fornecedor:id,nome', 'itens.insumo:id,nome,unidade', 'desfeita.usuario:id,nome'])
+            ->orderByDesc('data_compra')
+            ->orderByDesc('id')
+            ->get()
+            ->map(fn (CompraInsumo $compra) => [
+                'id' => $compra->id,
+                'data_compra' => $compra->data_compra,
+                'valor_total' => $compra->valor_total,
+                'fornecedor' => $compra->fornecedor ? ['id' => $compra->fornecedor->id, 'nome' => $compra->fornecedor->nome] : null,
+                'itens' => $compra->itens->map(fn ($item) => [
+                    'insumo' => ['id' => $item->insumo->id, 'nome' => $item->insumo->nome, 'unidade' => $item->insumo->unidade],
+                    'quantidade' => $item->quantidade,
+                    'valor_unitario' => $item->valor_unitario,
+                ])->values(),
+                'desfeita' => $compra->desfeita
+                    ? ['em' => $compra->desfeita->created_at->format('Y-m-d'), 'por' => $compra->desfeita->usuario?->nome]
+                    : null,
+            ]);
 
         return response()->json(['compras' => $compras]);
     }
@@ -43,6 +68,7 @@ class CompraInsumoController extends Controller
             'itens' => ['required', 'array', 'min:1'],
             'itens.*.insumo_id' => ['nullable', 'integer'],
             'itens.*.insumo_novo.nome' => ['nullable', 'string'],
+            'itens.*.insumo_novo.unidade' => ['nullable', 'string'],
             'itens.*.quantidade' => ['required', 'numeric'],
             'itens.*.valor_unitario' => ['required', 'numeric'],
             'data_compra' => ['required', 'string'],
@@ -60,9 +86,30 @@ class CompraInsumoController extends Controller
             $dados['chave_idempotencia']
         );
 
+        // DAc4: o estoque lido depois do commit (também no reenvio).
+        $estoque = $this->estoque->dosItensDaCompra($resultado['compra']->itens()->orderBy('id')->get());
+
         return response()->json([
             'reenvio_detectado' => $resultado['reenvio_detectado'],
             'compra' => $resultado['compra'],
+            'estoque' => $estoque,
+        ], $resultado['reenvio_detectado'] ? 200 : 201);
+    }
+
+    // DAc4: desfaz a compra inteira (a compra lançada por engano).
+    public function desfazer(Request $request, int $compra)
+    {
+        $dados = $request->validate([
+            'fazenda_id' => ['required', 'integer'],
+            'chave_idempotencia' => ['required', 'string'],
+        ]);
+
+        $resultado = $this->desfazedor->desfazer($request->user()->id, (int) $dados['fazenda_id'], $compra, $dados['chave_idempotencia']);
+
+        return response()->json([
+            'reenvio_detectado' => $resultado['reenvio_detectado'],
+            'compra_insumo_desfeita' => $resultado['desfeita'],
+            'estoque' => $this->estoque->dosItensDaCompra($resultado['compra']->itens()->orderBy('id')->get()),
         ], $resultado['reenvio_detectado'] ? 200 : 201);
     }
 }

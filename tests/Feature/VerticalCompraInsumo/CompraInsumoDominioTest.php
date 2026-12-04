@@ -53,8 +53,8 @@ class CompraInsumoDominioTest extends TestCase
             $this->fazenda,
             $this->marilia,
             [
-                ['insumo_novo' => ['nome' => 'Sal Branco 25kg'], 'quantidade' => 80, 'valor_unitario' => 17.99],
-                ['insumo_novo' => ['nome' => 'Fosbovi Advance 25kg'], 'quantidade' => 10, 'valor_unitario' => 220.00],
+                ['insumo_novo' => ['nome' => 'Sal Branco 25kg', 'unidade' => 'saco'], 'quantidade' => 80, 'valor_unitario' => 17.99],
+                ['insumo_novo' => ['nome' => 'Fosbovi Advance 25kg', 'unidade' => 'frasco'], 'quantidade' => 10, 'valor_unitario' => 220.00],
             ],
             '2026-01-20',
             'compra-jose-insumo-2026-01-20'
@@ -94,7 +94,7 @@ class CompraInsumoDominioTest extends TestCase
             $this->jose,
             $this->fazenda,
             $this->marilia,
-            [['insumo_novo' => ['nome' => 'Sal Branco 25kg'], 'quantidade' => 80, 'valor_unitario' => 17.99]],
+            [['insumo_novo' => ['nome' => 'Sal Branco 25kg', 'unidade' => 'dose'], 'quantidade' => 80, 'valor_unitario' => 17.99]],
             '2026-01-20',
             'compra-jose-insumo-2026-01-20'
         );
@@ -110,7 +110,7 @@ class CompraInsumoDominioTest extends TestCase
             $this->jose,
             $this->fazenda,
             $this->marilia,
-            [['insumo_novo' => ['nome' => 'Sal Branco 25kg'], 'quantidade' => 80, 'valor_unitario' => 17.99]],
+            [['insumo_novo' => ['nome' => 'Sal Branco 25kg', 'unidade' => 'kg'], 'quantidade' => 80, 'valor_unitario' => 17.99]],
             '2026-01-20',
             'compra-1'
         );
@@ -142,7 +142,7 @@ class CompraInsumoDominioTest extends TestCase
                 $mariazinha,
                 $this->fazenda,
                 $this->marilia,
-                [['insumo_novo' => ['nome' => 'Sal'], 'quantidade' => 1, 'valor_unitario' => 10]],
+                [['insumo_novo' => ['nome' => 'Sal', 'unidade' => 'litro'], 'quantidade' => 1, 'valor_unitario' => 10]],
                 '2026-01-01',
                 'ataque-mariazinha'
             ),

@@ -39,7 +39,7 @@ class SexoNaReproducaoTest extends TestCase
 
     private function animal(string $sexo): int
     {
-        return Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 1000, 'status' => 'ativo', 'sexo' => $sexo])->id;
+        return Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 1000, 'status' => 'ativo', 'sexo' => $sexo, 'categoria' => $sexo === 'macho' ? 'reprodutor' : 'adulto'])->id;
     }
 
     private function semEfeito(callable $acao, string $mensagem): void
@@ -85,13 +85,13 @@ class SexoNaReproducaoTest extends TestCase
 
     public function test_prenhez_aceita_femea(): void
     {
-        $r = app(ConfirmacaoPrenhezService::class)->registrar($this->jose, $this->fazenda, $this->animal('femea'), 'positivo', 'palpacao', '2026-04-10', 'p-ok');
+        $r = app(ConfirmacaoPrenhezService::class)->registrar($this->jose, $this->fazenda, $this->animal('femea'), 'positivo', 'toque', '2026-04-10', 'p-ok');
         $this->assertFalse($r['reenvio_detectado']);
     }
 
     public function test_prenhez_recusa_macho(): void
     {
-        $this->semEfeito(fn () => app(ConfirmacaoPrenhezService::class)->registrar($this->jose, $this->fazenda, $this->animal('macho'), 'positivo', 'palpacao', '2026-04-11', 'p-1'), 'não é fêmea');
+        $this->semEfeito(fn () => app(ConfirmacaoPrenhezService::class)->registrar($this->jose, $this->fazenda, $this->animal('macho'), 'positivo', 'toque', '2026-04-11', 'p-1'), 'não é fêmea');
     }
 
     public function test_prenhez_recusa_a_sexar_pedindo_o_sexo(): void

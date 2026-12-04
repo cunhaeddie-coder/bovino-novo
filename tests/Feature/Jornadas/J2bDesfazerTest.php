@@ -17,6 +17,15 @@ use Tests\TestCase;
  * O elenco: Helena Prado (produtora), "Fazenda Santa Aurora" (GO); fornecedores "Pecuária
  * Horizonte" (com compra) e "Insumos do Vale" (sem nada). Seis animais com custos todos
  * diferentes: 1.850,00 · 3.420,00 · 2.710,00 · 990,00 · 2.265,00 · 4.130,00.
+ *
+ * O desfazer dos acertos (DAc10), passo -> o que a asserção prova:
+ *
+ * | Achado | Passo | O que prova |
+ * |---|---|---|
+ * | B6 | 2b.7a | vermífugo: 10 a R$ 42,00 e 10 a R$ 45,00, 4 usados (saldo 16); desfazer a segunda: saldo 6, preço de volta a 42,00, +1 desfeita, +1 obrigação, +1 forma, eventos `forma_pagamento_liquidada` e `compra_insumo_desfeita`; compra original igual; reenvio sem efeito; desfazer a primeira (6 < 10) e a segunda com outra chave recusados sem rastro |
+ * | B10 | 2b.7b | boi marcado rufião, usado num cio, marca tirada (`funcao_reprodutiva_tirada`); cio novo recusado; cio antigo fica na ficha da vaca; garrote rufião trocado para touro com as duas marcas na trilha |
+ * | P10 (a) | 2b.7c | prenhez de vaca sem cio nem inseminação: parto previsto e `base_parto` nulos |
+ * | B6, B13 | 2b.8 | Carteira com as saídas de R$ 420,00 e R$ 450,00 e a volta de R$ 450,00 (saldo -9.685,00); pagos e recebidos só com as versões atuais, a compra desfeita e a volta; recebido - pago = saldo |
  */
 class J2bDesfazerTest extends TestCase
 {
@@ -169,15 +178,123 @@ class J2bDesfazerTest extends TestCase
         // O lote desfeito não ganha o animal de volta nem fica com histórico novo.
         $this->assertSame(3, DB::table('lote_historico')->where('lote_id', $lote)->count());
 
-        // ---- 2b.8 a Carteira, depois do worker: só a diferença de cada correção ----------------
+        // ---- 2b.7a desfazer a compra de insumo: um vermífugo comprado duas vezes por engano ------
+        $compraInsumo = fn (string $data, string $chave, array $item) => $this->acao('/api/compras-insumo', [
+            'fornecedor_id' => $horizonte, 'data_compra' => $data, 'chave_idempotencia' => $chave, 'itens' => [$item],
+        ]);
+        $linhasCompraInsumo = fn (int $insumos) => array_filter(['compra_insumo_itens' => 1, 'compras_insumo' => 1, 'formas_pagamento' => 1, 'insumos' => $insumos, 'obrigacoes_financeiras' => 1]);
+        $eventosCompraInsumo = ['forma_pagamento_liquidada', 'compra_insumo_concluida'];
+        Efeitos::de(fn () => $compraInsumo('2026-06-10 09:00:00', 'verm-1', ['insumo_novo' => ['nome' => 'Vermífugo Ivermax', 'unidade' => 'frasco'], 'quantidade' => 10, 'valor_unitario' => 42])->assertCreated())
+            ->exatamente($linhasCompraInsumo(1), $eventosCompraInsumo, '2b.7a primeira compra do vermífugo');
+        $vermifugo = (int) DB::table('insumos')->where('nome', 'Vermífugo Ivermax')->value('id');
+        Efeitos::de(fn () => $compraInsumo('2026-06-11 09:00:00', 'verm-2', ['insumo_id' => $vermifugo, 'quantidade' => 10, 'valor_unitario' => 45])->assertCreated())
+            ->exatamente($linhasCompraInsumo(0), $eventosCompraInsumo, '2b.7a segunda compra do vermífugo');
+        $compra1 = (int) DB::table('compras_insumo')->orderBy('id')->value('id');
+        $compra2 = (int) DB::table('compras_insumo')->orderByDesc('id')->value('id');
+        $this->assertEquals(45, DB::table('insumos')->where('id', $vermifugo)->value('valor_referencia'));
+        // 4 frascos usados num evento de saúde: o saldo é 16.
+        Efeitos::de(fn () => $this->acao('/api/eventos-saude', [
+            'animal_ids' => [$a[1], $a[3], $a[4], $a[5]], 'insumo_id' => $vermifugo, 'quantidade' => 4,
+            'descricao' => 'Vermifugação do lote Recria', 'data_aplicacao' => '2026-06-12 08:00:00', 'chave_idempotencia' => 'verm-uso',
+        ])->assertCreated())
+            ->exatamente(['consumos_insumo' => 1, 'eventos_saude' => 1], ['consumo_insumo_registrado', 'evento_saude_registrado'], '2b.7a usar o vermífugo');
+        $estoque = $this->ler("/api/insumos/{$vermifugo}")->assertOk()->json();
+        $this->assertSame(['uso', 'compra', 'compra'], array_column($estoque['movimentos'], 'tipo'));
+        $this->assertSame('16.00', $estoque['soma_dos_movimentos']);
+        $compraAntes = (array) DB::table('compras_insumo')->where('id', $compra2)->first();
+
+        // Desfazer a segunda compra: sai 10 do estoque (saldo 6), o preço volta a 42,00 e o valor volta em dinheiro.
+        Efeitos::de(fn () => $this->acao("/api/compras-insumo/{$compra2}/desfazer", ['chave_idempotencia' => 'verm-desfaz'])->assertCreated()->assertJsonPath('reenvio_detectado', false))
+            ->exatamente(['compras_insumo_desfeitas' => 1, 'formas_pagamento' => 1, 'obrigacoes_financeiras' => 1], ['forma_pagamento_liquidada', 'compra_insumo_desfeita'], '2b.7a desfazer a segunda compra');
+        $this->assertEquals(6, DB::table('insumos')->where('id', $vermifugo)->value('quantidade'));
+        $this->assertEquals(42, DB::table('insumos')->where('id', $vermifugo)->value('valor_referencia'));
+        $this->assertSame($compraAntes, (array) DB::table('compras_insumo')->where('id', $compra2)->first(), 'a compra original não muda');
+        $this->assertEquals(450, DB::table('obrigacoes_financeiras')->where('compra_insumo_desfeita_id', DB::table('compras_insumo_desfeitas')->value('id'))->value('valor'));
+        $estoque = $this->ler("/api/insumos/{$vermifugo}")->assertOk()->json();
+        $this->assertSame(['compra_desfeita', 'uso', 'compra', 'compra'], array_column($estoque['movimentos'], 'tipo'));
+        $this->assertSame('6.00', $estoque['soma_dos_movimentos']);
+        // O mesmo pedido de novo: reenvio, nada novo.
+        Efeitos::de(fn () => $this->acao("/api/compras-insumo/{$compra2}/desfazer", ['chave_idempotencia' => 'verm-desfaz'])->assertOk()->assertJsonPath('reenvio_detectado', true))
+            ->nadaNovo('2b.7a reenvio do desfazer');
+        // Recusas sem rastro: a primeira (6 no estoque, a compra trouxe 10) e a segunda com outra chave (já foi desfeita).
+        Efeitos::de(fn () => $this->acao("/api/compras-insumo/{$compra1}/desfazer", ['chave_idempotencia' => 'verm-desfaz-1'])->assertStatus(422))
+            ->nadaNovo('2b.7a desfazer a primeira sem estoque');
+        Efeitos::de(fn () => $this->acao("/api/compras-insumo/{$compra2}/desfazer", ['chave_idempotencia' => 'verm-desfaz-outra'])->assertStatus(422))
+            ->nadaNovo('2b.7a desfazer de novo com outra chave');
+
+        // ---- 2b.7b tirar a marca: um boi do rebanho existente (R$ 5.150,00) e uma vaca (R$ 3.980,00) -------
+        Efeitos::de(fn () => $this->acao('/api/patrimonio-inicial', [
+            'data_referencia' => '2026-03-15', 'chave_idempotencia' => 'rebanho-existente',
+            'grupos' => [
+                ['quantidade' => 1, 'sexo' => 'macho', 'categoria' => 'adulto', 'raca' => 'Nelore', 'valor_por_cabeca' => '5150.00'],
+                ['quantidade' => 2, 'sexo' => 'femea', 'categoria' => 'adulto', 'raca' => 'Gir', 'valor_por_cabeca' => '3980.00'],
+            ],
+        ])->assertCreated())
+            ->exatamente(['animais' => 3, 'entrada_patrimonio_inicial_animais' => 3, 'entradas_patrimonio_inicial' => 1], ['patrimonio_inicial_registrado'], '2b.7b o rebanho existente');
+        $boi = (int) DB::table('animais')->where('custo_aquisicao', '5150.00')->value('id');
+        [$vaca, $vacaSemCobertura] = DB::table('animais')->where('custo_aquisicao', '3980.00')->orderBy('id')->pluck('id')->all();
+        Efeitos::de(fn () => $this->acao("/api/animais/{$boi}/funcao-reprodutiva", ['funcao' => 'rufiao', 'chave_idempotencia' => 'marca-boi'])->assertOk())
+            ->exatamente(['animal_cadastro_historico' => 1], ['funcao_reprodutiva_marcada'], '2b.7b marcar o boi rufião');
+        Efeitos::de(fn () => $this->acao('/api/marcacoes-cio', [
+            'vaca_id' => $vaca, 'rufiao_id' => $boi, 'data_marcacao' => '2026-06-20 06:00:00', 'chave_idempotencia' => 'cio-boi',
+        ])->assertCreated())->exatamente(['marcacoes_cio' => 1], ['marcacao_cio_registrada'], '2b.7b o cio com o boi marcado');
+        Efeitos::de(fn () => $this->acao("/api/animais/{$boi}/funcao-reprodutiva", ['funcao' => null, 'chave_idempotencia' => 'tira-boi'])->assertOk()->assertJsonPath('reenvio_detectado', false))
+            ->exatamente(['animal_cadastro_historico' => 1], ['funcao_reprodutiva_tirada'], '2b.7b tirar a marca do boi');
+        $this->assertNull(DB::table('animais')->where('id', $boi)->value('funcao_reprodutiva'));
+        Efeitos::de(fn () => $this->acao("/api/animais/{$boi}/funcao-reprodutiva", ['funcao' => null, 'chave_idempotencia' => 'tira-boi'])->assertOk()->assertJsonPath('reenvio_detectado', true))
+            ->nadaNovo('2b.7b reenvio de tirar a marca');
+        Efeitos::de(fn () => $this->acao('/api/marcacoes-cio', [
+            'vaca_id' => $vaca, 'rufiao_id' => $boi, 'data_marcacao' => '2026-06-25 06:00:00', 'chave_idempotencia' => 'cio-boi-sem-marca',
+        ])->assertStatus(422))->nadaNovo('2b.7b cio novo com o boi sem a marca');
+        // O cio antigo continua na ficha da vaca, com o boi; a ficha do boi guarda a marca e a retirada.
+        $fichaVaca = $this->ler("/api/animais/{$vaca}")->assertOk()->json();
+        $this->assertSame(['cio'], array_column($fichaVaca['historico'], 'tipo'));
+        $this->assertSame($boi, $fichaVaca['historico'][0]['quem_montou']['id']);
+        $fichaBoi = $this->ler("/api/animais/{$boi}")->assertOk()->json();
+        $this->assertNull($fichaBoi['animal']['funcao_reprodutiva']);
+        $this->assertSame(['cadastro', 'cadastro', 'montou'], array_column($fichaBoi['historico'], 'tipo'));
+        $this->assertSame(['funcao_reprodutiva' => 'rufiao'], $fichaBoi['historico'][0]['antes']);
+        $this->assertSame(['funcao_reprodutiva' => null], $fichaBoi['historico'][0]['depois']);
+        // Um garrote marcado futuro rufião e trocado para futuro touro: a trilha guarda as duas marcas.
+        Efeitos::de(fn () => $this->acao("/api/animais/{$a[4]}/funcao-reprodutiva", ['funcao' => 'rufiao', 'chave_idempotencia' => 'garrote-rufiao'])->assertOk())
+            ->exatamente(['animal_cadastro_historico' => 1], ['funcao_reprodutiva_marcada'], '2b.7b garrote futuro rufião');
+        Efeitos::de(fn () => $this->acao("/api/animais/{$a[4]}/funcao-reprodutiva", ['funcao' => 'touro', 'chave_idempotencia' => 'garrote-touro'])->assertOk())
+            ->exatamente(['animal_cadastro_historico' => 1], ['funcao_reprodutiva_marcada'], '2b.7b garrote trocado para futuro touro');
+        $trilha = array_values(array_filter($this->ler("/api/animais/{$a[4]}")->json('historico'), fn ($i) => $i['tipo'] === 'cadastro'));
+        $this->assertSame([['funcao_reprodutiva' => 'touro'], ['funcao_reprodutiva' => 'rufiao']], array_column($trilha, 'depois'));
+        $this->assertSame([['funcao_reprodutiva' => 'rufiao'], ['funcao_reprodutiva' => null]], array_column($trilha, 'antes'));
+
+        // ---- 2b.7c prenhez sem cobertura registrada (P10 a): sem cio nem inseminação, sem parto previsto ----
+        Efeitos::de(fn () => $this->acao('/api/confirmacoes-prenhez', [
+            'vaca_id' => $vacaSemCobertura, 'resultado' => 'positivo', 'tipo_exame' => 'toque', 'data_confirmacao' => '2026-07-02 09:00:00', 'chave_idempotencia' => 'prenhez-sem-cobertura',
+        ])->assertCreated())->exatamente(['confirmacoes_prenhez' => 1], ['confirmacao_prenhez_registrada'], '2b.7c prenhez sem cobertura');
+        $semCobertura = DB::table('confirmacoes_prenhez')->where('vaca_id', $vacaSemCobertura)->first();
+        $this->assertNull($semCobertura->data_parto_estimada);
+        $this->assertNull($semCobertura->base_parto);
+        $this->assertNull($semCobertura->data_base_parto);
+        $this->assertNull($this->ler("/api/animais/{$vacaSemCobertura}")->json('historico.0.data_parto_estimada'));
+
+        // ---- 2b.8 a Carteira, depois do worker: as correções e as duas compras do vermífugo ------
         Efeitos::de(fn () => $this->processarEventos())
-            ->exatamente(['lancamentos' => 2], [], '2b.8 o worker leva as diferenças das correções');
+            ->exatamente(['lancamentos' => 5], [], '2b.8 o worker leva as diferenças das correções e o vermífugo');
         $lanc = DB::table('lancamentos')->orderBy('id')->get();
-        // Compra 15.365,00 (saída); vendas 7.000,00 e 4.600,00 (entradas); correções: -3.400,00 e -2.100,00.
-        $this->assertSame(['saida', 'entrada', 'entrada', 'saida', 'saida'], $lanc->pluck('tipo')->all());
-        $this->assertSame(['15365.00', '7000.00', '4600.00', '3400.00', '2100.00'], $lanc->pluck('valor')->map(fn ($v) => $this->d($v))->all());
+        // Compra 15.365,00 (saída); vendas 7.000,00 e 4.600,00 (entradas); correções: -3.400,00 e -2.100,00;
+        // vermífugo: saídas de 420,00 e 450,00 e, de volta, a entrada de 450,00.
+        $this->assertSame(['saida', 'entrada', 'entrada', 'saida', 'saida', 'saida', 'saida', 'entrada'], $lanc->pluck('tipo')->all());
+        $this->assertSame(['15365.00', '7000.00', '4600.00', '3400.00', '2100.00', '420.00', '450.00', '450.00'], $lanc->pluck('valor')->map(fn ($v) => $this->d($v))->all());
         $saldo = $lanc->sum(fn ($l) => $l->tipo === 'entrada' ? (float) $l->valor : -(float) $l->valor);
-        $this->assertSame('-9265.00', $this->d($saldo), 'a Carteira vale 3.600,00 + 2.500,00 - 15.365,00');
+        $this->assertSame('-9685.00', $this->d($saldo), 'a Carteira vale 3.600,00 + 2.500,00 + 450,00 - 15.365,00 - 420,00 - 450,00');
+        // B13: pagos e recebidos só com as versões atuais das vendas corrigidas, a compra desfeita e a volta.
+        $pagos = $this->ler('/api/pagos-e-recebidos')->assertOk()->json();
+        $porOrigem = collect($pagos['itens'])->groupBy(fn ($i) => $i['direcao'].':'.$i['origem']['tipo']);
+        $this->assertSame(['pago:compra' => 1, 'pago:compra_insumo' => 2, 'recebido:compra_insumo_desfeita' => 1, 'recebido:venda' => 2], $porOrigem->map->count()->sortKeys()->all());
+        $this->assertSame([true, true], $porOrigem['recebido:venda']->pluck('origem.corrigida')->all());
+        $this->assertSame(['2500.00', '3600.00'], $porOrigem['recebido:venda']->pluck('valor')->sort()->values()->all(), 'só as versões atuais');
+        $this->assertSame([false, true], $porOrigem['pago:compra_insumo']->sortBy('valor')->pluck('origem.desfeita')->all(), 'a compra de R$ 450,00 está desfeita');
+        $this->assertSame('450.00', $porOrigem['recebido:compra_insumo_desfeita'][0]['valor']);
+        $this->assertSame('16235.00', $pagos['total_pago'], '15.365,00 + 420,00 + 450,00');
+        $this->assertSame('6550.00', $pagos['total_recebido'], '3.600,00 + 2.500,00 + 450,00');
+        $this->assertSame($this->d($saldo), $this->d((float) $pagos['total_recebido'] - (float) $pagos['total_pago']), 'igual ao saldo da Carteira');
         $this->assertSame(0, DB::table('eventos_dominio')->where('status_consequencia', '!=', 'concluido')->count());
         Efeitos::de(fn () => $this->processarEventos())->nadaNovo('2b.8 o worker de novo');
     }

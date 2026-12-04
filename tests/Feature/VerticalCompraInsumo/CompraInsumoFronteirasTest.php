@@ -51,7 +51,7 @@ class CompraInsumoFronteirasTest extends TestCase
         $this->assertThrows(
             fn () => $this->compras->registrar(
                 $this->jose, $this->fazenda, 999999,
-                [['insumo_novo' => ['nome' => 'Sal'], 'quantidade' => 10, 'valor_unitario' => 17.99]],
+                [['insumo_novo' => ['nome' => 'Sal', 'unidade' => 'saco'], 'quantidade' => 10, 'valor_unitario' => 17.99]],
                 '2026-01-01', 'compra-fornecedor-invalido'
             ),
             DomainException::class
@@ -109,8 +109,8 @@ class CompraInsumoFronteirasTest extends TestCase
             fn () => $this->compras->registrar(
                 $this->jose, $this->fazenda, $this->marilia,
                 [
-                    ['insumo_novo' => ['nome' => 'Sal Branco 25kg'], 'quantidade' => 80, 'valor_unitario' => 17.99],
-                    ['insumo_novo' => ['nome' => 'Fosbovi Advance 25kg'], 'quantidade' => 10, 'valor_unitario' => 220.00],
+                    ['insumo_novo' => ['nome' => 'Sal Branco 25kg', 'unidade' => 'frasco'], 'quantidade' => 80, 'valor_unitario' => 17.99],
+                    ['insumo_novo' => ['nome' => 'Fosbovi Advance 25kg', 'unidade' => 'dose'], 'quantidade' => 10, 'valor_unitario' => 220.00],
                 ],
                 '2026-01-01', 'compra-nome-existente'
             ),
@@ -148,8 +148,8 @@ class CompraInsumoFronteirasTest extends TestCase
             fn () => $this->compras->registrar(
                 $this->jose, $this->fazenda, $this->marilia,
                 [
-                    ['insumo_novo' => ['nome' => 'Sal Branco 25kg'], 'quantidade' => 80, 'valor_unitario' => 17.99],
-                    ['insumo_novo' => ['nome' => 'Fosbovi Advance 25kg'], 'quantidade' => NAN, 'valor_unitario' => 220.00],
+                    ['insumo_novo' => ['nome' => 'Sal Branco 25kg', 'unidade' => 'kg'], 'quantidade' => 80, 'valor_unitario' => 17.99],
+                    ['insumo_novo' => ['nome' => 'Fosbovi Advance 25kg', 'unidade' => 'litro'], 'quantidade' => NAN, 'valor_unitario' => 220.00],
                 ],
                 '2026-01-01', 'compra-rollback'
             ),
@@ -190,8 +190,8 @@ class CompraInsumoFronteirasTest extends TestCase
         $resultado = $this->compras->registrar(
             $this->jose, $this->fazenda, $this->marilia,
             [
-                ['insumo_novo' => ['nome' => 'Sal Branco 25kg'], 'quantidade' => 80, 'valor_unitario' => 17.99],
-                ['insumo_novo' => ['nome' => 'Fosbovi Advance 25kg'], 'quantidade' => 10, 'valor_unitario' => 220.00],
+                ['insumo_novo' => ['nome' => 'Sal Branco 25kg', 'unidade' => 'unidade'], 'quantidade' => 80, 'valor_unitario' => 17.99],
+                ['insumo_novo' => ['nome' => 'Fosbovi Advance 25kg', 'unidade' => 'ml'], 'quantidade' => 10, 'valor_unitario' => 220.00],
             ],
             '2026-01-01', 'compra-integridade'
         );

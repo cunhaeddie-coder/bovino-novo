@@ -44,8 +44,8 @@ class CicloIntegradoTest extends TestCase
         $resultado1 = $compras->registrar(
             $jose, $fazenda, $fornecedor,
             [
-                ['insumo_novo' => ['nome' => 'Sal Branco 25kg'], 'quantidade' => 80, 'valor_unitario' => 17.99],
-                ['insumo_novo' => ['nome' => 'Fosbovi Advance 25kg'], 'quantidade' => 10, 'valor_unitario' => 220.00],
+                ['insumo_novo' => ['nome' => 'Sal Branco 25kg', 'unidade' => 'saco'], 'quantidade' => 80, 'valor_unitario' => 17.99],
+                ['insumo_novo' => ['nome' => 'Fosbovi Advance 25kg', 'unidade' => 'frasco'], 'quantidade' => 10, 'valor_unitario' => 220.00],
             ],
             '2026-01-20', 'compra-insumo-1'
         );
@@ -65,7 +65,7 @@ class CicloIntegradoTest extends TestCase
             $jose, $fazenda, $fornecedor,
             [
                 ['insumo_id' => $sal->id, 'quantidade' => 95, 'valor_unitario' => 18.00],
-                ['insumo_novo' => ['nome' => 'Vermífugo Dose Única'], 'quantidade' => 20, 'valor_unitario' => 32.00],
+                ['insumo_novo' => ['nome' => 'Vermífugo Dose Única', 'unidade' => 'dose'], 'quantidade' => 20, 'valor_unitario' => 32.00],
             ],
             '2026-03-05', 'compra-insumo-2'
         );

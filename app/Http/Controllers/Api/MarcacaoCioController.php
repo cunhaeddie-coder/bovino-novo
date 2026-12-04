@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Animal;
 use App\Models\MarcacaoCio;
 use App\Models\Usuario;
 use App\Services\MarcacaoCioService;
+use App\Support\ResumoDoAnimal;
 use DomainException;
 use Illuminate\Http\Request;
 
@@ -27,6 +29,12 @@ class MarcacaoCioController extends Controller
         }
 
         $marcacoes = MarcacaoCio::where('fazenda_id', $dados['fazenda_id'])->orderByDesc('data_marcacao')->get();
+        $animais = Animal::where('fazenda_id', $dados['fazenda_id'])
+            ->whereIn('id', $marcacoes->pluck('vaca_id')->merge($marcacoes->pluck('rufiao_id'))->unique())->get()->keyBy('id');
+        $marcacoes = $marcacoes->map(fn (MarcacaoCio $m) => array_merge($m->toArray(), [
+            'vaca' => ResumoDoAnimal::de($animais[$m->vaca_id]),
+            'quem_montou' => ResumoDoAnimal::de($animais[$m->rufiao_id]),
+        ]));
 
         return response()->json(['marcacoes' => $marcacoes]);
     }

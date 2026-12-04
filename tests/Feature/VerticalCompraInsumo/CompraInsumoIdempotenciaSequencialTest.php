@@ -53,8 +53,8 @@ class CompraInsumoIdempotenciaSequencialTest extends TestCase
         $r1 = $this->compras->registrar(
             $this->jose, $this->fazenda, $this->marilia,
             [
-                ['insumo_novo' => ['nome' => 'Sal Branco 25kg'], 'quantidade' => 80, 'valor_unitario' => 17.99],
-                ['insumo_novo' => ['nome' => 'Fosbovi Advance 25kg'], 'quantidade' => 10, 'valor_unitario' => 220.00],
+                ['insumo_novo' => ['nome' => 'Sal Branco 25kg', 'unidade' => 'saco'], 'quantidade' => 80, 'valor_unitario' => 17.99],
+                ['insumo_novo' => ['nome' => 'Fosbovi Advance 25kg', 'unidade' => 'frasco'], 'quantidade' => 10, 'valor_unitario' => 220.00],
             ],
             '2026-03-01', 'compra-insumo-x'
         );
@@ -83,17 +83,17 @@ class CompraInsumoIdempotenciaSequencialTest extends TestCase
     {
         $r1 = $this->compras->registrar(
             $this->jose, $this->fazenda, $this->marilia,
-            [['insumo_novo' => ['nome' => 'Sal Branco 25kg'], 'quantidade' => 80, 'valor_unitario' => 17.99]],
+            [['insumo_novo' => ['nome' => 'Sal Branco 25kg', 'unidade' => 'dose'], 'quantidade' => 80, 'valor_unitario' => 17.99]],
             '2026-03-01', 'compra-insumo-x'
         );
         $r2 = $this->compras->registrar(
             $this->jose, $this->fazenda, $this->marilia,
-            [['insumo_novo' => ['nome' => 'Sal Branco 25kg'], 'quantidade' => 80, 'valor_unitario' => 17.99]],
+            [['insumo_novo' => ['nome' => 'Sal Branco 25kg', 'unidade' => 'kg'], 'quantidade' => 80, 'valor_unitario' => 17.99]],
             '2026-03-01', 'compra-insumo-x'
         );
         $r3 = $this->compras->registrar(
             $this->jose, $this->fazenda, $this->marilia,
-            [['insumo_novo' => ['nome' => 'Sal Branco 25kg'], 'quantidade' => 80, 'valor_unitario' => 17.99]],
+            [['insumo_novo' => ['nome' => 'Sal Branco 25kg', 'unidade' => 'litro'], 'quantidade' => 80, 'valor_unitario' => 17.99]],
             '2026-03-01', 'compra-insumo-x'
         );
 

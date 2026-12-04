@@ -64,7 +64,7 @@ class SchemaEstruturalTest extends TestCase
         $vaca = $this->criarAnimal($fazenda->id);
         $confirmacao = ConfirmacaoPrenhez::create([
             'fazenda_id' => $fazenda->id, 'vaca_id' => $vaca->id, 'resultado' => 'positivo',
-            'tipo_exame' => 'ultrassonografia', 'data_confirmacao' => '2026-01-01 08:00:00',
+            'tipo_exame' => 'ultrassom', 'data_confirmacao' => '2026-01-01 08:00:00',
             'data_parto_estimada' => '2026-10-11', 'chave_idempotencia' => 'x',
         ]);
 
@@ -79,7 +79,7 @@ class SchemaEstruturalTest extends TestCase
         $this->assertThrows(
             fn () => ConfirmacaoPrenhez::create([
                 'fazenda_id' => $fazenda->id, 'vaca_id' => $vaca->id, 'resultado' => 'inconclusivo',
-                'tipo_exame' => 'ultrassonografia', 'data_confirmacao' => '2026-01-01 08:00:00',
+                'tipo_exame' => 'ultrassom', 'data_confirmacao' => '2026-01-01 08:00:00',
                 'data_parto_estimada' => null, 'chave_idempotencia' => 'x',
             ]),
             LogicException::class
@@ -94,26 +94,26 @@ class SchemaEstruturalTest extends TestCase
         $this->assertThrows(
             fn () => ConfirmacaoPrenhez::create([
                 'fazenda_id' => $fazenda->id, 'vaca_id' => $vaca->id, 'resultado' => 'negativo',
-                'tipo_exame' => 'ultrassonografia', 'data_confirmacao' => '2026-01-01 08:00:00',
+                'tipo_exame' => 'ultrassom', 'data_confirmacao' => '2026-01-01 08:00:00',
                 'data_parto_estimada' => '2026-10-11', 'chave_idempotencia' => 'x',
             ]),
             LogicException::class
         );
     }
 
-    public function test_resultado_positivo_sem_data_parto_estimada_e_recusado(): void
+    public function test_resultado_positivo_sem_data_parto_estimada_e_aceito_sem_a_data_da_cobertura(): void
     {
+        // P10 (a): o positivo sem cio nem inseminação registrados fica com o parto previsto nulo.
         $fazenda = Fazenda::create(['nome' => 'A']);
         $vaca = $this->criarAnimal($fazenda->id);
 
-        $this->assertThrows(
-            fn () => ConfirmacaoPrenhez::create([
-                'fazenda_id' => $fazenda->id, 'vaca_id' => $vaca->id, 'resultado' => 'positivo',
-                'tipo_exame' => 'ultrassonografia', 'data_confirmacao' => '2026-01-01 08:00:00',
-                'data_parto_estimada' => null, 'chave_idempotencia' => 'x',
-            ]),
-            LogicException::class
-        );
+        $c = ConfirmacaoPrenhez::create([
+            'fazenda_id' => $fazenda->id, 'vaca_id' => $vaca->id, 'resultado' => 'positivo',
+            'tipo_exame' => 'ultrassom', 'data_confirmacao' => '2026-01-01 08:00:00',
+            'data_parto_estimada' => null, 'chave_idempotencia' => 'x',
+        ]);
+
+        $this->assertNull($c->fresh()->data_parto_estimada);
     }
 
     public function test_confirmacao_prenhez_e_unica_por_fazenda_e_chave_idempotencia(): void
@@ -122,14 +122,14 @@ class SchemaEstruturalTest extends TestCase
         $vaca = $this->criarAnimal($fazenda->id);
         ConfirmacaoPrenhez::create([
             'fazenda_id' => $fazenda->id, 'vaca_id' => $vaca->id, 'resultado' => 'negativo',
-            'tipo_exame' => 'ultrassonografia', 'data_confirmacao' => '2026-01-01 08:00:00',
+            'tipo_exame' => 'ultrassom', 'data_confirmacao' => '2026-01-01 08:00:00',
             'data_parto_estimada' => null, 'chave_idempotencia' => 'mesma-chave',
         ]);
 
         $this->assertThrows(
             fn () => ConfirmacaoPrenhez::create([
                 'fazenda_id' => $fazenda->id, 'vaca_id' => $vaca->id, 'resultado' => 'negativo',
-                'tipo_exame' => 'ultrassonografia', 'data_confirmacao' => '2026-02-01 08:00:00',
+                'tipo_exame' => 'ultrassom', 'data_confirmacao' => '2026-02-01 08:00:00',
                 'data_parto_estimada' => null, 'chave_idempotencia' => 'mesma-chave',
             ]),
             QueryException::class

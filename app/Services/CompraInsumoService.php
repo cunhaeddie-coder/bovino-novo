@@ -10,6 +10,7 @@ use App\Models\ObrigacaoFinanceira;
 use App\Models\Usuario;
 use App\Services\Concerns\ConfereFornecedorDaGravacao;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\UnidadeDoInsumo;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -86,6 +87,16 @@ class CompraInsumoService
             }
             if (isset($item['insumo_id']) && isset($item['insumo_novo'])) {
                 throw new DomainException('Um item não pode referenciar um Insumo existente e declarar um novo ao mesmo tempo.');
+            }
+            // DAc3: o insumo novo exige a unidade, da lista do sistema.
+            if (isset($item['insumo_novo'])) {
+                $unidade = $item['insumo_novo']['unidade'] ?? null;
+                if ($unidade === null || $unidade === '') {
+                    throw new DomainException('Escolha a unidade do insumo novo.');
+                }
+                if (! UnidadeDoInsumo::valida((string) $unidade)) {
+                    throw new DomainException('Unidade inválida: use '.UnidadeDoInsumo::listaParaMensagem().'.');
+                }
             }
         }
 
@@ -173,6 +184,7 @@ class CompraInsumoService
                         $insumo = Insumo::create([
                             'fazenda_id' => $fazendaId,
                             'nome' => $item['insumo_novo']['nome'],
+                            'unidade' => $item['insumo_novo']['unidade'],
                             'quantidade' => 0,
                             'valor_referencia' => 0,
                         ]);

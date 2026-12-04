@@ -10,11 +10,12 @@ class ConfirmacaoPrenhez extends Model
 {
     protected $table = 'confirmacoes_prenhez';
 
-    protected $fillable = ['fazenda_id', 'vaca_id', 'resultado', 'tipo_exame', 'data_confirmacao', 'data_parto_estimada', 'chave_idempotencia'];
+    protected $fillable = ['fazenda_id', 'vaca_id', 'resultado', 'tipo_exame', 'data_confirmacao', 'data_parto_estimada', 'base_parto', 'data_base_parto', 'chave_idempotencia'];
 
     protected $casts = [
         'data_confirmacao' => 'datetime',
         'data_parto_estimada' => 'date',
+        'data_base_parto' => 'date',
     ];
 
     protected static function booted(): void
@@ -36,11 +37,7 @@ class ConfirmacaoPrenhez extends Model
                     'ConfirmacaoPrenhez com resultado=negativo não pode ter data_parto_estimada.'
                 );
             }
-            if ($confirmacao->resultado === 'positivo' && $confirmacao->data_parto_estimada === null) {
-                throw new LogicException(
-                    'ConfirmacaoPrenhez com resultado=positivo precisa ter data_parto_estimada calculada.'
-                );
-            }
+            // P10 (a): o positivo sem a data da cobertura fica com o parto previsto nulo.
         };
 
         // SCHEMA-CONTRATO-MARCACAO-CIO-PRENHEZ.md §7 — mesma disciplina

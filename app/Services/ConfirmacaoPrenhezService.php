@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Models\Animal;
 use App\Models\ConfirmacaoPrenhez;
+use App\Models\EtapaProtocolo;
+use App\Models\MarcacaoCio;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use Carbon\Carbon;
@@ -21,6 +23,8 @@ class ConfirmacaoPrenhezService
     use RegistraEventoDominio;
 
     private const DIAS_GESTACAO_BOVINA = 283;
+
+    private const TIPOS_DE_EXAME = ['toque', 'ultrassom', 'sangue', 'leite'];
 
     public function buscar(int $usuarioId, int $confirmacaoId): ?ConfirmacaoPrenhez
     {
@@ -53,6 +57,9 @@ class ConfirmacaoPrenhezService
         if (! $vaca) {
             throw new DomainException("Vaca #{$vacaId} não encontrada ou não pertence a esta Fazenda.");
         }
+        if ($vaca->status !== 'ativo') {
+            throw new DomainException("A vaca nº {$vaca->id} não está no rebanho.");
+        }
         if ($vaca->sexo === Animal::SEXO_A_SEXAR) {
             throw new DomainException("Vaca #{$vacaId} está sem sexo definido: informe o sexo em Animais antes de usar na Reprodução.");
         }
@@ -64,17 +71,19 @@ class ConfirmacaoPrenhezService
             throw new DomainException("resultado precisa ser 'positivo' ou 'negativo' (recebido: {$resultado}).");
         }
 
-        if (trim($tipoExame) === '') {
-            throw new DomainException('tipo_exame não pode ser vazio.');
+        if (! in_array($tipoExame, self::TIPOS_DE_EXAME, true)) {
+            throw new DomainException('Escolha o tipo de exame: toque, ultrassom, exame de sangue ou exame de leite.');
         }
 
         // SCHEMA-CONTRATO-MARCACAO-CIO-PRENHEZ.md §3 — só existe data de
         // parto estimada quando o resultado é positivo; a duração de
         // gestação bovina padrão (283 dias) é fato zootécnico, não decisão
         // de produto.
-        $dataPartoEstimada = $resultado === 'positivo'
-            ? Carbon::parse($dataConfirmacao)->addDays(self::DIAS_GESTACAO_BOVINA)->toDateString()
-            : null;
+        // P10 (a): conta da cobertura (o último cio ou a última inseminação até a data do exame).
+        $base = $resultado === 'positivo' ? $this->baseDoParto($fazendaId, $vacaId, $dataConfirmacao) : null;
+        $dataPartoEstimada = $base ? Carbon::parse($base['data'])->addDays(self::DIAS_GESTACAO_BOVINA)->toDateString() : null;
+        $baseParto = $base['tipo'] ?? null;
+        $dataBaseParto = $base['data'] ?? null;
 
         try {
             $confirmacao = ConfirmacaoPrenhez::create([
@@ -84,12 +93,15 @@ class ConfirmacaoPrenhezService
                 'tipo_exame' => $tipoExame,
                 'data_confirmacao' => $dataConfirmacao,
                 'data_parto_estimada' => $dataPartoEstimada,
+                'base_parto' => $baseParto,
+                'data_base_parto' => $dataBaseParto,
                 'chave_idempotencia' => $chaveIdempotencia,
             ]);
 
             $this->registrarEvento('confirmacao_prenhez_registrada', $fazendaId, $chaveIdempotencia, [
                 'tipo' => 'confirmacao_prenhez_registrada', 'confirmacao_id' => $confirmacao->id,
                 'vaca_id' => $vacaId, 'resultado' => $resultado, 'data_parto_estimada' => $dataPartoEstimada,
+                'base_parto' => $baseParto, 'data_base_parto' => $dataBaseParto,
             ]);
 
             return ['reenvio_detectado' => false, 'confirmacao' => $confirmacao];
@@ -99,6 +111,31 @@ class ConfirmacaoPrenhezService
             }
             throw $e;
         }
+    }
+
+    /** @return array{tipo: string, data: string}|null o cio no mesmo dia do exame conta ("até a data do exame"). */
+    private function baseDoParto(int $fazendaId, int $vacaId, string $dataConfirmacao): ?array
+    {
+        $limite = Carbon::parse($dataConfirmacao)->toDateString();
+
+        $cio = MarcacaoCio::where('fazenda_id', $fazendaId)->where('vaca_id', $vacaId)
+            ->whereDate('data_marcacao', '<=', $limite)->max('data_marcacao');
+        $base = $cio ? ['tipo' => 'cio', 'data' => Carbon::parse($cio)->toDateString()] : null;
+
+        $etapas = EtapaProtocolo::where('fazenda_id', $fazendaId)->where('tipo', 'retirada_ia')
+            ->whereNotNull('data_realizada')->whereDate('data_realizada', '<=', $limite)
+            ->with('protocoloReprodutivo')->get();
+        foreach ($etapas as $etapa) {
+            if (! in_array($vacaId, array_map('intval', $etapa->protocoloReprodutivo->animal_ids ?? []), true)) {
+                continue;
+            }
+            $data = $etapa->data_realizada->toDateString();
+            if ($base === null || $data > $base['data']) {
+                $base = ['tipo' => 'inseminacao', 'data' => $data];
+            }
+        }
+
+        return $base;
     }
 
     private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void

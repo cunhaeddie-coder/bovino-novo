@@ -62,6 +62,11 @@ class CompraInsumo extends Model
         return $this->hasOne(ObrigacaoFinanceira::class);
     }
 
+    public function desfeita(): HasOne
+    {
+        return $this->hasOne(CompraInsumoDesfeita::class);
+    }
+
     public function newEloquentBuilder($query): Builder
     {
         return new CompraInsumoBuilder($query);

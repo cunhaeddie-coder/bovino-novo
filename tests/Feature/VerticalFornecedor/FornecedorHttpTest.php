@@ -204,8 +204,8 @@ class FornecedorHttpTest extends TestCase
         $compras->registrar($this->usuario, $this->fazenda, $comCompras->id, [4100.00], '2026-11-02', 'lc-1');
         $compras->registrar($this->usuario, $this->fazenda, $comCompras->id, [3900.00, 4300.00], '2026-11-03', 'lc-2');
         $insumos = app(CompraInsumoService::class);
-        $insumos->registrar($this->usuario, $this->fazenda, $comCompras->id, [['insumo_novo' => ['nome' => 'Ivermectina 500ml'], 'quantidade' => 4, 'valor_unitario' => 132.50]], '2026-11-04', 'li-1');
-        $insumos->registrar($this->usuario, $this->fazenda, $soInsumo->id, [['insumo_novo' => ['nome' => 'Sal Mineral 30kg'], 'quantidade' => 7, 'valor_unitario' => 89.90]], '2026-11-05', 'li-2');
+        $insumos->registrar($this->usuario, $this->fazenda, $comCompras->id, [['insumo_novo' => ['nome' => 'Ivermectina 500ml', 'unidade' => 'saco'], 'quantidade' => 4, 'valor_unitario' => 132.50]], '2026-11-04', 'li-1');
+        $insumos->registrar($this->usuario, $this->fazenda, $soInsumo->id, [['insumo_novo' => ['nome' => 'Sal Mineral 30kg', 'unidade' => 'frasco'], 'quantidade' => 7, 'valor_unitario' => 89.90]], '2026-11-05', 'li-2');
         app(ArrendamentoService::class)->registrar($this->usuario, $this->fazenda, $soArrendamento->id, 36000.00, 'anual', '2026-11-05 08:00:00', '2028-11-05 08:00:00', 'la-1');
 
         $resposta = $this->auth()->getJson("/api/fornecedores?fazenda_id={$this->fazenda}");

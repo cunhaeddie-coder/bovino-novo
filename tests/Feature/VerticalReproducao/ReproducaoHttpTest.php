@@ -74,7 +74,7 @@ class ReproducaoHttpTest extends TestCase
     public function test_registrar_marcacao_de_cio_via_http(): void
     {
         $vaca = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 4000, 'status' => 'ativo', 'sexo' => 'femea']);
-        $rufiao = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 3000, 'status' => 'ativo', 'sexo' => 'macho']);
+        $rufiao = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 3000, 'status' => 'ativo', 'sexo' => 'macho', 'categoria' => 'reprodutor']);
 
         $resposta = $this->auth()->postJson('/api/marcacoes-cio', [
             'fazenda_id' => $this->fazenda,
@@ -91,6 +91,11 @@ class ReproducaoHttpTest extends TestCase
     public function test_registrar_confirmacao_prenhez_positiva_calcula_data_parto_via_http(): void
     {
         $vaca = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 4000, 'status' => 'ativo', 'sexo' => 'femea']);
+        $touro = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 3000, 'status' => 'ativo', 'sexo' => 'macho', 'categoria' => 'reprodutor']);
+        $this->auth()->postJson('/api/marcacoes-cio', [
+            'fazenda_id' => $this->fazenda, 'vaca_id' => $vaca->id, 'rufiao_id' => $touro->id,
+            'data_marcacao' => '2026-09-01 06:00:00', 'chave_idempotencia' => 'cio-http-2',
+        ])->assertStatus(201);
 
         $resposta = $this->auth()->postJson('/api/confirmacoes-prenhez', [
             'fazenda_id' => $this->fazenda,
@@ -102,7 +107,8 @@ class ReproducaoHttpTest extends TestCase
         ]);
 
         $resposta->assertStatus(201);
-        $this->assertNotNull($resposta->json('confirmacao.data_parto_estimada'));
+        $this->assertSame('2027-06-11', substr($resposta->json('confirmacao.data_parto_estimada'), 0, 10)); // 2026-09-01 + 283
+        $this->assertSame('cio', $resposta->json('confirmacao.base_parto'));
     }
 
     public function test_registrar_confirmacao_prenhez_negativa_sem_token_retorna_401(): void

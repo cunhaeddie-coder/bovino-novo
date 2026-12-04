@@ -124,7 +124,7 @@ class FornecedorNasGravacoesTest extends TestCase
             ],
             'compras-insumo' => [
                 'fazenda_id' => $this->fazenda, 'fornecedor_id' => $fornecedorId,
-                'itens' => [['insumo_novo' => ['nome' => 'Ureia Pecuária 50kg'], 'quantidade' => 37, 'valor_unitario' => 8.5]],
+                'itens' => [['insumo_novo' => ['nome' => 'Ureia Pecuária 50kg', 'unidade' => 'saco'], 'quantidade' => 37, 'valor_unitario' => 8.5]],
                 'data_compra' => '2026-11-03', 'chave_idempotencia' => $chave,
             ],
             'arrendamentos' => [
@@ -240,7 +240,7 @@ class FornecedorNasGravacoesTest extends TestCase
     private function insumoService(int $fornecedorId, string $chave): array
     {
         return app(CompraInsumoService::class)->registrar($this->usuarioId, $this->fazenda, $fornecedorId, [
-            ['insumo_novo' => ['nome' => 'Núcleo Proteico '.$chave], 'quantidade' => 23, 'valor_unitario' => 14.75],
+            ['insumo_novo' => ['nome' => 'Núcleo Proteico '.$chave, 'unidade' => 'frasco'], 'quantidade' => 23, 'valor_unitario' => 14.75],
         ], '2026-11-04', $chave);
     }
 

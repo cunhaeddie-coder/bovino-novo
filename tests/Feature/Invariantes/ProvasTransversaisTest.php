@@ -69,7 +69,7 @@ class ProvasTransversaisTest extends TestCase
         $fornecedor = Fornecedor::create(['nome' => 'Casa Agropecuária'])->id;
 
         $compra = app(CompraInsumoService::class)->registrar($usuario, $fazenda, $fornecedor, [
-            ['insumo_novo' => ['nome' => 'Vermífugo Dose Única'], 'quantidade' => 20, 'valor_unitario' => 32.00],
+            ['insumo_novo' => ['nome' => 'Vermífugo Dose Única', 'unidade' => 'saco'], 'quantidade' => 20, 'valor_unitario' => 32.00],
         ], '2026-01-05', 'compra-vermifugo')['compra'];
         $vermifugo = Insumo::where('fazenda_id', $fazenda)->where('nome', 'Vermífugo Dose Única')->firstOrFail()->id;
         $animais = $this->criarAnimaisAvulsos($fazenda, 2);

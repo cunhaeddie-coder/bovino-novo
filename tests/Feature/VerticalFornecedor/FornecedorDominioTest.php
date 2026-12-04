@@ -404,7 +404,7 @@ class FornecedorDominioTest extends TestCase
         $fornecedor = $this->cadastrar('forn-25', 'Casa do Sal');
         app(CompraInsumoService::class)->registrar(
             $this->jose, $this->fazenda, $fornecedor->id,
-            [['insumo_novo' => ['nome' => 'Sal Mineral 30kg'], 'quantidade' => 7, 'valor_unitario' => 89.90]],
+            [['insumo_novo' => ['nome' => 'Sal Mineral 30kg', 'unidade' => 'saco'], 'quantidade' => 7, 'valor_unitario' => 89.90]],
             '2026-11-04', 'insumo-25'
         );
         $antes = $this->totalDeEventos();
@@ -440,7 +440,7 @@ class FornecedorDominioTest extends TestCase
         $compras->registrar($this->jose, $this->fazenda, $fornecedor->id, [2000.00], '2026-11-07', 'compra-27b');
         app(CompraInsumoService::class)->registrar(
             $this->jose, $this->fazenda, $fornecedor->id,
-            [['insumo_novo' => ['nome' => 'Ivermectina 500ml'], 'quantidade' => 4, 'valor_unitario' => 132.50]],
+            [['insumo_novo' => ['nome' => 'Ivermectina 500ml', 'unidade' => 'frasco'], 'quantidade' => 4, 'valor_unitario' => 132.50]],
             '2026-11-08', 'insumo-27'
         );
 
