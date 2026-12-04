@@ -53,7 +53,7 @@ return new class extends Migration
                 $table->string('chave_idempotencia');
                 $table->timestamp('created_at')->nullable();
 
-                $table->unique(['fazenda_id', 'chave_idempotencia']);
+                $table->unique(['fazenda_id', 'chave_idempotencia'], 'config_fazenda_hist_fazenda_chave_unique');
             });
         }
     }
