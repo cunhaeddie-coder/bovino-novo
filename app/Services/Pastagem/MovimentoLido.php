@@ -93,7 +93,11 @@ class MovimentoLido
             $grupos[$chave] ??= ['sexo' => $a->sexo, 'categoria' => $a->categoria, 'quantidade' => 0];
             $grupos[$chave]['quantidade']++;
         }
-        ksort($grupos);
+        // Sempre na mesma ordem: macho, fêmea, a sexar; dentro do sexo, bezerro, jovem, adulto, reprodutor.
+        $sexos = ['macho' => 0, 'femea' => 1, 'a_sexar' => 2];
+        $categorias = ['bezerro' => 0, 'jovem' => 1, 'adulto' => 2, 'reprodutor' => 3];
+        uasort($grupos, fn ($a, $b) => [$sexos[$a['sexo']] ?? 9, $categorias[$a['categoria']] ?? 9, (string) $a['categoria']]
+            <=> [$sexos[$b['sexo']] ?? 9, $categorias[$b['categoria']] ?? 9, (string) $b['categoria']]);
 
         return array_values($grupos);
     }
@@ -111,7 +115,7 @@ class MovimentoLido
      * @param  array<int, int>  $movidosDeNovo  ids dos animais com movimento não desfeito depois deste
      * @return array{0: bool, 1: ?string}
      */
-    private static function regraDoDesfazer(iterable $linhas, array $movidosDeNovo): array
+    public static function regraDoDesfazer(iterable $linhas, array $movidosDeNovo): array
     {
         $saiu = collect($linhas)->where('status', '!=', 'ativo')->sortBy('animal_id')->first();
         if ($saiu) {

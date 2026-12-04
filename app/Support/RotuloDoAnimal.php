@@ -44,6 +44,12 @@ class RotuloDoAnimal
         return self::NOMES_DA_CATEGORIA[$categoria][1] ?? $categoria;
     }
 
+    /** O singular da categoria, para "Só há 1 jovem no lote.". */
+    public static function singularDaCategoria(string $categoria): string
+    {
+        return self::NOMES_DA_CATEGORIA[$categoria][0] ?? $categoria;
+    }
+
     private static function nome(?string $sexo, ?string $categoria): ?string
     {
         if ($categoria === null || ! isset(self::NOMES[$categoria])) {

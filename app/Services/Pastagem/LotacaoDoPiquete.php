@@ -38,9 +38,6 @@ class LotacaoDoPiquete
             ->where('fazenda_id', $fazendaId)->where('status', 'ativo')->whereIn('lote_id', $loteIds)
             ->selectRaw('lote_id, COUNT(*) as qtd')->groupBy('lote_id')->pluck('qtd', 'lote_id');
 
-        $contaBezerro = isset($configuracao['conta_bezerro']) ? (float) $configuracao['conta_bezerro'] : null;
-        $contaJovem = isset($configuracao['conta_jovem']) ? (float) $configuracao['conta_jovem'] : null;
-
         $resultado = [];
         foreach ($piquetes as $piquete) {
             $porCategoria = array_fill_keys(self::CATEGORIAS, 0);
@@ -62,12 +59,8 @@ class LotacaoDoPiquete
             }
             usort($lotes, fn ($a, $b) => [$b['quantidade'], $a['lote_id']] <=> [$a['quantidade'], $b['lote_id']]);
 
-            $semConta = ($porCategoria['bezerro'] > 0 && $contaBezerro === null) || ($porCategoria['jovem'] > 0 && $contaJovem === null);
-            $cabecas = $semConta ? null : round(
-                $porCategoria['adulto'] + $porCategoria['reprodutor']
-                + $porCategoria['bezerro'] * ($contaBezerro ?? 0) + $porCategoria['jovem'] * ($contaJovem ?? 0),
-                2
-            );
+            $cabecas = self::cabecasAdultas($porCategoria, $configuracao);
+            $semConta = $cabecas === null;
             $capacidade = self::capacidadeDeHoje($piquete, $configuracao, $mesDeHoje);
 
             $faltam = [];
@@ -91,6 +84,29 @@ class LotacaoDoPiquete
         }
 
         return $resultado;
+    }
+
+    /**
+     * As cabeças adultas de uma contagem por categoria; nulo com bezerro ou jovem sem a conta configurada.
+     *
+     * @param  array<string, int>  $porCategoria
+     * @param  array<string, mixed>  $configuracao
+     */
+    public static function cabecasAdultas(array $porCategoria, array $configuracao): ?float
+    {
+        $contaBezerro = isset($configuracao['conta_bezerro']) ? (float) $configuracao['conta_bezerro'] : null;
+        $contaJovem = isset($configuracao['conta_jovem']) ? (float) $configuracao['conta_jovem'] : null;
+        $bezerros = (int) ($porCategoria['bezerro'] ?? 0);
+        $jovens = (int) ($porCategoria['jovem'] ?? 0);
+        if (($bezerros > 0 && $contaBezerro === null) || ($jovens > 0 && $contaJovem === null)) {
+            return null;
+        }
+
+        return round(
+            (int) ($porCategoria['adulto'] ?? 0) + (int) ($porCategoria['reprodutor'] ?? 0)
+            + $bezerros * ($contaBezerro ?? 0) + $jovens * ($contaJovem ?? 0),
+            2
+        );
     }
 
     /** A média, ou a das águas ou a da seca pelo mês de hoje e os meses de seca da fazenda. */

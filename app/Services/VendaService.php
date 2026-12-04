@@ -6,6 +6,7 @@ use App\Models\Animal;
 use App\Models\FormaPagamento;
 use App\Models\LancamentoFiscal;
 use App\Models\ObrigacaoFinanceira;
+use App\Models\Piquete;
 use App\Models\ResponsavelFiscal;
 use App\Models\Usuario;
 use App\Models\Venda;
@@ -312,7 +313,11 @@ class VendaService
                         ->get();
 
                     foreach ($animaisQueVoltam as $animal) {
-                        $animal->update(['status' => 'ativo', 'data_saida' => null]);
+                        // O devolvido volta ao último piquete; se ele foi arquivado nesse meio tempo,
+                        // volta sem piquete, porque nenhum animal ativo fica num piquete arquivado (DAp7).
+                        $semPiquete = $animal->piquete_id !== null
+                            && Piquete::whereKey($animal->piquete_id)->whereNotNull('arquivado_em')->exists();
+                        $animal->update(['status' => 'ativo', 'data_saida' => null] + ($semPiquete ? ['piquete_id' => null] : []));
                     }
                 }
 

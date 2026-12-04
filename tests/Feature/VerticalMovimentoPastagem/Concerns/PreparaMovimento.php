@@ -221,7 +221,7 @@ trait PreparaMovimento
             ->orderBy('a.animal_id')->pluck('a.animal_id')->map(fn ($id) => (int) $id)->all();
     }
 
-    private function destinoDo(int $movimento, int $piquete): object
+    private function destinoDo(int $movimento, int $piquete): ?object
     {
         return DB::table('movimento_pastagem_destinos')->where('movimento_id', $movimento)->where('piquete_id', $piquete)->first();
     }
