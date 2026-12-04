@@ -2,6 +2,7 @@
 
 namespace App\Services\Pastagem;
 
+use App\Support\PiqueteNaFrase;
 use App\Support\RotuloDoAnimal;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -133,9 +134,9 @@ class MovimentoLido
         $origemArquivada = collect($linhas)->pluck('piquete_origem_id')->filter()->map(fn ($id) => (int) $id)
             ->unique()->sort()->first(fn ($id) => array_key_exists($id, $arquivados));
         if ($origemArquivada !== null) {
-            $nome = $arquivados[$origemArquivada];
+            $piquete = PiqueteNaFrase::de($arquivados[$origemArquivada]);
 
-            return [false, "Este movimento não se desfaz: o {$nome} está arquivado. Reative o {$nome} para desfazer."];
+            return [false, "Este movimento não se desfaz: o {$piquete} está arquivado. Reative o {$piquete} para desfazer."];
         }
 
         return [true, null];

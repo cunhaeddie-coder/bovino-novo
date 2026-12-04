@@ -177,7 +177,7 @@ class JPbDesfazerManejoTest extends TestCase
             ->exatamente(['piquete_historico' => 1], ['piquete_arquivado'], 'pb.4 arquivar a Grota vazia');
         $this->hoje('2026-11-07 10:00:00');
         $corrigir = fn (string $chave) => $this->acao("/api/vendas/{$venda2}/corrigir", ['novos_animal_ids' => [$daGrota[2]], 'novo_valor_bruto' => 2500.00, 'chave_idempotencia' => $chave]);
-        Efeitos::de(fn () => $this->recusa($corrigir('corrige-1'), "O garrote nº {$daGrota[3]} volta para o Grota, que está arquivado: reative o Grota antes de corrigir a venda."))
+        Efeitos::de(fn () => $this->recusa($corrigir('corrige-1'), "O garrote nº {$daGrota[3]} volta para o piquete Grota, que está arquivado: reative o piquete Grota antes de corrigir a venda."))
             ->nadaNovo('pb.4 a correção com a Grota arquivada é recusada');
         $this->assertSame('vendido', DB::table('animais')->where('id', $daGrota[3])->value('status'));
         Efeitos::de(fn () => $this->acao("/api/piquetes/{$grota}/reativar", ['chave_idempotencia' => 'reativa-grota'])->assertOk())
@@ -194,7 +194,7 @@ class JPbDesfazerManejoTest extends TestCase
         $this->assertSame(1, DB::table('movimentos_pastagem')->where('desfeito_em', null)->count(), 'a correção não grava movimento');
 
         // ---- pb.6 arquivar com animal dentro e excluir o que já recebeu gado: recusados ---------------------------
-        Efeitos::de(fn () => $this->recusa($this->acao("/api/piquetes/{$grota}/arquivar", ['chave_idempotencia' => 'arquiva-recusado']), 'Tire os animais do Grota antes de arquivar.'))
+        Efeitos::de(fn () => $this->recusa($this->acao("/api/piquetes/{$grota}/arquivar", ['chave_idempotencia' => 'arquiva-recusado']), 'Tire os animais do piquete Grota antes de arquivar.'))
             ->nadaNovo('pb.6 arquivar a Grota com animal dentro');
         Efeitos::de(fn () => $this->recusa($this->acao("/api/piquetes/{$acude}/excluir", ['chave_idempotencia' => 'exclui-acude']), 'Este piquete já recebeu gado: arquive em vez de excluir.'))
             ->nadaNovo('pb.6 excluir o Açude, que já recebeu gado');
@@ -239,7 +239,7 @@ class JPbDesfazerManejoTest extends TestCase
         $this->assertTrue($levar['pode_desfazer']);
         Efeitos::de(fn () => $this->acao("/api/piquetes/{$acude}/arquivar", ['chave_idempotencia' => 'arquiva-acude'])->assertOk())
             ->exatamente(['piquete_historico' => 1], ['piquete_arquivado'], 'pb.10 arquivar o Açude vazio');
-        $frase = 'Este movimento não se desfaz: o Açude está arquivado. Reative o Açude para desfazer.';
+        $frase = 'Este movimento não se desfaz: o piquete Açude está arquivado. Reative o piquete Açude para desfazer.';
         Efeitos::de(fn () => $this->recusa($this->acao("/api/pastagem/movimentos/{$levar['id']}/desfazer", ['chave_idempotencia' => 'desfaz-acude']), $frase))
             ->nadaNovo('pb.10 o desfazer com a origem arquivada');
         $lido = collect($this->ler('/api/pastagem/movimentos')->json('movimentos'))->firstWhere('id', $levar['id']);

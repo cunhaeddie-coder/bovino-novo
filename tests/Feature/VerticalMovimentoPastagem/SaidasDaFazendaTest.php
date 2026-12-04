@@ -173,7 +173,7 @@ class SaidasDaFazendaTest extends TestCase
             app(VendaService::class)->corrigir($this->dono, $venda->id, [$ids[0], $ids[2]], 5900.00, 'correcao-2');
             $this->fail('A correção devia ser recusada.');
         } catch (\DomainException $e) {
-            $this->assertSame("O boi nº {$ids[1]} volta para o Retiro, que está arquivado: reative o Retiro antes de corrigir a venda.", $e->getMessage());
+            $this->assertSame("O boi nº {$ids[1]} volta para o piquete Retiro, que está arquivado: reative o piquete Retiro antes de corrigir a venda.", $e->getMessage());
         }
 
         $this->assertSame('vendido', DB::table('animais')->where('id', $ids[1])->value('status'));

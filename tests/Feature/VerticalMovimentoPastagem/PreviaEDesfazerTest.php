@@ -126,7 +126,7 @@ class PreviaEDesfazerTest extends TestCase
         $this->previa($this->selecaoLote($lote), [['piquete_id' => $acude]])->assertOk()->assertJsonPath('destinos.0.situacao_manual', null);
 
         $this->assertSame(['codigo' => 'vedado', 'desde' => '2026-03-10'], $this->destinosPorPiquete($previa)[$brejo]['situacao_manual']);
-        $this->assertRecusa($this->mover($this->selecaoLote($lote), [['piquete_id' => $brejo]]), 'Confirme a abertura do Brejo.');
+        $this->assertRecusa($this->mover($this->selecaoLote($lote), [['piquete_id' => $brejo]]), 'Confirme a abertura do piquete Brejo.');
         $this->assertSame(0, $this->totalDeMovimentos());
         $this->assertNull($this->piqueteDe($ids[0]));
     }
@@ -307,7 +307,7 @@ class PreviaEDesfazerTest extends TestCase
         $this->noPiquete($ids, $pasto);
         $movimento = $this->moverLoteEm($lote, $acude, '2026-12-01');
         $this->arquivamento($pasto, 'arquivar', 'arq-pasto')->assertOk();
-        $frase = 'Este movimento não se desfaz: o Pasto Velho está arquivado. Reative o Pasto Velho para desfazer.';
+        $frase = 'Este movimento não se desfaz: o piquete Pasto Velho está arquivado. Reative o piquete Pasto Velho para desfazer.';
 
         $this->assertRecusa($this->desfazer($movimento, 'desfaz-1'), $frase);
 
@@ -358,7 +358,7 @@ class PreviaEDesfazerTest extends TestCase
 
         $r = $this->desfazer($movimento, 'desfaz-1');
 
-        $this->assertRecusa($r, 'Este movimento não se desfaz: o Cerrado está arquivado. Reative o Cerrado para desfazer.');
+        $this->assertRecusa($r, 'Este movimento não se desfaz: o piquete Cerrado está arquivado. Reative o piquete Cerrado para desfazer.');
     }
 
     public function test_desfazer_com_a_chave_do_proprio_mover_recusa_sem_mudar_nada(): void

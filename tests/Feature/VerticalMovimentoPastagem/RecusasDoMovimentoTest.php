@@ -57,7 +57,7 @@ class RecusasDoMovimentoTest extends TestCase
 
         $r = $this->mover($this->selecaoLote($lote), [['piquete_id' => $velho]]);
 
-        $this->assertRecusa($r, 'O Pasto Arquivado está arquivado: reative antes de levar gado.');
+        $this->assertRecusa($r, 'O piquete Pasto Arquivado está arquivado: reative antes de levar gado.');
         $this->nadaMudou($ids);
     }
 
@@ -69,7 +69,7 @@ class RecusasDoMovimentoTest extends TestCase
 
         $r = $this->mover($this->selecaoLote($lote), [['piquete_id' => $brejo]]);
 
-        $this->assertRecusa($r, 'Confirme a abertura do Brejo.');
+        $this->assertRecusa($r, 'Confirme a abertura do piquete Brejo.');
         $this->nadaMudou($ids);
         $this->assertSame('vedado', DB::table('piquetes')->where('id', $brejo)->value('situacao_manual'));
     }
@@ -108,7 +108,7 @@ class RecusasDoMovimentoTest extends TestCase
 
         $r = $this->mover($this->selecaoLote($lote), [['piquete_id' => $acude, 'categoria' => 'touro', 'quantidade' => 1]]);
 
-        $this->assertRecusa($r, 'Informe quantos animais vão para o Açude.');
+        $this->assertRecusa($r, 'Informe quantos animais vão para o piquete Açude.');
         $this->nadaMudou($ids);
     }
 
@@ -143,7 +143,7 @@ class RecusasDoMovimentoTest extends TestCase
 
         $r = $this->mover($this->selecaoLote($lote), [['piquete_id' => $acude]]);
 
-        $this->assertRecusa($r, 'Esses animais já estão no Açude.');
+        $this->assertRecusa($r, 'Esses animais já estão no piquete Açude.');
         $this->assertSame(0, $this->totalDeMovimentos());
     }
 
@@ -267,7 +267,7 @@ class RecusasDoMovimentoTest extends TestCase
 
         $r = $this->mover($this->selecaoLote($lote), [['piquete_id' => $acude], ['piquete_id' => $grota]]);
 
-        $this->assertRecusa($r, 'Informe quantos animais vão para o Açude.');
+        $this->assertRecusa($r, 'Informe quantos animais vão para o piquete Açude.');
         $this->nadaMudou($ids);
     }
 
@@ -278,15 +278,15 @@ class RecusasDoMovimentoTest extends TestCase
 
         $this->assertRecusa(
             $this->mover($this->selecaoLote($lote), [['piquete_id' => $cerrado, 'quantidade' => 0]]),
-            'Informe quantos animais vão para o Cerrado.'
+            'Informe quantos animais vão para o piquete Cerrado.'
         );
         $this->assertRecusa(
             $this->mover($this->selecaoLote($lote), [['piquete_id' => $cerrado, 'quantidade' => 'dois']]),
-            'Informe quantos animais vão para o Cerrado.'
+            'Informe quantos animais vão para o piquete Cerrado.'
         );
         $this->assertRecusa(
             $this->mover($this->selecaoLote($lote), [['piquete_id' => $cerrado, 'categoria' => 'jovem']]),
-            'Informe quantos animais vão para o Cerrado.'
+            'Informe quantos animais vão para o piquete Cerrado.'
         );
         $this->nadaMudou($ids);
     }

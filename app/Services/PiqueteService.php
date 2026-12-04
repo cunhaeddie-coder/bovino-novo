@@ -9,6 +9,7 @@ use App\Models\TipoPastagem;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Pastagem\LeituraDoPiquete;
+use App\Support\PiqueteNaFrase;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -200,7 +201,7 @@ class PiqueteService
                     $dentro = Animal::where('fazenda_id', $fazendaId)->where('piquete_id', $piquete->id)->where('status', 'ativo')
                         ->lockForUpdate()->count();
                     if ($dentro > 0) {
-                        throw new DomainException("Tire os animais do {$piquete->nome} antes de arquivar.");
+                        throw new DomainException('Tire os animais do '.PiqueteNaFrase::de($piquete->nome).' antes de arquivar.');
                     }
                 } elseif ($piquete->arquivado_em === null) {
                     throw new DomainException('Este piquete não está arquivado.');

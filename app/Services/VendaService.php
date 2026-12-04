@@ -12,6 +12,7 @@ use App\Models\Usuario;
 use App\Models\Venda;
 use App\Services\Concerns\DeclaraParcelas;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\PiqueteNaFrase;
 use App\Support\RotuloDoAnimal;
 use Carbon\Carbon;
 use DomainException;
@@ -321,7 +322,7 @@ class VendaService
                     foreach ($animaisQueVoltam->sortBy('id') as $animal) {
                         $piquete = $piquetesDeVolta->get($animal->piquete_id);
                         if ($piquete !== null && $piquete->arquivado_em !== null) {
-                            throw new DomainException(RotuloDoAnimal::de($animal->sexo, $animal->categoria, (int) $animal->id, true)." volta para o {$piquete->nome}, que está arquivado: reative o {$piquete->nome} antes de corrigir a venda.");
+                            throw new DomainException(RotuloDoAnimal::de($animal->sexo, $animal->categoria, (int) $animal->id, true).' volta para o '.PiqueteNaFrase::de($piquete->nome).', que está arquivado: reative o '.PiqueteNaFrase::de($piquete->nome).' antes de corrigir a venda.');
                         }
                     }
 

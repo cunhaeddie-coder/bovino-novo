@@ -365,7 +365,20 @@ class CadastroDePiqueteTest extends TestCase
         $resposta = $this->acao($piquete, 'arquivar', 'arq-1');
 
         $resposta->assertStatus(422);
-        $this->assertSame('Tire os animais do Açude antes de arquivar.', $resposta->json('mensagem'));
+        $this->assertSame('Tire os animais do piquete Açude antes de arquivar.', $resposta->json('mensagem'));
+        $this->assertNull(DB::table('piquetes')->where('id', $piquete)->value('arquivado_em'));
+        $this->assertSame(0, $this->eventos('piquete_arquivado'));
+    }
+
+    public function test_arquivar_piquete_cujo_nome_ja_comeca_por_piquete_nao_repete_a_palavra(): void
+    {
+        $piquete = $this->piquete($this->fazenda, 'Piquete 3');
+        $this->animalEm($this->fazenda, $piquete);
+
+        $resposta = $this->acao($piquete, 'arquivar', 'arq-1b');
+
+        $resposta->assertStatus(422);
+        $this->assertSame('Tire os animais do Piquete 3 antes de arquivar.', $resposta->json('mensagem'));
         $this->assertNull(DB::table('piquetes')->where('id', $piquete)->value('arquivado_em'));
         $this->assertSame(0, $this->eventos('piquete_arquivado'));
     }

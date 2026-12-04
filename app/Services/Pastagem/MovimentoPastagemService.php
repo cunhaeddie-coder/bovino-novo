@@ -10,6 +10,7 @@ use App\Models\Piquete;
 use App\Models\PiqueteHistorico;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\PiqueteNaFrase;
 use App\Support\RotuloDoAnimal;
 use Carbon\Carbon;
 use DomainException;
@@ -93,7 +94,7 @@ class MovimentoPastagemService
         foreach ($plano['destinos'] as $d) {
             $p = $d['piquete'];
             if (! $levarDoLote && $d['movem']->isNotEmpty() && $p->situacao_manual !== null && ! in_array((int) $p->id, $reabrir, true)) {
-                throw new DomainException("Confirme a abertura do {$p->nome}.");
+                throw new DomainException('Confirme a abertura do '.PiqueteNaFrase::de($p->nome).'.');
             }
         }
 
@@ -420,10 +421,10 @@ class MovimentoPastagemService
         foreach ($destinos as $i => $d) {
             $piquete = $piquetes->get($ids[$i]);
             if ($piquete->arquivado_em !== null) {
-                throw new DomainException("O {$piquete->nome} está arquivado: reative antes de levar gado.");
+                throw new DomainException('O '.PiqueteNaFrase::de($piquete->nome).' está arquivado: reative antes de levar gado.');
             }
 
-            $frase = "Informe quantos animais vão para o {$piquete->nome}.";
+            $frase = 'Informe quantos animais vão para o '.PiqueteNaFrase::de($piquete->nome).'.';
             $quantidade = $d['quantidade'] ?? null;
             $categoria = $d['categoria'] ?? null;
             if (is_string($quantidade) && ctype_digit($quantidade)) {
@@ -490,7 +491,7 @@ class MovimentoPastagemService
                 return null;
             }
             throw new DomainException(count($destinos) === 1
-                ? "Esses animais já estão no {$destinos[0]['piquete']->nome}."
+                ? 'Esses animais já estão no '.PiqueteNaFrase::de($destinos[0]['piquete']->nome).'.'
                 : 'Esses animais já estão onde você escolheu.');
         }
 
