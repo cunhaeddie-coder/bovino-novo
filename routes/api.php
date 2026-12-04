@@ -148,4 +148,5 @@ Route::middleware('auth:sanctum')->group(function () {
     require __DIR__.'/rebanho.php';
     require __DIR__.'/financeiro.php';
     require __DIR__.'/painel.php';
+    require __DIR__.'/configuracoes.php';
 });
