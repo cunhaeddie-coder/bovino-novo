@@ -3,7 +3,9 @@
 namespace Tests\Feature\VerticalMovimentoPastagem;
 
 use App\Models\Lote;
+use App\Services\Pastagem\MovimentoPastagemService;
 use App\Services\VendaService;
+use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -436,5 +438,39 @@ class PreviaEDesfazerTest extends TestCase
         $this->assertSame([], $this->historicoDoPiquete($baixada, 'situacao'));
         $evento = DB::table('eventos_dominio')->where('fazenda_id', $this->fazenda)->where('tipo', 'movimento_pastagem_desfeito')->first();
         $this->assertSame([], json_decode($evento->payload, true)['situacoes_devolvidas']);
+    }
+
+    public function test_desfazer_com_outro_mover_gravado_entre_a_leitura_de_fora_e_a_transacao_recusa(): void
+    {
+        // DAp15: o desfazer lê só ids fora da transação; o que decide (o "movido de novo") se lê
+        // depois das travas. O outro mover entra pelo DB::listen, na leitura de fora.
+        [$lote, $ids] = $this->loteCom(2, 'Garrotes');
+        $acude = $this->piquete('Açude', 30);
+        $grota = $this->piquete('Grota', 30);
+        $movimento = $this->moverLoteEm($lote, $acude, '2026-12-01');
+
+        $feito = false;
+        DB::listen(function ($consulta) use (&$feito, $ids, $grota) {
+            if (! $feito && str_starts_with(strtolower($consulta->sql), 'select') && str_contains($consulta->sql, 'movimento_pastagem_animais')) {
+                $feito = true;
+                app(MovimentoPastagemService::class)->mover($this->dono, $this->fazenda, [
+                    'data' => '2026-12-05', 'chave_idempotencia' => 'outro-mover',
+                    'selecao' => $this->selecaoAnimais($ids), 'destinos' => [['piquete_id' => $grota]],
+                ]);
+            }
+        });
+
+        try {
+            app(MovimentoPastagemService::class)->desfazer($this->dono, $this->fazenda, $movimento, 'desfaz-na-corrida');
+            $this->fail('o desfazer devia ser recusado');
+        } catch (DomainException $e) {
+            $this->assertSame("Este movimento não se desfaz: o boi nº {$ids[0]} já foi movido de novo.", $e->getMessage());
+        }
+
+        $this->assertTrue($feito, 'o_outro_mover_foi_gravado_na_leitura_de_fora');
+        $this->assertSame($grota, $this->piqueteDe($ids[0]));
+        $this->assertSame($grota, $this->piqueteDe($ids[1]));
+        $this->assertNull(DB::table('movimentos_pastagem')->where('id', $movimento)->value('desfeito_em'));
+        $this->assertSame(0, $this->eventos('movimento_pastagem_desfeito'));
     }
 }

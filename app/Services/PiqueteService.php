@@ -198,8 +198,10 @@ class PiqueteService
                     if ($piquete->arquivado_em !== null) {
                         throw new DomainException('Este piquete já está arquivado.');
                     }
+                    // DAp15, regra 4: contar é leitura comum, depois da trava do piquete. Toda entrada num
+                    // piquete trava o piquete (mover, levar, desfazer, correção da venda), então não se travam animais.
                     $dentro = Animal::where('fazenda_id', $fazendaId)->where('piquete_id', $piquete->id)->where('status', 'ativo')
-                        ->lockForUpdate()->count();
+                        ->count();
                     if ($dentro > 0) {
                         throw new DomainException('Tire os animais do '.PiqueteNaFrase::de($piquete->nome).' antes de arquivar.');
                     }
@@ -553,8 +555,9 @@ class PiqueteService
 
     private function travar(int $fazendaId, int $piqueteId): Piquete
     {
-        $piquete = Piquete::where('id', $piqueteId)->where('fazenda_id', $fazendaId)->lockForUpdate()->first();
-        if (! $piquete) {
+        // DAp15: trava só pela chave; a fazenda se confere em PHP, na linha travada.
+        $piquete = app(Travas::class)->piquetes([$piqueteId])->first();
+        if (! $piquete || (int) $piquete->fazenda_id !== $fazendaId) {
             throw new DomainException('Piquete não encontrado.');
         }
 

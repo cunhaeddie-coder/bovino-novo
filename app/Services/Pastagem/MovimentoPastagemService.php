@@ -10,6 +10,7 @@ use App\Models\Piquete;
 use App\Models\PiqueteHistorico;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Services\Travas;
 use App\Support\PiqueteNaFrase;
 use App\Support\RotuloDoAnimal;
 use Carbon\Carbon;
@@ -21,9 +22,11 @@ use Illuminate\Support\Facades\DB;
 /**
  * O movimento da pastagem (DAp7, contrato fechado em 04/12/2026): mover o lote
  * inteiro, uma parte, animais escolhidos ou o lote dividido; a prévia; o
- * desfazer; o histórico. Cada ação é uma transação que trava as linhas dos
- * animais em ordem de id (como o LoteService), confere de novo sob a trava e
- * só então grava o movimento, os destinos, uma linha por animal, o lugar atual
+ * desfazer; o histórico. Cada ação é uma transação que trava, pela ajuda `Travas`
+ * e só pela chave (DAp15): lote, animais, movimento, piquetes, nessa ordem. Nenhuma
+ * leitura comum antes da última trava: a foto do REPEATABLE READ nasce depois delas
+ * e vê tudo o que fez commit durante a espera. Confere em PHP, nas linhas travadas,
+ * e só então grava o movimento, os destinos, uma linha por animal, o lugar atual
  * de cada um e o evento. O descanso (INV-040) é conferido na data do movimento,
  * pela linha do tempo do piquete (DAp6).
  */
@@ -65,25 +68,37 @@ class MovimentoPastagemService
 
     /**
      * O movimento sem transação própria: quem chama já abriu a dela (o "levar" do colocar no lote, PG12).
-     * Trava os animais, confere sob a trava, trava os piquetes e grava tudo.
+     * Trava os animais e depois os piquetes (DAp15), confere sob a trava e grava tudo. Com `$travadas`
+     * (o colocar já travou os animais e os piquetes), não trava de novo.
      *
      * @param  array<string, mixed>  $corpo  como o de `mover`; `reabrir` é opcional
      * @param  bool  $semMovimentoSeNinguemSeMove  em vez de recusar, devolve nulo quando ninguém precisa se mover
      * @param  ?int  $loteId  o lote do movimento numa seleção de animais (o "levar" é do lote)
      * @param  bool  $levarDoLote  o "levar" do colocar no lote (Q1, aceitar): o destino com situação à mão é aceito sem pedir a abertura e a situação não muda
+     * @param  ?array{animais: Collection<int, object>, piquetes: Collection<int, Piquete>}  $travadas  as linhas que o chamador já travou (seleção por animais)
      * @return ?array{id: int, reenvio: bool}
      */
-    public function moverNaTransacao(int $usuarioId, int $fazendaId, array $corpo, string $chave, bool $semMovimentoSeNinguemSeMove = false, ?int $loteId = null, bool $levarDoLote = false): ?array
+    public function moverNaTransacao(int $usuarioId, int $fazendaId, array $corpo, string $chave, bool $semMovimentoSeNinguemSeMove = false, ?int $loteId = null, bool $levarDoLote = false, ?array $travadas = null): ?array
     {
         $data = $this->dia($corpo['data'] ?? null);
 
-        $travada = $this->travarSelecao($fazendaId, $corpo['selecao'] ?? null, true);
-        // Releitura comum depois da primeira trava: o mesmo pedido pode ter acabado de gravar (a UNIQUE é a última barreira).
+        if ($travadas === null) {
+            // Todas as travas primeiro (DAp15): o lote e os animais da seleção, depois os piquetes (destinos e lugar atual).
+            $travada = $this->travarSelecao($fazendaId, $corpo['selecao'] ?? null);
+            $piquetes = app(Travas::class)->piquetes([
+                ...$this->idsDosDestinos($corpo['destinos'] ?? null),
+                ...$travada['animais']->pluck('piquete_id')->filter()->map(fn ($id) => (int) $id)->all(),
+            ]);
+        } else {
+            $travada = $this->selecaoJaTravada($corpo['selecao'] ?? null, $travadas['animais']);
+            $piquetes = $travadas['piquetes'];
+        }
+        // A primeira leitura comum, depois da última trava: o mesmo pedido pode ter acabado de gravar (a UNIQUE é a última barreira).
         if ($existente = $this->movimentoDaChave($fazendaId, $chave)) {
             return ['id' => (int) $existente->id, 'reenvio' => true];
         }
         $animais = $this->validarSelecao($travada);
-        $destinos = $this->resolverDestinos($fazendaId, $corpo['destinos'] ?? null, true);
+        $destinos = $this->resolverDestinos($fazendaId, $corpo['destinos'] ?? null, $piquetes);
 
         $plano = $this->planejar($animais, $destinos, $data, $travada['tipo'] === 'lote', $semMovimentoSeNinguemSeMove);
         if ($plano === null) {
@@ -165,9 +180,9 @@ class MovimentoPastagemService
         $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
         $data = $this->dia($corpo['data'] ?? null);
 
-        $travada = $this->travarSelecao($fazendaId, $corpo['selecao'] ?? null, false);
+        $travada = $this->lerSelecao($fazendaId, $corpo['selecao'] ?? null);
         $animais = $this->validarSelecao($travada);
-        $destinos = $this->resolverDestinos($fazendaId, $corpo['destinos'] ?? null, false);
+        $destinos = $this->resolverDestinos($fazendaId, $corpo['destinos'] ?? null, null);
         $plano = $this->planejar($animais, $destinos, $data, $travada['tipo'] === 'lote', false);
 
         $configuracao = (array) (DB::table('configuracoes_fazenda')->where('fazenda_id', $fazendaId)->first() ?? []);
@@ -239,11 +254,23 @@ class MovimentoPastagemService
         }
 
         try {
-            $reenvio = DB::transaction(function () use ($usuarioId, $fazendaId, $movimentoId, $chave) {
-                // A ordem das travas é a do mover: animais em ordem de id, depois os piquetes.
-                $idsDosAnimais = DB::table('movimento_pastagem_animais')->where('movimento_id', $movimentoId)->orderBy('animal_id')->pluck('animal_id')->all();
-                DB::table('animais')->whereIn('id', $idsDosAnimais)->orderBy('id')->lockForUpdate()->pluck('id');
-                $movimento = MovimentoPastagem::where('fazenda_id', $fazendaId)->where('id', $movimentoId)->lockForUpdate()->firstOrFail();
+            // Fora da transação só se leem ids que não mudam: os animais e os piquetes (origens e destinos) do movimento.
+            $linhasDeFora = DB::table('movimento_pastagem_animais')->where('movimento_id', $movimentoId)->orderBy('animal_id')->get(['animal_id', 'piquete_origem_id']);
+            $idsDosAnimais = $linhasDeFora->pluck('animal_id')->map(fn ($id) => (int) $id)->all();
+            $idsDosPiquetes = [
+                ...$linhasDeFora->pluck('piquete_origem_id')->filter()->map(fn ($id) => (int) $id)->all(),
+                ...DB::table('movimento_pastagem_destinos')->where('movimento_id', $movimentoId)->pluck('piquete_id')->map(fn ($id) => (int) $id)->all(),
+            ];
+
+            $reenvio = DB::transaction(function () use ($usuarioId, $fazendaId, $movimentoId, $chave, $idsDosAnimais, $idsDosPiquetes) {
+                // DAp15: animais, movimento, piquetes (origens e destinos numa consulta só); só então a primeira leitura comum.
+                $travas = app(Travas::class);
+                $travas->animais($idsDosAnimais);
+                $movimento = $travas->movimento($movimentoId);
+                if ($movimento === null || (int) $movimento->fazenda_id !== $fazendaId) {
+                    throw new DomainException('Movimento não encontrado.');
+                }
+                $piquetes = $travas->piquetes($idsDosPiquetes);
 
                 if ($this->desfeitoDaChave($fazendaId, $chave) !== null) {
                     return true;
@@ -260,10 +287,9 @@ class MovimentoPastagemService
                     ->join('movimentos_pastagem as m', 'm.id', '=', 'l.movimento_id')
                     ->whereIn('l.animal_id', $idsDosAnimais)->whereNull('m.desfeito_em')->where('m.id', '>', $movimentoId)
                     ->pluck('l.animal_id')->map(fn ($id) => (int) $id)->all();
-                // DAp13: os piquetes de origem, em ordem de id, e o arquivado_em conferido sob a trava.
+                // DAp13: o arquivado_em das origens, conferido nos piquetes já travados.
                 $idsDasOrigens = $linhas->pluck('piquete_origem_id')->filter()->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
-                $arquivados = Piquete::whereIn('id', $idsDasOrigens)->orderBy('id')->lockForUpdate()->get()
-                    ->whereNotNull('arquivado_em')->pluck('nome', 'id')->all();
+                $arquivados = $piquetes->whereIn('id', $idsDasOrigens)->whereNotNull('arquivado_em')->pluck('nome', 'id')->all();
                 [$pode, $motivo] = MovimentoLido::regraDoDesfazer($linhas, $movidosDeNovo, $arquivados);
                 if (! $pode) {
                     throw new DomainException($motivo);
@@ -274,7 +300,7 @@ class MovimentoPastagemService
                 }
                 $movimento->forceFill(['desfeito_em' => now(), 'desfeito_por' => $usuarioId])->save();
 
-                $devolvidas = $this->devolverSituacoes($fazendaId, $usuarioId, $movimentoId, $chave);
+                $devolvidas = $this->devolverSituacoes($fazendaId, $usuarioId, $movimentoId, $chave, $piquetes);
 
                 $this->registrarEvento('movimento_pastagem_desfeito', $fazendaId, $chave, [
                     'tipo' => 'movimento_pastagem_desfeito', 'fazenda_id' => $fazendaId, 'usuario_id' => $usuarioId,
@@ -326,48 +352,108 @@ class MovimentoPastagemService
     // ------------------------------------------------------------------ a seleção
 
     /**
-     * Acha os animais da seleção e, na gravação, trava as linhas em ordem de id.
+     * O pedido de seleção, sem tocar no banco.
      *
-     * @return array{tipo: string, lote_id: ?int, ids: ?array<int, int>, animais: Collection<int, object>}
+     * @return array{tipo: string, lote_id: ?int, ids: ?array<int, int>, de_sem_piquete: bool, de_piquete_id: ?int}
      */
-    private function travarSelecao(int $fazendaId, mixed $selecao, bool $travar): array
+    private function pedidoDaSelecao(mixed $selecao): array
     {
         if (! is_array($selecao)) {
             throw new DomainException('Escolha os animais.');
         }
 
-        $consulta = DB::table('animais')->where('fazenda_id', $fazendaId);
-        $loteId = null;
-        $ids = null;
-
         if (($selecao['tipo'] ?? null) === 'lote') {
-            $loteId = (int) ($selecao['lote_id'] ?? 0);
-            if (! DB::table('lotes')->where('fazenda_id', $fazendaId)->where('id', $loteId)->exists()) {
-                throw new DomainException('Lote não encontrado.');
-            }
-            $consulta->where('lote_id', $loteId)->where('status', 'ativo');
-            if (! empty($selecao['de_sem_piquete'])) {
-                $consulta->whereNull('piquete_id');
-            }
-            if (($selecao['de_piquete_id'] ?? null) !== null) {
-                $consulta->where('piquete_id', (int) $selecao['de_piquete_id']);
-            }
-        } elseif (($selecao['tipo'] ?? null) === 'animais') {
+            return [
+                'tipo' => 'lote', 'lote_id' => (int) ($selecao['lote_id'] ?? 0), 'ids' => null,
+                'de_sem_piquete' => ! empty($selecao['de_sem_piquete']),
+                'de_piquete_id' => ($selecao['de_piquete_id'] ?? null) !== null ? (int) $selecao['de_piquete_id'] : null,
+            ];
+        }
+        if (($selecao['tipo'] ?? null) === 'animais') {
             $ids = collect(is_array($selecao['animal_ids'] ?? null) ? $selecao['animal_ids'] : [])->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
             if ($ids === []) {
                 throw new DomainException('Escolha os animais.');
             }
-            $consulta->whereIn('id', $ids);
+
+            return ['tipo' => 'animais', 'lote_id' => null, 'ids' => $ids, 'de_sem_piquete' => false, 'de_piquete_id' => null];
+        }
+
+        throw new DomainException('Escolha os animais.');
+    }
+
+    /**
+     * Trava e acha os animais da seleção (DAp15): o lote, os ids do lote e os animais só pela chave.
+     * A fazenda, o lote, o status e o piquete se conferem em PHP, nas linhas travadas.
+     *
+     * @return array{tipo: string, lote_id: ?int, ids: ?array<int, int>, animais: Collection<int, object>}
+     */
+    private function travarSelecao(int $fazendaId, mixed $selecao): array
+    {
+        $pedido = $this->pedidoDaSelecao($selecao);
+        $travas = app(Travas::class);
+
+        if ($pedido['tipo'] === 'lote') {
+            $loteId = $pedido['lote_id'];
+            if ($travas->lote($fazendaId, $loteId) === null) {
+                throw new DomainException('Lote não encontrado.');
+            }
+            $animais = $travas->animais($travas->idsDoLote($loteId))
+                ->filter(fn ($a) => (int) $a->fazenda_id === $fazendaId && (int) $a->lote_id === $loteId && $a->status === 'ativo');
+            if ($pedido['de_sem_piquete']) {
+                $animais = $animais->filter(fn ($a) => $a->piquete_id === null);
+            }
+            if ($pedido['de_piquete_id'] !== null) {
+                $animais = $animais->filter(fn ($a) => $a->piquete_id !== null && (int) $a->piquete_id === $pedido['de_piquete_id']);
+            }
         } else {
-            throw new DomainException('Escolha os animais.');
+            $animais = $travas->animais($pedido['ids'])->filter(fn ($a) => (int) $a->fazenda_id === $fazendaId);
         }
 
-        $consulta->orderBy('id');
-        if ($travar) {
-            $consulta->lockForUpdate();
+        return ['tipo' => $pedido['tipo'], 'lote_id' => $pedido['lote_id'], 'ids' => $pedido['ids'], 'animais' => $animais->sortBy('id')->values()];
+    }
+
+    /**
+     * A seleção por animais sobre linhas que o chamador (o colocar no lote) já travou.
+     *
+     * @param  Collection<int, object>  $linhas
+     * @return array{tipo: string, lote_id: ?int, ids: ?array<int, int>, animais: Collection<int, object>}
+     */
+    private function selecaoJaTravada(mixed $selecao, Collection $linhas): array
+    {
+        $pedido = $this->pedidoDaSelecao($selecao);
+
+        return [
+            'tipo' => 'animais', 'lote_id' => null, 'ids' => $pedido['ids'],
+            'animais' => $linhas->filter(fn ($a) => in_array((int) $a->id, $pedido['ids'] ?? [], true))->sortBy('id')->values(),
+        ];
+    }
+
+    /**
+     * A seleção da prévia: as mesmas conferências, sem trava e sem transação.
+     *
+     * @return array{tipo: string, lote_id: ?int, ids: ?array<int, int>, animais: Collection<int, object>}
+     */
+    private function lerSelecao(int $fazendaId, mixed $selecao): array
+    {
+        $pedido = $this->pedidoDaSelecao($selecao);
+        $consulta = DB::table('animais')->where('fazenda_id', $fazendaId);
+
+        if ($pedido['tipo'] === 'lote') {
+            if (! DB::table('lotes')->where('fazenda_id', $fazendaId)->where('id', $pedido['lote_id'])->exists()) {
+                throw new DomainException('Lote não encontrado.');
+            }
+            $consulta->where('lote_id', $pedido['lote_id'])->where('status', 'ativo');
+            if ($pedido['de_sem_piquete']) {
+                $consulta->whereNull('piquete_id');
+            }
+            if ($pedido['de_piquete_id'] !== null) {
+                $consulta->where('piquete_id', $pedido['de_piquete_id']);
+            }
+        } else {
+            $consulta->whereIn('id', $pedido['ids']);
         }
 
-        return ['tipo' => $selecao['tipo'], 'lote_id' => $loteId, 'ids' => $ids, 'animais' => $consulta->get(self::COLUNAS_DO_ANIMAL)];
+        return ['tipo' => $pedido['tipo'], 'lote_id' => $pedido['lote_id'], 'ids' => $pedido['ids'], 'animais' => $consulta->orderBy('id')->get(self::COLUNAS_DO_ANIMAL)];
     }
 
     /** @return Collection<int, object> os animais ativos escolhidos, por id */
@@ -394,20 +480,26 @@ class MovimentoPastagemService
 
     // ------------------------------------------------------------------ os destinos
 
-    /** @return array<int, array{piquete: Piquete, quantidade: ?int, categoria: ?string}> */
-    private function resolverDestinos(int $fazendaId, mixed $destinos, bool $travar): array
+    /** @return array<int, int> os ids dos destinos do pedido, sem validar nada (a validação é do `resolverDestinos`) */
+    private function idsDosDestinos(mixed $destinos): array
+    {
+        return is_array($destinos) ? array_map(fn ($d) => is_array($d) ? (int) ($d['piquete_id'] ?? 0) : 0, array_values($destinos)) : [];
+    }
+
+    /**
+     * @param  ?Collection<int, Piquete>  $travados  os piquetes já travados (a gravação); nulo na prévia, que lê sem trava
+     * @return array<int, array{piquete: Piquete, quantidade: ?int, categoria: ?string}>
+     */
+    private function resolverDestinos(int $fazendaId, mixed $destinos, ?Collection $travados): array
     {
         if (! is_array($destinos) || $destinos === []) {
             throw new DomainException('Escolha o piquete para onde levar o gado.');
         }
         $destinos = array_values($destinos);
-        $ids = array_map(fn ($d) => is_array($d) ? (int) ($d['piquete_id'] ?? 0) : 0, $destinos);
+        $ids = $this->idsDosDestinos($destinos);
 
-        $consulta = Piquete::where('fazenda_id', $fazendaId)->whereIn('id', $ids)->orderBy('id');
-        if ($travar) {
-            $consulta->lockForUpdate();
-        }
-        $piquetes = $consulta->get()->keyBy('id');
+        $piquetes = ($travados ?? Piquete::where('fazenda_id', $fazendaId)->whereIn('id', $ids)->orderBy('id')->get())
+            ->filter(fn ($p) => (int) $p->fazenda_id === $fazendaId)->keyBy('id');
         foreach ($ids as $id) {
             if (! $piquetes->has($id)) {
                 throw new DomainException('Piquete não encontrado.');
@@ -552,11 +644,11 @@ class MovimentoPastagemService
     // ------------------------------------------------------------------ por dentro
 
     /**
-     * A situação à mão que o movimento abriu volta, se o piquete continua sem situação.
+     * A situação à mão que o movimento abriu volta, se o piquete continua sem situação. Os piquetes já vêm travados.
      *
      * @return array<int, array{piquete_id: int, situacao_manual: string, situacao_manual_desde: string}>
      */
-    private function devolverSituacoes(int $fazendaId, int $usuarioId, int $movimentoId, string $chave): array
+    private function devolverSituacoes(int $fazendaId, int $usuarioId, int $movimentoId, string $chave, Collection $piquetes): array
     {
         $destinos = DB::table('movimento_pastagem_destinos')->where('movimento_id', $movimentoId)->pluck('piquete_id')->all();
         $reabertos = DB::table('piquete_historico')->where('fazenda_id', $fazendaId)->where('tipo', 'reaberto')
@@ -568,7 +660,7 @@ class MovimentoPastagemService
             if ((int) ($alteracoes['movimento_id'] ?? 0) !== $movimentoId) {
                 continue;
             }
-            $piquete = Piquete::where('id', $linha->piquete_id)->lockForUpdate()->first();
+            $piquete = $piquetes->get((int) $linha->piquete_id);
             if (! $piquete || $piquete->situacao_manual !== null) {
                 continue;
             }

@@ -11,6 +11,7 @@ use App\Services\Pastagem\MovimentoPastagemService;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -21,12 +22,15 @@ use Illuminate\Support\Facades\DB;
  *
  * Cada ação é uma transação com uma linha em lote_historico (que é também a
  * idempotência, UNIQUE(fazenda_id, chave_idempotencia)) e um evento. Ordem fixa
- * de travas: lote primeiro, animais depois (ordem de id), conferindo status e
- * lote_id sob a trava.
+ * de travas (DAp15), todas pela ajuda `Travas` e só pela chave: lote primeiro,
+ * animais depois (ordem de id), e, no "levar", os piquetes por último. Fazenda,
+ * status e lote_id se conferem em PHP, nas linhas travadas.
  *
- * A releitura da chave de idempotência dentro da transação é leitura comum, nunca
- * lockForUpdate (trava de intervalo no índice único, deadlock), e vem logo depois
- * da primeira trava, sem leitura comum antes dela.
+ * Nenhuma leitura comum antes da última trava: a releitura da chave de idempotência
+ * é leitura comum, nunca lockForUpdate (trava de intervalo no índice único, deadlock),
+ * e só vem quando a conferência falha ou depois das travas. A foto do REPEATABLE READ
+ * nasce na primeira leitura sem trava, e antes das travas não enxergaria o que o outro
+ * pedido gravou.
  */
 class LoteService
 {
@@ -57,8 +61,8 @@ class LoteService
                 $livres = $this->travarAnimaisLivres($fazendaId, $animalIds);
                 if ($livres->count() !== count($animalIds)) {
                     // Releitura comum, nunca lockForUpdate (trava de intervalo, deadlock; DA10),
-                    // logo depois da primeira trava: a fotografia do REPEATABLE READ nasce na
-                    // primeira leitura sem trava e antes disso não enxergaria o outro pedido.
+                    // depois da última trava: a fotografia do REPEATABLE READ nasce na primeira
+                    // leitura sem trava e antes disso não enxergaria o outro pedido.
                     if ($existente = $this->reenvio($fazendaId, $chaveIdempotencia)) {
                         return $existente;
                     }
@@ -102,20 +106,20 @@ class LoteService
 
         try {
             return DB::transaction(function () use ($usuarioId, $fazendaId, $loteId, $chaveIdempotencia) {
+                // Todos os animais que apontam para o lote, em qualquer situação (nenhum animal
+                // fica apontando para lote desfeito), travados pela consulta do D3 com o lote já travado.
+                $travas = app(Travas::class);
                 $lote = $this->travarLote($fazendaId, $loteId);
+                $ids = $travas->idsDoLote($lote->id);
                 // Releitura comum, nunca lockForUpdate: travar a chave que ainda não existe pega uma
-                // trava de intervalo no índice único e dá deadlock (DA10). Tem de vir depois da
-                // primeira trava e antes de qualquer outra leitura comum: a fotografia do
-                // REPEATABLE READ nasce na primeira leitura sem trava, e antes dela não enxergaria
-                // o que o outro pedido gravou.
+                // trava de intervalo no índice único e dá deadlock (DA10). Vem depois da última
+                // trava: a fotografia do REPEATABLE READ nasce na primeira leitura sem trava, e
+                // antes dela não enxergaria o que o outro pedido gravou.
                 if ($existente = $this->reenvio($fazendaId, $chaveIdempotencia)) {
                     return $existente;
                 }
                 $this->garantirVivo($lote);
 
-                // Todos os animais que apontam para o lote, em qualquer situação:
-                // nenhum animal fica apontando para lote desfeito.
-                $ids = Animal::where('lote_id', $lote->id)->orderBy('id')->lockForUpdate()->pluck('id')->all();
                 Animal::whereIn('id', $ids)->update(['lote_id' => null]);
                 $lote->update(['desfeito_em' => now()]);
 
@@ -207,39 +211,41 @@ class LoteService
 
         try {
             return DB::transaction(function () use ($usuarioId, $fazendaId, $loteId, $animalIds, $chaveIdempotencia, $tipo, $levarParaPiqueteId) {
+                // DAp15: o lote, os animais pela chave e a conferência em PHP, nas linhas travadas.
                 $lote = $this->travarLote($fazendaId, $loteId);
-                // Releitura comum, nunca lockForUpdate: travar a chave que ainda não existe pega uma
-                // trava de intervalo no índice único e dá deadlock (DA10). Tem de vir depois da
-                // primeira trava e antes de qualquer outra leitura comum: a fotografia do
-                // REPEATABLE READ nasce na primeira leitura sem trava, e antes dela não enxergaria
-                // o que o outro pedido gravou.
-                if ($existente = $this->reenvio($fazendaId, $chaveIdempotencia)) {
-                    return $existente;
+                $linhas = app(Travas::class)->animais($animalIds);
+                $confere = $tipo === 'colocados'
+                    ? $linhas->filter(fn ($a) => (int) $a->fazenda_id === $fazendaId && $a->status === 'ativo' && $a->lote_id === null)->count() === count($animalIds)
+                    : $linhas->filter(fn ($a) => (int) $a->fazenda_id === $fazendaId && $a->status === 'ativo' && (int) $a->lote_id === (int) $lote->id && $a->lote_id !== null)->count() === count($animalIds);
+                if ($lote->desfeito_em !== null || ! $confere) {
+                    // Releitura comum, nunca lockForUpdate: travar a chave que ainda não existe pega uma
+                    // trava de intervalo no índice único e dá deadlock (DA10). Só depois das travas: a
+                    // fotografia do REPEATABLE READ nasce na primeira leitura sem trava, e antes dela não
+                    // enxergaria o que o outro pedido gravou. Se foi o mesmo pedido, devolve o reenvio.
+                    if ($existente = $this->reenvio($fazendaId, $chaveIdempotencia)) {
+                        return $existente;
+                    }
+                    $this->garantirVivo($lote);
+                    throw new DomainException($tipo === 'colocados'
+                        ? 'Um ou mais animais não são ativos desta fazenda e sem lote — nenhum efeito parcial aplicado.'
+                        : 'Um ou mais animais não são ativos deste lote — nenhum efeito parcial aplicado.');
                 }
-                $this->garantirVivo($lote);
 
-                if ($tipo === 'colocados') {
-                    $livres = $this->travarAnimaisLivres($fazendaId, $animalIds);
-                    if ($livres->count() !== count($animalIds)) {
-                        throw new DomainException('Um ou mais animais não são ativos desta fazenda e sem lote — nenhum efeito parcial aplicado.');
+                // O lote_id se grava antes de travar os piquetes (M5b): a gravação pode esperar a trava de
+                // intervalo que o mover de um lote vizinho segura, e quem espera ali não segura piquete.
+                Animal::whereIn('id', $animalIds)->update(['lote_id' => $tipo === 'colocados' ? $lote->id : null]);
+
+                $travadas = null;
+                if ($tipo === 'colocados' && $levarParaPiqueteId !== null) {
+                    // Os piquetes: o do "levar" e o lugar atual dos colocados, numa consulta só.
+                    $piquetes = app(Travas::class)->piquetes([$levarParaPiqueteId, ...$linhas->pluck('piquete_id')->filter()->map(fn ($id) => (int) $id)->all()]);
+                    // Só vale piquete onde o lote tem animal ativo (DAp7, "No lote"): leitura comum, sem os colocados.
+                    $estaLa = Animal::where('lote_id', $lote->id)->where('status', 'ativo')
+                        ->where('piquete_id', $levarParaPiqueteId)->whereNotIn('id', $animalIds)->exists();
+                    if (! $estaLa) {
+                        throw new DomainException('Escolha um dos piquetes onde o lote está.');
                     }
-                    if ($levarParaPiqueteId !== null) {
-                        // Sob a trava do lote: só vale piquete onde o lote tem animal ativo (DAp7, "No lote").
-                        $estaLa = Animal::where('lote_id', $lote->id)->where('status', 'ativo')
-                            ->where('piquete_id', $levarParaPiqueteId)->orderBy('id')->lockForUpdate()->exists();
-                        if (! $estaLa) {
-                            throw new DomainException('Escolha um dos piquetes onde o lote está.');
-                        }
-                    }
-                    Animal::whereIn('id', $animalIds)->update(['lote_id' => $lote->id]);
-                } else {
-                    $achados = Animal::where('fazenda_id', $fazendaId)->whereIn('id', $animalIds)
-                        ->where('lote_id', $lote->id)->where('status', 'ativo')
-                        ->orderBy('id')->lockForUpdate()->get();
-                    if ($achados->count() !== count($animalIds)) {
-                        throw new DomainException('Um ou mais animais não são ativos deste lote — nenhum efeito parcial aplicado.');
-                    }
-                    Animal::whereIn('id', $animalIds)->update(['lote_id' => null]);
+                    $travadas = ['animais' => $linhas, 'piquetes' => $piquetes];
                 }
 
                 $this->gravar($usuarioId, $fazendaId, $lote, $tipo, $animalIds, $chaveIdempotencia, $tipo === 'colocados' ? 'lote_animais_colocados' : 'lote_animais_retirados');
@@ -250,7 +256,7 @@ class LoteService
                         'data' => Carbon::today()->toDateString(),
                         'selecao' => ['tipo' => 'animais', 'animal_ids' => $animalIds],
                         'destinos' => [['piquete_id' => $levarParaPiqueteId]],
-                    ], "{$chaveIdempotencia}:levar", true, $lote->id, levarDoLote: true);
+                    ], "{$chaveIdempotencia}:levar", true, $lote->id, levarDoLote: true, travadas: $travadas);
                 }
 
                 return ['reenvio_detectado' => false, 'lote' => $lote->fresh()];
@@ -260,12 +266,11 @@ class LoteService
         }
     }
 
-    /** Trava (ordem de id) e devolve os animais ativos da fazenda e sem lote, entre os pedidos. */
-    private function travarAnimaisLivres(int $fazendaId, array $animalIds)
+    /** Trava pela chave (ordem de id) e devolve, das linhas travadas, os animais ativos da fazenda e sem lote, entre os pedidos. */
+    private function travarAnimaisLivres(int $fazendaId, array $animalIds): Collection
     {
-        return Animal::where('fazenda_id', $fazendaId)->whereIn('id', $animalIds)
-            ->where('status', 'ativo')->whereNull('lote_id')
-            ->orderBy('id')->lockForUpdate()->get();
+        return app(Travas::class)->animais($animalIds)
+            ->filter(fn ($a) => (int) $a->fazenda_id === $fazendaId && $a->status === 'ativo' && $a->lote_id === null);
     }
 
     private function gravar(int $usuarioId, int $fazendaId, Lote $lote, string $tipo, array $animalIds, string $chave, string $evento, array $extra = []): void
@@ -286,7 +291,7 @@ class LoteService
 
     private function travarLote(int $fazendaId, int $loteId): Lote
     {
-        $lote = Lote::where('fazenda_id', $fazendaId)->where('id', $loteId)->lockForUpdate()->first();
+        $lote = app(Travas::class)->lote($fazendaId, $loteId);
         if (! $lote) {
             throw new DomainException('Lote não encontrado nesta fazenda.');
         }

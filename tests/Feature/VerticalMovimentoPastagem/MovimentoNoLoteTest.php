@@ -324,4 +324,21 @@ class MovimentoNoLoteTest extends TestCase
         $this->assertSame($grota, $this->piqueteDe($ids[2]));
         $this->assertSame(0, $this->totalDeMovimentos());
     }
+
+    public function test_levar_o_colocado_que_ja_esta_no_piquete_nao_conta_como_o_lote_estar_la(): void
+    {
+        // DAp15, regra 4: o "está lá" não conta os animais que estão sendo colocados.
+        [$lote] = $this->loteCom(2, 'Garrotes');
+        $acude = $this->piquete('Açude', 30);
+        $livre = $this->animal();
+        $this->noPiquete([$livre], $acude);
+
+        $r = $this->colocar($lote, [$livre], ['levar_para_piquete_id' => $acude]);
+
+        $this->assertRecusa($r, 'Escolha um dos piquetes onde o lote está.');
+        $this->assertNull(DB::table('animais')->where('id', $livre)->value('lote_id'));
+        $this->assertSame($acude, $this->piqueteDe($livre));
+        $this->assertSame(0, DB::table('lote_historico')->where('lote_id', $lote)->where('tipo', 'colocados')->count());
+        $this->assertSame(0, $this->totalDeMovimentos());
+    }
 }
