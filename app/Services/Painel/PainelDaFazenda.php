@@ -1,0 +1,63 @@
+<?php
+
+namespace App\Services\Painel;
+
+use App\Models\Animal;
+use App\Models\Usuario;
+use DomainException;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * DAp2 — o Painel, primeira parte: os avisos de cada módulo, só os que têm algo
+ * a mostrar. Só leitura: cada bloco lê o módulo dono e nunca grava. Os textos
+ * ficam no site. Isolamento por Fazenda igual a todo Service de domínio (INV-029).
+ */
+class PainelDaFazenda
+{
+    /** @return array{avisos: list<array<string, mixed>>} */
+    public function de(int $usuarioId, int $fazendaId): array
+    {
+        $usuario = Usuario::findOrFail($usuarioId);
+        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
+            throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$fazendaId}.");
+        }
+
+        $avisos = [];
+        foreach ([$this->dadosACompletar($fazendaId), $this->contasPendentes($fazendaId)] as $aviso) {
+            if ($aviso !== null) {
+                $avisos[] = $aviso;
+            }
+        }
+
+        return ['avisos' => $avisos];
+    }
+
+    /** A mesma conta do filtro `pendente=1` de AnimalController::index. */
+    private function dadosACompletar(int $fazendaId): ?array
+    {
+        $quantidade = Animal::where('fazenda_id', $fazendaId)->where('status', 'ativo')
+            ->where(fn ($q) => $q->where('sexo', Animal::SEXO_A_SEXAR)->orWhereNull('categoria'))
+            ->count();
+
+        return $quantidade > 0 ? ['tipo' => 'dados_a_completar', 'quantidade' => $quantidade] : null;
+    }
+
+    /** A mesma consulta da aba "Pendentes": formas de pagamento da fazenda com `pago_em` nulo. Vencida: vencimento antes de hoje. */
+    private function contasPendentes(int $fazendaId): ?array
+    {
+        $hoje = now()->toDateString();
+        $conta = DB::table('formas_pagamento')
+            ->join('obrigacoes_financeiras', 'obrigacoes_financeiras.id', '=', 'formas_pagamento.obrigacao_financeira_id')
+            ->where('obrigacoes_financeiras.fazenda_id', $fazendaId)
+            ->whereNull('formas_pagamento.pago_em')
+            ->selectRaw('COUNT(*) as quantidade')
+            ->selectRaw('COALESCE(SUM(CASE WHEN formas_pagamento.vencimento < ? THEN 1 ELSE 0 END), 0) as vencidas', [$hoje])
+            ->first();
+
+        $quantidade = (int) $conta->quantidade;
+
+        return $quantidade > 0
+            ? ['tipo' => 'contas_pendentes', 'quantidade' => $quantidade, 'vencidas' => (int) $conta->vencidas]
+            : null;
+    }
+}
