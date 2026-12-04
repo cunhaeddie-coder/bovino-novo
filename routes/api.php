@@ -22,7 +22,6 @@ use App\Http\Controllers\Api\MotoristaController;
 use App\Http\Controllers\Api\NegociacaoController;
 use App\Http\Controllers\Api\OrdemFreteController;
 use App\Http\Controllers\Api\PatrimonioInicialController;
-use App\Http\Controllers\Api\PiqueteController;
 use App\Http\Controllers\Api\ProducaoLeiteiraController;
 use App\Http\Controllers\Api\ProtocoloReprodutivoController;
 use App\Http\Controllers\Api\TrocaPiqueteController;
@@ -81,9 +80,6 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/producoes-leiteiras', [ProducaoLeiteiraController::class, 'index']);
     Route::post('/producoes-leiteiras', [ProducaoLeiteiraController::class, 'store']);
-
-    Route::get('/piquetes', [PiqueteController::class, 'index']);
-
     Route::get('/trocas-piquete', [TrocaPiqueteController::class, 'index']);
     Route::post('/trocas-piquete', [TrocaPiqueteController::class, 'store']);
 
@@ -149,4 +145,5 @@ Route::middleware('auth:sanctum')->group(function () {
     require __DIR__.'/financeiro.php';
     require __DIR__.'/painel.php';
     require __DIR__.'/configuracoes.php';
+    require __DIR__.'/piquetes.php';
 });

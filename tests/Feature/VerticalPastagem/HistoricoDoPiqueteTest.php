@@ -133,7 +133,7 @@ class HistoricoDoPiqueteTest extends TestCase
         $paraBrejo = $this->garrotes(3, $origem);
         $paraMata = $this->garrotes(2, $origem);
         $outro = $this->garrotes(1, null);
-        $movimento = $this->moverVarios($this->fazenda, $this->dono, '2026-11-18', [$brejo => array_merge($paraBrejo, $outro), $mata => $paraMata], $origem);
+        $movimento = $this->moverVarios($this->fazenda, $this->dono, '2026-11-18', [$brejo => array_merge($paraBrejo, $outro), $mata => $paraMata], $origem, ['origens' => [$outro[0] => null]]);
 
         $saidas = $this->linhas($origem, 'saida');
 

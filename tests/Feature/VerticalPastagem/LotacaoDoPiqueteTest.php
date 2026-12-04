@@ -217,7 +217,7 @@ class LotacaoDoPiqueteTest extends TestCase
 
         $cheio = $this->piqueteLido($soAdultos)['ocupacao'];
         $this->assertSame(['adulto' => 6, 'reprodutor' => 1, 'bezerro' => 0, 'jovem' => 0, 'sem_categoria' => 0], $cheio['por_categoria']);
-        $this->assertSame(['adulto' => 0, 'reprodutor' => 0, 'bezerro' => 0, 'jovem' => 0, 'sem_categoria' => 0], $cheio['soltos_por_categoria']);
+        $this->assertSame(['adulto' => 6, 'reprodutor' => 1, 'bezerro' => 0, 'jovem' => 0, 'sem_categoria' => 0], $cheio['soltos_por_categoria'], 'sem lote, todos são soltos');
 
         $nenhum = $this->piqueteLido($vazio)['ocupacao'];
         $this->assertSame(['adulto' => 0, 'reprodutor' => 0, 'bezerro' => 0, 'jovem' => 0, 'sem_categoria' => 0], $nenhum['por_categoria']);
