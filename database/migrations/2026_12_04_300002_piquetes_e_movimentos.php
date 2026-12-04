@@ -43,6 +43,8 @@ return new class extends Migration
             }
             if (! Schema::hasColumn('piquetes', 'tipo_pastagem_id')) {
                 $table->foreignId('tipo_pastagem_id')->nullable()->constrained('tipos_pastagem');
+            } elseif (! $this->temChave('piquetes', 'tipo_pastagem_id')) {
+                $table->foreign('tipo_pastagem_id')->references('id')->on('tipos_pastagem');
             }
             if (! Schema::hasColumn('piquetes', 'capacidade_media')) {
                 $table->unsignedInteger('capacidade_media')->nullable();
@@ -76,11 +78,15 @@ return new class extends Migration
         Schema::table('animais', function (Blueprint $table) {
             if (! Schema::hasColumn('animais', 'piquete_id')) {
                 $table->foreignId('piquete_id')->nullable()->constrained('piquetes');
+            } elseif (! $this->temChave('animais', 'piquete_id')) {
+                $table->foreign('piquete_id')->references('id')->on('piquetes');
             }
             if (! Schema::hasIndex('animais', ['fazenda_id', 'piquete_id'])) {
                 $table->index(['fazenda_id', 'piquete_id']);
             }
         });
+
+        $this->recriarAsTabelasPelaMetade();
 
         if (! Schema::hasTable('piquete_historico')) {
             Schema::create('piquete_historico', function (Blueprint $table) {
@@ -164,7 +170,9 @@ return new class extends Migration
 
         if (Schema::hasColumn('animais', 'piquete_id')) {
             Schema::table('animais', function (Blueprint $table) {
-                $table->dropForeign(['piquete_id']);
+                if ($this->temChave('animais', 'piquete_id')) {
+                    $table->dropForeign(['piquete_id']);
+                }
                 if (Schema::hasIndex('animais', ['fazenda_id', 'piquete_id'])) {
                     $table->dropIndex(['fazenda_id', 'piquete_id']);
                 }
@@ -173,7 +181,7 @@ return new class extends Migration
         }
 
         Schema::table('piquetes', function (Blueprint $table) {
-            if (Schema::hasColumn('piquetes', 'tipo_pastagem_id')) {
+            if (Schema::hasColumn('piquetes', 'tipo_pastagem_id') && $this->temChave('piquetes', 'tipo_pastagem_id')) {
                 $table->dropForeign(['tipo_pastagem_id']);
             }
             if (Schema::hasIndex('piquetes', ['fazenda_id', 'arquivado_em'])) {
@@ -188,6 +196,67 @@ return new class extends Migration
         ], fn (string $coluna) => Schema::hasColumn('piquetes', $coluna)));
         if ($colunas !== []) {
             Schema::table('piquetes', fn (Blueprint $table) => $table->dropColumn($colunas));
+        }
+    }
+
+    /** A chave estrangeira da coluna existe? */
+    private function temChave(string $tabela, string $coluna): bool
+    {
+        foreach (Schema::getForeignKeys($tabela) as $chave) {
+            if ($chave['columns'] === [$coluna]) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** A tabela existe com todas as chaves estrangeiras e a única do código? */
+    private function tabelaCompleta(string $tabela, int $chaves, array $unica): bool
+    {
+        if (count(Schema::getForeignKeys($tabela)) !== $chaves) {
+            return false;
+        }
+        foreach (Schema::getIndexes($tabela) as $indice) {
+            if ($indice['unique'] && $indice['columns'] === $unica) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * A subida que parou no meio deixa uma tabela nova sem as chaves e sem a
+     * única. Com todas vazias, as incompletas saem (as filhas primeiro) e o
+     * resto da subida as cria de novo; com linha, a subida para sem apagar nada.
+     */
+    private function recriarAsTabelasPelaMetade(): void
+    {
+        // Da filha para a mãe: [tabela, chaves estrangeiras, única].
+        $tabelas = [
+            ['movimento_pastagem_animais', 4, ['movimento_id', 'animal_id']],
+            ['movimento_pastagem_destinos', 2, ['movimento_id', 'piquete_id']],
+            ['movimentos_pastagem', 5, ['fazenda_id', 'chave_idempotencia']],
+            ['piquete_historico', 3, ['fazenda_id', 'chave_idempotencia']],
+        ];
+
+        $existentes = array_values(array_filter($tabelas, fn (array $t) => Schema::hasTable($t[0])));
+        $incompleta = false;
+        foreach ($existentes as [$tabela, $chaves, $unica]) {
+            $incompleta = $incompleta || ! $this->tabelaCompleta($tabela, $chaves, $unica);
+        }
+        if (! $incompleta) {
+            return;
+        }
+
+        foreach ($existentes as [$tabela]) {
+            if (DB::table($tabela)->exists()) {
+                throw new RuntimeException('A migração D ficou pela metade com dados: confira à mão.');
+            }
+        }
+        foreach ($existentes as [$tabela]) {
+            Schema::drop($tabela);
         }
     }
 

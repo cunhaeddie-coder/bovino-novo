@@ -640,4 +640,83 @@ class MigracaoPastagemTest extends TestCase
         $this->assertSame(6, DB::table('movimento_pastagem_destinos')->count());
         $this->assertSame(['a1', 'a2', 'a3'], $this->animaisDo($this->movimentoDa('T1')));
     }
+
+    // ------------------------------------------- a subida pela metade (DAp15, MT)
+
+    /** Cria à mão o movimentos_pastagem sem as chaves e sem a única, e o piquete_id sem a chave. */
+    private function bancoPelaMetade(): void
+    {
+        $this->migracao()->down();
+
+        Schema::table('animais', fn ($table) => $table->unsignedBigInteger('piquete_id')->nullable());
+        Schema::create('movimentos_pastagem', function ($table) {
+            $table->id();
+            $table->unsignedBigInteger('fazenda_id');
+            $table->unsignedBigInteger('usuario_id')->nullable();
+            $table->date('data');
+            $table->unsignedBigInteger('lote_id')->nullable();
+            $table->unsignedBigInteger('troca_piquete_id')->nullable();
+            $table->string('carga', 20)->nullable();
+            $table->timestamp('desfeito_em')->nullable();
+            $table->unsignedBigInteger('desfeito_por')->nullable();
+            $table->string('chave_idempotencia');
+            $table->timestamps();
+        });
+    }
+
+    private function temChave(string $tabela, array $colunas): bool
+    {
+        foreach (Schema::getForeignKeys($tabela) as $chave) {
+            if ($chave['columns'] === $colunas) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function test_sobe_de_novo_sobre_a_tabela_vazia_pela_metade_e_devolve_as_chaves_e_a_unica(): void
+    {
+        $this->bancoPelaMetade();
+        $this->assertFalse($this->temChave('animais', ['piquete_id']));
+        $this->assertFalse($this->temChave('movimentos_pastagem', ['fazenda_id']));
+
+        $this->migracao()->up();
+
+        $this->assertTrue($this->temChave('animais', ['piquete_id']));
+        foreach (['fazenda_id', 'usuario_id', 'lote_id', 'troca_piquete_id', 'desfeito_por'] as $coluna) {
+            $this->assertTrue($this->temChave('movimentos_pastagem', [$coluna]), "falta a chave de {$coluna}");
+        }
+        $unica = $this->indice('movimentos_pastagem', ['fazenda_id', 'chave_idempotencia']);
+        $this->assertNotNull($unica);
+        $this->assertTrue($unica['unique']);
+        $this->assertTrue($this->indice('movimentos_pastagem', ['troca_piquete_id'])['unique']);
+        foreach (self::TABELAS as $tabela) {
+            $this->assertTrue(Schema::hasTable($tabela));
+        }
+
+        // e continua reversível
+        $this->migracao()->down();
+        $this->assertFalse(Schema::hasTable('movimentos_pastagem'));
+        $this->assertFalse(Schema::hasColumn('animais', 'piquete_id'));
+    }
+
+    public function test_a_tabela_pela_metade_com_linha_para_a_subida_com_a_frase_e_nao_apaga_nada(): void
+    {
+        $this->bancoPelaMetade();
+        DB::table('movimentos_pastagem')->insert([
+            'fazenda_id' => $this->fazenda, 'data' => '2026-10-01', 'chave_idempotencia' => 'meio',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        try {
+            $this->migracao()->up();
+            $this->fail('a subida devia parar');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('A migração D ficou pela metade com dados: confira à mão.', $e->getMessage());
+        }
+
+        $this->assertSame(1, DB::table('movimentos_pastagem')->count());
+        $this->assertFalse($this->temChave('movimentos_pastagem', ['fazenda_id']));
+    }
 }
