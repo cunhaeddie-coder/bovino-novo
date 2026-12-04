@@ -34,7 +34,7 @@ class EventoSaudeController extends Controller
 
         // DAc8: os animais inteiros, também os que já saíram do rebanho.
         $ids = $eventos->pluck('animal_ids')->flatten()->unique()->all();
-        $animais = Animal::where('fazenda_id', $dados['fazenda_id'])->whereIn('id', $ids)->get()->keyBy('id');
+        $animais = Animal::with('piquete:id,nome')->where('fazenda_id', $dados['fazenda_id'])->whereIn('id', $ids)->get()->keyBy('id');
 
         $lista = $eventos->map(function (EventoSaude $evento) use ($animais) {
             $consumo = $evento->consumoInsumo;

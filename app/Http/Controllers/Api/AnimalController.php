@@ -38,6 +38,8 @@ class AnimalController extends Controller
             'raca' => ['nullable', 'string'],
             'tipo_origem' => ['nullable', 'string'],
             'lote_id' => ['nullable', 'integer'],
+            'piquete_id' => ['nullable', 'integer'],
+            'sem_piquete' => ['nullable', Rule::in(['0', '1', 0, 1, true, false, 'true', 'false'])],
             'sexo' => ['nullable', 'string', Rule::in(Animal::SEXOS)],
             'pendente' => ['nullable', Rule::in(['0', '1', 0, 1, true, false, 'true', 'false'])],
         ]);
@@ -45,7 +47,7 @@ class AnimalController extends Controller
         $fazendaId = (int) $dados['fazenda_id'];
         $this->garantirRelacao($request, $fazendaId);
 
-        $query = Animal::where('fazenda_id', $fazendaId)->with('lote:id,nome');
+        $query = Animal::where('fazenda_id', $fazendaId)->with(['lote:id,nome', 'piquete:id,nome']);
         if (! empty($dados['status'])) {
             $query->where('status', $dados['status']);
         }
@@ -76,6 +78,13 @@ class AnimalController extends Controller
         }
         if (array_key_exists('lote_id', $dados) && $dados['lote_id'] !== null) {
             $query->where('lote_id', $dados['lote_id']);
+        }
+        // DAp9: com o filtro de lugar a lista traz só os ativos; o piquete de outra fazenda dá lista vazia.
+        if (array_key_exists('piquete_id', $dados) && $dados['piquete_id'] !== null) {
+            $query->where('status', 'ativo')->where('piquete_id', $dados['piquete_id']);
+        }
+        if ($request->boolean('sem_piquete')) {
+            $query->where('status', 'ativo')->whereNull('piquete_id');
         }
 
         // Resumo (DA7): animais ativos da fazenda, sem os filtros do pedido.

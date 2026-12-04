@@ -29,7 +29,7 @@ class ConfirmacaoPrenhezController extends Controller
         }
 
         $confirmacoes = ConfirmacaoPrenhez::where('fazenda_id', $dados['fazenda_id'])->orderByDesc('data_confirmacao')->get();
-        $animais = Animal::where('fazenda_id', $dados['fazenda_id'])->whereIn('id', $confirmacoes->pluck('vaca_id')->unique())->get()->keyBy('id');
+        $animais = Animal::with('piquete:id,nome')->where('fazenda_id', $dados['fazenda_id'])->whereIn('id', $confirmacoes->pluck('vaca_id')->unique())->get()->keyBy('id');
         $confirmacoes = $confirmacoes->map(fn (ConfirmacaoPrenhez $c) => array_merge($c->toArray(), [
             'vaca' => ResumoDoAnimal::de($animais[$c->vaca_id]),
         ]));

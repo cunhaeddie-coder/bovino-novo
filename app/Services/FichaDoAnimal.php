@@ -28,7 +28,7 @@ class FichaDoAnimal
             throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
         }
 
-        $animal = Animal::with(['lote:id,nome', 'mae'])->where('fazenda_id', $fazendaId)->where('id', $animalId)->first();
+        $animal = Animal::with(['lote:id,nome', 'piquete:id,nome', 'mae.piquete:id,nome'])->where('fazenda_id', $fazendaId)->where('id', $animalId)->first();
         if ($animal === null) {
             throw new DomainException('Animal não encontrado.');
         }
@@ -61,6 +61,7 @@ class FichaDoAnimal
                 'tipo_origem' => $animal->tipo_origem,
                 'custo_aquisicao' => $animal->custo_aquisicao,
                 'lote' => $animal->lote ? ['id' => $animal->lote->id, 'nome' => $animal->lote->nome] : null,
+                'piquete' => $animal->piquete ? ['id' => $animal->piquete->id, 'nome' => $animal->piquete->nome] : null,
                 'mae' => $animal->mae ? ResumoDoAnimal::de($animal->mae) : null,
                 'funcao_reprodutiva' => $animal->funcao_reprodutiva,
                 'data_saida' => $animal->data_saida?->format('Y-m-d'),
@@ -71,7 +72,7 @@ class FichaDoAnimal
 
     private function cios(Animal $animal): array
     {
-        return MarcacaoCio::with('rufiao')->where('fazenda_id', $animal->fazenda_id)->where('vaca_id', $animal->id)->get()
+        return MarcacaoCio::with('rufiao.piquete:id,nome')->where('fazenda_id', $animal->fazenda_id)->where('vaca_id', $animal->id)->get()
             ->map(fn (MarcacaoCio $m) => [
                 'data' => $m->data_marcacao->format('Y-m-d'), '_id' => $m->id, 'tipo' => 'cio',
                 'marcacao_id' => $m->id, 'quem_montou' => $m->rufiao ? ResumoDoAnimal::de($m->rufiao) : null,
@@ -80,7 +81,7 @@ class FichaDoAnimal
 
     private function montou(Animal $animal): array
     {
-        return MarcacaoCio::with('vaca')->where('fazenda_id', $animal->fazenda_id)->where('rufiao_id', $animal->id)->get()
+        return MarcacaoCio::with('vaca.piquete:id,nome')->where('fazenda_id', $animal->fazenda_id)->where('rufiao_id', $animal->id)->get()
             ->map(fn (MarcacaoCio $m) => [
                 'data' => $m->data_marcacao->format('Y-m-d'), '_id' => $m->id, 'tipo' => 'montou',
                 'marcacao_id' => $m->id, 'vaca' => $m->vaca ? ResumoDoAnimal::de($m->vaca) : null,

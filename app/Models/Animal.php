@@ -135,6 +135,11 @@ class Animal extends Model
         return $this->belongsTo(Lote::class);
     }
 
+    public function piquete(): BelongsTo
+    {
+        return $this->belongsTo(Piquete::class);
+    }
+
     public function mae(): BelongsTo
     {
         return $this->belongsTo(Animal::class, 'mae_id');

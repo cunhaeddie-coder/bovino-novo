@@ -95,7 +95,7 @@ class LeituraDoPiquete
     /** @return array<int, array<string, mixed>> */
     private static function animais(int $fazendaId, int $piqueteId): array
     {
-        return Animal::where('fazenda_id', $fazendaId)->where('piquete_id', $piqueteId)->where('status', 'ativo')
+        return Animal::with('piquete:id,nome')->where('fazenda_id', $fazendaId)->where('piquete_id', $piqueteId)->where('status', 'ativo')
             ->orderBy('id')->get()->map(function (Animal $a) {
                 $lote = $a->lote_id === null ? null : DB::table('lotes')->where('id', $a->lote_id)->first(['id', 'nome']);
 
