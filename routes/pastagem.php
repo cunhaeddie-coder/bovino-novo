@@ -5,6 +5,7 @@
 use App\Http\Controllers\Api\MovimentoPastagemController;
 use Illuminate\Support\Facades\Route;
 
+Route::get('/pastagem/avisos', [MovimentoPastagemController::class, 'avisos']);
 Route::get('/pastagem/movimentos', [MovimentoPastagemController::class, 'index']);
 Route::post('/pastagem/movimentos', [MovimentoPastagemController::class, 'store']);
 Route::post('/pastagem/movimentos/previa', [MovimentoPastagemController::class, 'previa']);
