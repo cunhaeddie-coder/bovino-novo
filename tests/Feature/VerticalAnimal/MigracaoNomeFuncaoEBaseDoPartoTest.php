@@ -129,7 +129,7 @@ class MigracaoNomeFuncaoEBaseDoPartoTest extends TestCase
         $this->assertSame('2026-05-02', $c->data_base_parto->toDateString());
     }
 
-    public function test_resumo_do_animal_tem_os_sete_campos(): void
+    public function test_resumo_do_animal_tem_os_oito_campos(): void
     {
         $fazenda = Fazenda::create(['nome' => 'A'])->id;
         $a = $this->animal($fazenda, ['nome' => 'Mimosa', 'sexo' => 'macho', 'categoria' => 'jovem', 'raca' => 'Angus', 'funcao_reprodutiva' => 'touro']);
@@ -137,6 +137,7 @@ class MigracaoNomeFuncaoEBaseDoPartoTest extends TestCase
         $this->assertSame([
             'id' => $a->id, 'nome' => 'Mimosa', 'sexo' => 'macho', 'categoria' => 'jovem',
             'raca' => 'Angus', 'status' => 'ativo', 'funcao_reprodutiva' => 'touro',
-        ], ResumoDoAnimal::de($a->fresh()));
+            'piquete' => null,
+        ], ResumoDoAnimal::de($a->fresh()), 'o piquete entra pela DAp9 da Pastagem');
     }
 }

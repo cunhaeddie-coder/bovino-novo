@@ -6,11 +6,14 @@ use App\Models\Animal;
 use App\Models\FormaPagamento;
 use App\Models\LancamentoFiscal;
 use App\Models\ObrigacaoFinanceira;
+use App\Models\Piquete;
 use App\Models\ResponsavelFiscal;
 use App\Models\Usuario;
 use App\Models\Venda;
 use App\Services\Concerns\DeclaraParcelas;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\PiqueteNaFrase;
+use App\Support\RotuloDoAnimal;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -310,6 +313,18 @@ class VendaService
                         ->where('status', 'vendido')
                         ->lockForUpdate()
                         ->get();
+
+                    // DAp13: o devolvido volta ao último piquete. Os piquetes deles são travados em
+                    // ordem de id e o arquivado_em é conferido sob a trava, antes de mudar qualquer
+                    // linha: nenhum animal ativo fica num piquete arquivado.
+                    $piquetesDeVolta = Piquete::whereIn('id', $animaisQueVoltam->pluck('piquete_id')->filter()->unique()->all())
+                        ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+                    foreach ($animaisQueVoltam->sortBy('id') as $animal) {
+                        $piquete = $piquetesDeVolta->get($animal->piquete_id);
+                        if ($piquete !== null && $piquete->arquivado_em !== null) {
+                            throw new DomainException(RotuloDoAnimal::de($animal->sexo, $animal->categoria, (int) $animal->id, true).' volta para o '.PiqueteNaFrase::de($piquete->nome).', que está arquivado: reative o '.PiqueteNaFrase::de($piquete->nome).' antes de corrigir a venda.');
+                        }
+                    }
 
                     foreach ($animaisQueVoltam as $animal) {
                         $animal->update(['status' => 'ativo', 'data_saida' => null]);

@@ -15,7 +15,7 @@ use Illuminate\Database\QueryException;
  * todos os 19 verticais anteriores, nenhum LAB-FA/LAB-SA reproduz este
  * cenário no Atual — a única evidência é a confirmação direta do produtor
  * (PERGUNTAS-DOMINIO.md, pergunta 54). INSERT puro, sem lockForUpdate(),
- * mais simples até que RotacaoPastagemService (sem leitura de histórico —
+ * mais simples até que MovimentoPastagemService (sem leitura de histórico —
  * aqui não há cálculo algum, só o registro do fato).
  */
 class IncendioService

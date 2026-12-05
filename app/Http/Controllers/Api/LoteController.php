@@ -53,7 +53,8 @@ class LoteController extends Controller
     public function colocar(Request $request, int $lote)
     {
         $dados = $this->validarAcao($request);
-        $r = $this->lotes->colocar($request->user()->id, (int) $dados['fazenda_id'], $lote, $dados['animal_ids'], $dados['chave_idempotencia']);
+        $dados += $request->validate(['levar_para_piquete_id' => ['nullable', 'integer']]);
+        $r = $this->lotes->colocar($request->user()->id, (int) $dados['fazenda_id'], $lote, $dados['animal_ids'], $dados['chave_idempotencia'], isset($dados['levar_para_piquete_id']) ? (int) $dados['levar_para_piquete_id'] : null);
 
         return response()->json($this->resposta($r));
     }

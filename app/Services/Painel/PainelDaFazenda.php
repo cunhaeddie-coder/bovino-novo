@@ -4,6 +4,7 @@ namespace App\Services\Painel;
 
 use App\Models\Animal;
 use App\Models\Usuario;
+use App\Services\Pastagem\AvisosDaPastagem;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -14,6 +15,8 @@ use Illuminate\Support\Facades\DB;
  */
 class PainelDaFazenda
 {
+    public function __construct(private readonly AvisosDaPastagem $pastagem) {}
+
     /** @return array{avisos: list<array<string, mixed>>} */
     public function de(int $usuarioId, int $fazendaId): array
     {
@@ -29,7 +32,8 @@ class PainelDaFazenda
             }
         }
 
-        return ['avisos' => $avisos];
+        // Depois dos dois acima: os avisos da Pastagem (DAp8), os mesmos da rota do Manejo.
+        return ['avisos' => [...$avisos, ...$this->pastagem->de($usuarioId, $fazendaId)]];
     }
 
     /** A mesma conta do filtro `pendente=1` de AnimalController::index. */

@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 use LogicException;
 
 class Animal extends Model
@@ -25,7 +26,7 @@ class Animal extends Model
 
     protected $table = 'animais';
 
-    protected $fillable = ['fazenda_id', 'lote_id', 'custo_aquisicao', 'status', 'categoria', 'finalidade', 'data_saida', 'tipo_origem', 'mae_id', 'peso_nascimento', 'raca', 'sexo', 'nome', 'funcao_reprodutiva'];
+    protected $fillable = ['fazenda_id', 'lote_id', 'custo_aquisicao', 'status', 'categoria', 'finalidade', 'data_saida', 'tipo_origem', 'mae_id', 'peso_nascimento', 'raca', 'sexo', 'nome', 'funcao_reprodutiva', 'piquete_id'];
 
     protected $casts = [
         'data_saida' => 'date',
@@ -97,6 +98,24 @@ class Animal extends Model
         static::creating($guardaFuncao);
         static::updating($guardaFuncao);
 
+        // Lugar atual (DAp3): o piquete é da mesma fazenda do animal.
+        $guardaPiquete = function (self $animal) {
+            $piqueteId = $animal->getAttribute('piquete_id');
+            if ($piqueteId === null) {
+                return;
+            }
+            if ($animal->exists && ! $animal->isDirty(['piquete_id', 'fazenda_id'])) {
+                return;
+            }
+            $fazendaDoPiquete = DB::table('piquetes')->where('id', $piqueteId)->value('fazenda_id');
+            if ($fazendaDoPiquete !== null && (int) $fazendaDoPiquete !== (int) $animal->getAttribute('fazenda_id')) {
+                throw new LogicException('O piquete do animal precisa ser da mesma fazenda dele.');
+            }
+        };
+
+        static::creating($guardaPiquete);
+        static::updating($guardaPiquete);
+
         static::updating(function (self $animal) {
             if ($animal->getOriginal('status') === 'transferido') {
                 throw new LogicException(
@@ -114,6 +133,11 @@ class Animal extends Model
     public function lote(): BelongsTo
     {
         return $this->belongsTo(Lote::class);
+    }
+
+    public function piquete(): BelongsTo
+    {
+        return $this->belongsTo(Piquete::class);
     }
 
     public function mae(): BelongsTo

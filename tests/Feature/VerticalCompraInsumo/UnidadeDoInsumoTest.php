@@ -118,7 +118,7 @@ class UnidadeDoInsumoTest extends TestCase
         $resposta = $this->auth()->postJson("/api/insumos/{$antigo->id}/unidade", ['fazenda_id' => $this->fazenda, 'unidade' => 'frasco']);
 
         $resposta->assertStatus(422);
-        $resposta->assertJsonPath('mensagem', 'A unidade da Vacina contra aftosa já é dose; corrigir fica para a etapa 4.');
+        $resposta->assertJsonPath('mensagem', 'A unidade do insumo Vacina contra aftosa já é dose; corrigir fica para a etapa 4.');
         $this->assertSame('dose', $antigo->fresh()->unidade);
         $this->assertSame(1, EventoDominio::where('tipo', 'insumo_unidade_informada')->count());
     }

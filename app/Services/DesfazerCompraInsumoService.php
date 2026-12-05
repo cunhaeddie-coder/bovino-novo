@@ -80,7 +80,7 @@ class DesfazerCompraInsumoService
                     $insumo = $insumos[$item->insumo_id];
                     if ((float) $insumo->quantidade < (float) $item->quantidade) {
                         throw new DomainException(
-                            "Não dá para desfazer: a {$insumo->nome} tem ".UnidadeDoInsumo::quantidade($insumo->quantidade, $insumo->unidade)
+                            "Não dá para desfazer: o insumo {$insumo->nome} tem ".UnidadeDoInsumo::quantidade($insumo->quantidade, $insumo->unidade)
                             .' no estoque e esta compra trouxe '.UnidadeDoInsumo::numero($item->quantidade).'. O que já foi usado não volta ao estoque.'
                         );
                     }
