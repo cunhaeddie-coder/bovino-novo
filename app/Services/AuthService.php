@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Usuario;
 use DomainException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Laravel\Sanctum\PersonalAccessToken;
 
@@ -19,6 +20,8 @@ use Laravel\Sanctum\PersonalAccessToken;
  */
 class AuthService
 {
+    public function __construct(private readonly TravaDeEntrada $trava) {}
+
     public function registrar(string $nome, ?string $email, ?string $celular, string $senha): Usuario
     {
         if (trim($nome) === '') {
@@ -49,20 +52,35 @@ class AuthService
         }
     }
 
+    /**
+     * DA5: só e-mail. Sem `@` ou sem conta, a senha é conferida contra um hash fixo (tempo parecido) e a resposta
+     * é a mesma da senha errada.
+     */
     public function login(string $identificador, string $senha): Usuario
     {
-        $identificador = trim($identificador);
-        $usuario = str_contains($identificador, '@')
-            ? Usuario::where('email', $identificador)->first()
-            : Usuario::where('celular', $identificador)->first();
+        $email = mb_strtolower(trim($identificador));
 
-        // Mensagem genérica de propósito — nunca revela se o identificador
-        // existe (SCHEMA-CONTRATO-AUTENTICACAO.md §4).
-        if (! $usuario || $usuario->senha === null || ! Hash::check($senha, $usuario->senha)) {
+        $this->trava->reservar($email);
+
+        $usuario = str_contains($email, '@') ? Usuario::where('email', $email)->first() : null;
+        $hash = $usuario?->senha ?? self::hashFixo();
+        $confere = Hash::check($senha, $hash);
+
+        // Mensagem genérica de propósito — nunca revela se o e-mail existe
+        // (SCHEMA-CONTRATO-AUTENTICACAO.md §4).
+        if (! $usuario || $usuario->senha === null || ! $confere) {
             throw new DomainException('Credenciais inválidas.');
         }
 
+        $this->trava->devolver($email);
+
         return $usuario;
+    }
+
+    private static function hashFixo(): string
+    {
+        // No cache (não em static): no PHP-FPM a static some a cada pedido e o e-mail sem conta gastaria dois bcrypt.
+        return Cache::rememberForever('entrar:hash-fixo', fn () => Hash::make('hash-fixo-para-email-sem-conta'));
     }
 
     public function logout(Usuario $usuario): void

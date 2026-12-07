@@ -65,6 +65,14 @@ return [
             'replace_placeholders' => true,
         ],
 
+        // E-mail em arquivo no ambiente de teste de tela (DA4): o site lê os links dali.
+        'emails' => [
+            'driver' => 'single',
+            'path' => storage_path('logs/emails.log'),
+            'level' => 'debug',
+            'replace_placeholders' => true,
+        ],
+
         'daily' => [
             'driver' => 'daily',
             'path' => storage_path('logs/laravel.log'),

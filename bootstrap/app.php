@@ -1,10 +1,13 @@
 <?php
 
+use App\Http\Middleware\LimiteAtomico;
+use App\Http\Middleware\ProxyDaCloudflare;
 use App\Http\Middleware\SessaoComPrazoAbsoluto;
 use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 
@@ -27,6 +30,13 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // DA11 (A12): sessão em cookie do Sanctum (modo de site próprio) e o
         // prazo de 30 dias desde o login, depois do início da sessão.
+        // DA5: o endereço real vem do CF-Connecting-IP, só quando o pedido chega por uma faixa da Cloudflare.
+        $middleware->replace(TrustProxies::class, ProxyDaCloudflare::class);
+
+        // DA5b: o `throttle` conta antes de conferir. O alias() troca a lista inteira de apelidos próprios:
+        // quem precisar de outro apelido o acrescenta nesta mesma chamada.
+        $middleware->alias(['throttle' => LimiteAtomico::class]);
+
         $middleware->statefulApi();
         $middleware->appendToGroup('api', SessaoComPrazoAbsoluto::class);
     })

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Laravel\Sanctum\HasApiTokens;
@@ -22,7 +23,14 @@ class Usuario extends Authenticatable
 
     protected $casts = [
         'eh_administrador' => 'boolean',
+        'email_confirmado_em' => 'datetime',
     ];
+
+    // DA2 (etapa 3): o e-mail é sempre gravado em minúsculas e sem espaço nas pontas.
+    protected function email(): Attribute
+    {
+        return Attribute::set(fn (?string $valor) => $valor === null ? null : mb_strtolower(trim($valor)));
+    }
 
     // Sanctum/Auth chamam getAuthPassword() pra comparar hash — não existe
     // coluna "password" aqui, o campo real é "senha" (VERTICAL-AUTENTICACAO.md
