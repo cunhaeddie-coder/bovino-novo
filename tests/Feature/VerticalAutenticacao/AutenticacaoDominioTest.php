@@ -68,11 +68,22 @@ class AutenticacaoDominioTest extends TestCase
         $this->assertSame(0, $usuario->tokens()->count());
     }
 
-    public function test_login_com_celular_detecta_identificador_sem_arroba(): void
+    /** DA5: entrar é só com e-mail; o celular deixou de ser identificador. */
+    public function test_login_com_celular_e_recusado_com_a_mesma_mensagem_da_senha_errada(): void
     {
         $this->auth->registrar('José', null, '69999999999', 'senha123');
 
-        $usuario = $this->auth->login('69999999999', 'senha123');
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('Credenciais inválidas.');
+        $this->auth->login('69999999999', 'senha123');
+    }
+
+    /** DA5: o e-mail é comparado em minúsculas e sem espaços nas pontas. */
+    public function test_login_com_email_em_maiusculas_e_com_espacos_entra(): void
+    {
+        $this->auth->registrar('José', 'jose@fazenda.com', null, 'senha123');
+
+        $usuario = $this->auth->login('  JOSE@Fazenda.COM ', 'senha123');
 
         $this->assertSame('José', $usuario->nome);
     }

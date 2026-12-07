@@ -3,7 +3,6 @@
 use App\Http\Controllers\Api\AnimalController;
 use App\Http\Controllers\Api\AnuncioController;
 use App\Http\Controllers\Api\ArrendamentoController;
-use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CompraController;
 use App\Http\Controllers\Api\CompraInsumoController;
 use App\Http\Controllers\Api\ConfirmacaoPrenhezController;
@@ -27,15 +26,10 @@ use App\Http\Controllers\Api\ProtocoloReprodutivoController;
 use App\Http\Controllers\Api\VendaController;
 use Illuminate\Support\Facades\Route;
 
-// SCHEMA-CONTRATO-AUTENTICACAO.md §5 — primeira rota HTTP real do projeto.
-Route::get('/auth/csrf', [AuthController::class, 'csrf']);
-Route::post('/auth/registrar', [AuthController::class, 'registrar']);
-Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:login');
+// Conta e entrada (DA16): sem login e com login, no próprio arquivo.
+require __DIR__.'/conta.php';
 
 Route::middleware('auth:sanctum')->group(function () {
-    Route::post('/auth/logout', [AuthController::class, 'logout']);
-    Route::get('/auth/eu', [AuthController::class, 'eu']);
-
     // Fatia vertical de frontend (Decisão #10 reaberta 15/09/2026) — expõe
     // exatamente os 4 verticais já aprovados em EXCECAO-MATRIZ-FASE3.md.
     // Leitura de apoio (nunca escreve, isolamento por Fazenda igual a todo
