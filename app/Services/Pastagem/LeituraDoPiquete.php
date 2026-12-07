@@ -4,8 +4,8 @@ namespace App\Services\Pastagem;
 
 use App\Models\Animal;
 use App\Models\Piquete;
+use App\Support\HojeDaFazenda;
 use App\Support\ResumoDoAnimal;
-use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -28,7 +28,7 @@ class LeituraDoPiquete
     {
         $lista = $piquetes->values()->all();
         $ids = array_map(fn (Piquete $p) => $p->id, $lista);
-        $hoje = Carbon::today();
+        $hoje = HojeDaFazenda::dia();
 
         $configuracao = (array) (DB::table('configuracoes_fazenda')->where('fazenda_id', $fazendaId)->first() ?? []);
         $linhas = LinhaDoTempoDoPiquete::de($fazendaId, $ids);

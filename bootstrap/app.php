@@ -6,6 +6,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -42,5 +43,23 @@ return Application::configure(basePath: dirname(__DIR__))
             if ($request->is('api/*')) {
                 return response()->json(['mensagem' => $e->getMessage()], 422);
             }
+        });
+
+        // DAr8 (RT01): num pedido à API a recusa já vira 422 pra quem pediu; no registro
+        // fica uma linha INFO, sem rastro, e não um ERROR. Fora de pedido (fila, comando,
+        // agendador) ninguém recebe o 422: lá é defeito e segue o registro padrão (ERROR).
+        $exceptions->report(function (DomainException $e) {
+            $pedido = request();
+            if (! $pedido->is('api/*')) {
+                return null;
+            }
+
+            Log::info('Recusa de regra: '.$e->getMessage(), [
+                'metodo' => $pedido->method(),
+                'caminho' => $pedido->path(),
+                'usuario_id' => $pedido->user()?->getAuthIdentifier(),
+            ]);
+
+            return false;
         });
     })->create();

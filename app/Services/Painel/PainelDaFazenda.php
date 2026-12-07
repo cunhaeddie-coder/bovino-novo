@@ -5,6 +5,7 @@ namespace App\Services\Painel;
 use App\Models\Animal;
 use App\Models\Usuario;
 use App\Services\Pastagem\AvisosDaPastagem;
+use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -49,7 +50,7 @@ class PainelDaFazenda
     /** A mesma consulta da aba "Pendentes": formas de pagamento da fazenda com `pago_em` nulo. Vencida: vencimento antes de hoje. */
     private function contasPendentes(int $fazendaId): ?array
     {
-        $hoje = now()->toDateString();
+        $hoje = HojeDaFazenda::data();
         $conta = DB::table('formas_pagamento')
             ->join('obrigacoes_financeiras', 'obrigacoes_financeiras.id', '=', 'formas_pagamento.obrigacao_financeira_id')
             ->where('obrigacoes_financeiras.fazenda_id', $fazendaId)

@@ -11,6 +11,7 @@ use App\Models\PiqueteHistorico;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Travas;
+use App\Support\HojeDaFazenda;
 use App\Support\PiqueteNaFrase;
 use App\Support\RotuloDoAnimal;
 use Carbon\Carbon;
@@ -186,7 +187,7 @@ class MovimentoPastagemService
         $plano = $this->planejar($animais, $destinos, $data, $travada['tipo'] === 'lote', false);
 
         $configuracao = (array) (DB::table('configuracoes_fazenda')->where('fazenda_id', $fazendaId)->first() ?? []);
-        $mes = (int) Carbon::today()->format('n');
+        $mes = (int) HojeDaFazenda::dia()->format('n');
         $descansos = $this->descansos($fazendaId, $plano, $data);
 
         $idsDosPiquetes = array_map(fn ($d) => (int) $d['piquete']->id, $plano['destinos']);
@@ -725,7 +726,7 @@ class MovimentoPastagemService
         if (! is_string($data) || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $data) || Carbon::createFromFormat('Y-m-d', $data)->format('Y-m-d') !== $data) {
             throw new DomainException('Informe a data.');
         }
-        if ($data > Carbon::today()->toDateString()) {
+        if ($data > HojeDaFazenda::data()) {
             throw new DomainException('A data não pode ser depois de hoje.');
         }
 

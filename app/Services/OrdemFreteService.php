@@ -10,6 +10,7 @@ use App\Models\ObrigacaoFinanceira;
 use App\Models\OrdemFrete;
 use App\Models\PropostaFrete;
 use App\Models\Usuario;
+use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -164,7 +165,7 @@ class OrdemFreteService
             'nome' => "Frete #{$ordem->id}",
             'unidade' => 'dinheiro',
             'valor' => $ordem->valor_frete,
-            'data' => now(),
+            'data' => HojeDaFazenda::dia(),
             'vencimento' => $vencimento,
             'pago_em' => null,
         ]);

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\FormaPagamento;
 use App\Models\Usuario;
 use App\Services\FormaPagamentoService;
+use App\Services\OrigemDaConta;
 use DomainException;
 use Illuminate\Http\Request;
 
@@ -30,7 +31,7 @@ class FormaPagamentoController extends Controller
             throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$dados['fazenda_id']}.");
         }
 
-        $query = FormaPagamento::with('obrigacaoFinanceira')
+        $query = FormaPagamento::with(OrigemDaConta::RELACOES)
             ->whereHas('obrigacaoFinanceira', fn ($q) => $q->where('fazenda_id', $dados['fazenda_id']));
 
         if (($dados['status'] ?? null) === 'pendente') {
@@ -39,7 +40,18 @@ class FormaPagamentoController extends Controller
             $query->whereNotNull('pago_em');
         }
 
-        return response()->json(['formas_pagamento' => $query->orderBy('vencimento')->get()]);
+        $origem = app(OrigemDaConta::class);
+        $formas = $query->orderBy('vencimento')->get()->map(function (FormaPagamento $forma) use ($origem) {
+            $deOnde = $origem->de($forma->obrigacaoFinanceira);
+            // As relações servem só para a origem: a resposta segue com a obrigação rasa, como antes.
+            $forma->obrigacaoFinanceira->setRelations([]);
+            $item = $forma->toArray();
+            $item['origem'] = $deOnde;
+
+            return $item;
+        });
+
+        return response()->json(['formas_pagamento' => $formas]);
     }
 
     public function liquidar(Request $request, int $formaPagamento)

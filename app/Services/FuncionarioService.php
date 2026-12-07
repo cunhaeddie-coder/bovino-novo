@@ -9,6 +9,7 @@ use App\Models\ItemAcertoRescisao;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -179,7 +180,7 @@ class FuncionarioService
                         'nome' => $item['nome'],
                         'unidade' => 'dinheiro',
                         'valor' => $item['valor'],
-                        'data' => now(),
+                        'data' => HojeDaFazenda::dia(),
                         'vencimento' => $item['vencimento'],
                         'pago_em' => null,
                     ]);

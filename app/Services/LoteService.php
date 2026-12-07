@@ -8,6 +8,7 @@ use App\Models\LoteHistorico;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Pastagem\MovimentoPastagemService;
+use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -253,7 +254,7 @@ class LoteService
                 if ($levarParaPiqueteId !== null) {
                     // O "levar": mesma transação, data de hoje, só os que ainda não estão lá (nenhum: sem movimento).
                     app(MovimentoPastagemService::class)->moverNaTransacao($usuarioId, $fazendaId, [
-                        'data' => Carbon::today()->toDateString(),
+                        'data' => HojeDaFazenda::data(),
                         'selecao' => ['tipo' => 'animais', 'animal_ids' => $animalIds],
                         'destinos' => [['piquete_id' => $levarParaPiqueteId]],
                     ], "{$chaveIdempotencia}:levar", true, $lote->id, levarDoLote: true, travadas: $travadas);
