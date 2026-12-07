@@ -8,6 +8,7 @@ use App\Models\Funcionario;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\HojeDaFazenda;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -60,7 +61,7 @@ class FolhaPagamentoService
                         'nome' => 'Salário',
                         'unidade' => 'dinheiro',
                         'valor' => $funcionario->salario,
-                        'data' => now(),
+                        'data' => HojeDaFazenda::dia(),
                         'vencimento' => $vencimento,
                         'pago_em' => null,
                     ]);

@@ -10,6 +10,7 @@ use App\Models\ObrigacaoFinanceira;
 use App\Models\Usuario;
 use App\Models\Venda;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\HojeDaFazenda;
 use DateTimeImmutable;
 use DomainException;
 use Illuminate\Support\Facades\DB;
@@ -102,7 +103,7 @@ class FormaPagamentoService
                 return $this->jaLiquidada($forma, $fazendaId);
             }
 
-            $hoje = now()->toDateString();
+            $hoje = HojeDaFazenda::data();
             $valorEmReais = $forma->unidade === 'arroba'
                 ? round((float) $forma->valor * $cotacaoArroba, 2)
                 : (float) $forma->valor;
@@ -444,7 +445,7 @@ class FormaPagamentoService
             'nome' => "Diferença de {$editada->nome}",
             'unidade' => 'dinheiro',
             'valor' => $diferenca,
-            'data' => now(),
+            'data' => HojeDaFazenda::dia(),
             'vencimento' => $editada->vencimento,
             'pago_em' => null,
         ]);

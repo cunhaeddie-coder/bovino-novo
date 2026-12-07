@@ -7,6 +7,7 @@ use App\Models\Fazenda;
 use App\Models\TransferenciaAnimal;
 use App\Models\TransferenciaFazenda;
 use App\Models\Usuario;
+use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -142,7 +143,7 @@ class TransferenciaFazendaService
 
                 $animaisDestino = [];
                 foreach ($animaisOrigem as $animalOrigem) {
-                    $animalOrigem->update(['status' => 'transferido', 'data_saida' => now()->toDateString()]);
+                    $animalOrigem->update(['status' => 'transferido', 'data_saida' => HojeDaFazenda::data()]);
 
                     // Categoria/finalidade/mae_id/peso_nascimento não são
                     // herdados (VERTICAL-TRANSFERENCIA-FAZENDA.md §3.6/§7) —

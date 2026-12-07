@@ -1,0 +1,32 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\ObrigacaoFinanceira;
+
+/**
+ * DAr10 — de onde veio uma conta (venda, compra, insumo, folha...): o mesmo
+ * formato em "Pagos e recebidos" e nas contas pendentes.
+ */
+class OrigemDaConta
+{
+    /** Relações da forma de pagamento que `de()` lê (para o `with`, sem N+1). */
+    public const RELACOES = ['obrigacaoFinanceira.venda.original', 'obrigacaoFinanceira.venda.animais', 'obrigacaoFinanceira.compra.fornecedor', 'obrigacaoFinanceira.compra.itens', 'obrigacaoFinanceira.compraInsumo.fornecedor', 'obrigacaoFinanceira.compraInsumo.desfeita', 'obrigacaoFinanceira.compraInsumo.itens', 'obrigacaoFinanceira.compraInsumoDesfeita.compraInsumo.fornecedor'];
+
+    /** @return array<string, mixed> */
+    public function de(ObrigacaoFinanceira $obrigacao): array
+    {
+        $base = ['id' => null, 'outra_parte' => null, 'corrigida' => false, 'desfeita' => false, 'animais' => null];
+
+        return match (true) {
+            $obrigacao->venda_id !== null => ['tipo' => 'venda', 'id' => $obrigacao->venda_id, 'corrigida' => $obrigacao->venda->venda_original_id !== null, 'animais' => $obrigacao->venda->animais->count()] + $base,
+            $obrigacao->compra_id !== null => ['tipo' => 'compra', 'id' => $obrigacao->compra_id, 'outra_parte' => $obrigacao->compra->fornecedor?->nome, 'animais' => $obrigacao->compra->itens->count()] + $base,
+            $obrigacao->compra_insumo_id !== null => ['tipo' => 'compra_insumo', 'id' => $obrigacao->compra_insumo_id, 'outra_parte' => $obrigacao->compraInsumo->fornecedor?->nome, 'desfeita' => $obrigacao->compraInsumo->desfeita !== null] + $base,
+            $obrigacao->compra_insumo_desfeita_id !== null => ['tipo' => 'compra_insumo_desfeita', 'id' => $obrigacao->compra_insumo_desfeita_id, 'outra_parte' => $obrigacao->compraInsumoDesfeita->compraInsumo->fornecedor?->nome] + $base,
+            $obrigacao->folha_pagamento_id !== null => ['tipo' => 'folha', 'id' => $obrigacao->folha_pagamento_id] + $base,
+            $obrigacao->parcela_arrendamento_id !== null => ['tipo' => 'arrendamento', 'id' => $obrigacao->parcela_arrendamento_id] + $base,
+            $obrigacao->ordem_frete_id !== null => ['tipo' => 'frete', 'id' => $obrigacao->ordem_frete_id] + $base,
+            default => ['tipo' => 'acerto', 'id' => $obrigacao->item_acerto_rescisao_id] + $base,
+        };
+    }
+}

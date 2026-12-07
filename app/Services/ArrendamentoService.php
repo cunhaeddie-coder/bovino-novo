@@ -9,6 +9,7 @@ use App\Models\ParcelaArrendamento;
 use App\Models\Usuario;
 use App\Services\Concerns\ConfereFornecedorDaGravacao;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\HojeDaFazenda;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -155,7 +156,7 @@ class ArrendamentoService
                     'nome' => "Parcela {$numeroParcela}",
                     'unidade' => 'dinheiro',
                     'valor' => $valorParcela,
-                    'data' => now(),
+                    'data' => HojeDaFazenda::dia(),
                     'vencimento' => $vencimento,
                     'pago_em' => null,
                 ]);

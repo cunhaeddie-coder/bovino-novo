@@ -9,6 +9,7 @@ use App\Models\TipoPastagem;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Pastagem\LeituraDoPiquete;
+use App\Support\HojeDaFazenda;
 use App\Support\PiqueteNaFrase;
 use Carbon\Carbon;
 use DomainException;
@@ -294,7 +295,7 @@ class PiqueteService
         $desde = null;
         if ($situacao !== null) {
             $desde = $this->dia($data);
-            if ($desde > Carbon::today()->toDateString()) {
+            if ($desde > HojeDaFazenda::data()) {
                 throw new DomainException('A data não pode ser depois de hoje.');
             }
         }
