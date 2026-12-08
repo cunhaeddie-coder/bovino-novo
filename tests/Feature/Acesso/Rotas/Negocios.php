@@ -1,0 +1,221 @@
+<?php
+
+use App\Models\Animal;
+use App\Models\Fazenda;
+use App\Models\Fornecedor;
+use App\Models\Kyc;
+use App\Models\Motorista;
+use App\Models\Papel;
+use App\Models\PropostaFrete;
+use App\Models\Titular;
+use App\Models\Usuario;
+use App\Services\AnuncioService;
+use App\Services\ArrendamentoService;
+use App\Services\AuthService;
+use App\Services\ConfiguracaoPlataformaService;
+use App\Services\FuncionarioService;
+use App\Services\GtaService;
+use App\Services\MotoristaService;
+use App\Services\NegociacaoService;
+use App\Services\OrdemFreteService;
+use App\Services\PropostaFreteService;
+use Tests\Feature\Acesso\Cenario;
+
+/*
+ * Linhas das rotas que gravam de Marketplace, GTA, frete, arrendamento, funcionários e folha (formato em Leituras.php).
+ * Cada rota que muda o registro tem o seu próprio registro (tipo), porque a dona, ao passar, o deixa em outro estado.
+ * Os animais e os valores de cada pedido são diferentes entre si (R3).
+ */
+
+// Animal ativo na fazenda, com custo próprio.
+$animal = fn (int $fazenda, float $custo): int => Animal::create(['fazenda_id' => $fazenda, 'lote_id' => null, 'custo_aquisicao' => $custo, 'status' => 'ativo'])->id;
+
+// Titular com KYC aprovado: o Marketplace só abre para quem tem.
+$aprovarKyc = function (int $fazenda): void {
+    $titular = Fazenda::findOrFail($fazenda)->titular_id;
+    if ($titular === null) {
+        $titular = Titular::create(['documento' => '11144477735'.$fazenda, 'tipo_documento' => 'cpf'])->id;
+        Fazenda::where('id', $fazenda)->update(['titular_id' => $titular]);
+    }
+    Kyc::updateOrCreate(['titular_id' => $titular], ['status' => 'aprovado', 'verificado_em' => now()]);
+};
+
+$donoDe = fn (int $fazenda): int => (int) Papel::where('fazenda_id', $fazenda)->where('papel', 'dono')->value('usuario_id');
+
+// Anúncio publicado pela fazenda, com um animal novo.
+$anunciar = fn (int $usuario, int $fazenda, float $preco, float $custo, string $chave): int => app(AnuncioService::class)->publicar(
+    $usuario, $fazenda, $preco, [$animal($fazenda, $custo)], $chave,
+)['anuncio']->id;
+
+// Negociação proposta (e aceita, se pedido). Quando a dona vende, a terceira compra; quando a dona compra, a terceira vende.
+$negociar = function (Cenario $c, bool $donaVende, float $preco, string $chave, bool $aceita) use ($anunciar, $donoDe): int {
+    $terceira = $c->registro('neg_terceira');
+    [$vendedor, $comprador] = $donaVende ? [$c->fazendaDaDona, $terceira] : [$terceira, $c->fazendaDaDona];
+    $anuncio = $anunciar($donoDe($vendedor), $vendedor, $preco + 300, $preco / 2, $chave.'-anuncio');
+    $negociacao = app(NegociacaoService::class)->propor($donoDe($comprador), $anuncio, $comprador, $preco, $chave)['negociacao']->id;
+    if ($aceita) {
+        app(NegociacaoService::class)->aceitar($donoDe($vendedor), $negociacao);
+    }
+
+    return $negociacao;
+};
+
+$ordemAguardando = fn (Cenario $c, string $chave): int => app(OrdemFreteService::class)->solicitar($c->donaId, $c->fazendaDaDona, $chave)['ordem_frete']->id;
+
+$funcionario = fn (Cenario $c, float $salario, string $chave): int => app(FuncionarioService::class)->contratar(
+    $c->donaId, $c->fazendaDaDona, 'Funcionário '.$chave, 'Peão', $salario, '2026-03-01', $chave,
+)['funcionario']->id;
+
+return [
+    'registros' => [
+        // Fazenda de terceiros, com dono, titular e KYC aprovado: a outra ponta das negociações. A dona também precisa de KYC aprovado.
+        'neg_terceira' => function (Cenario $c) use ($aprovarKyc): int {
+            $fazenda = Fazenda::create(['nome' => 'Fazenda Terceira do Elenco'])->id;
+            $dono = app(AuthService::class)->registrar('Terceiro do Elenco', 'terceiro@elenco-rotas.test', null, 'senha-do-elenco');
+            Papel::create(['usuario_id' => $dono->id, 'fazenda_id' => $fazenda, 'papel' => 'dono']);
+            $aprovarKyc($fazenda);
+            $aprovarKyc($c->fazendaDaDona);
+
+            return $fazenda;
+        },
+        'neg_anuncio_da_terceira' => fn (Cenario $c): int => $anunciar($donoDe($c->registro('neg_terceira')), $c->registro('neg_terceira'), 4300.00, 1900.00, 'neg-anuncio-proposta'),
+        'neg_aceitar' => fn (Cenario $c): int => $negociar($c, true, 3100.00, 'neg-aceitar', false),
+        'neg_recusar' => fn (Cenario $c): int => $negociar($c, true, 3200.00, 'neg-recusar', false),
+        'neg_cancelar' => fn (Cenario $c): int => $negociar($c, true, 3300.00, 'neg-cancelar', false),
+        'neg_confirmar_vendedor' => fn (Cenario $c): int => $negociar($c, true, 3400.00, 'neg-conf-vendedor', true),
+        'neg_confirmar_comprador' => fn (Cenario $c): int => $negociar($c, false, 3500.00, 'neg-conf-comprador', true),
+        'gta_emitida' => fn (Cenario $c): int => app(GtaService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, [$animal($c->fazendaDaDona, 2100.00)], 'Frigorífico do Elenco', 1, 8400.00, '2026-09-30 10:00:00', 'gta-concluir',
+        )['gta']->id,
+        // O motorista aprovado e a comissão de frete que a plataforma exige.
+        'frete_motorista' => function (Cenario $c): int {
+            $admin = Usuario::create(['nome' => 'Administrador do Elenco', 'eh_administrador' => true]);
+            app(ConfiguracaoPlataformaService::class)->definirComissaoFrete($admin->id, 10.0);
+            $usuario = Usuario::create(['nome' => 'Motorista do Elenco']);
+            $motorista = app(MotoristaService::class)->cadastrar($usuario->id, '000.000.000-00');
+
+            return app(MotoristaService::class)->aprovar($admin->id, $motorista->id)->id;
+        },
+        'frete_cancelar' => fn (Cenario $c): int => $ordemAguardando($c, 'frete-cancelar'),
+        'frete_com_proposta' => function (Cenario $c) use ($ordemAguardando): int {
+            $motorista = Motorista::findOrFail($c->registro('frete_motorista'));
+            $ordem = $ordemAguardando($c, 'frete-aceitar-proposta');
+            app(PropostaFreteService::class)->darLance($motorista->usuario_id, $ordem, 870.00);
+
+            return $ordem;
+        },
+        'frete_aceita' => fn (Cenario $c): int => app(OrdemFreteService::class)->contratarDireto(
+            $c->donaId, $c->fazendaDaDona, $c->registro('frete_motorista'), 910.00, 'frete-concluir', '2026-12-20',
+        )['ordem_frete']->id,
+        'arr_fornecedor' => fn (Cenario $c): int => Fornecedor::create(['nome' => 'Dono da Terra do Elenco', 'fazenda_dona_id' => $c->fazendaDaDona])->id,
+        'arrendamento' => fn (Cenario $c): int => app(ArrendamentoService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, $c->registro('arr_fornecedor'), 12000.00, 'mensal', '2026-01-01', '2026-06-01', 'arr-parcela',
+        )['arrendamento']->id,
+        'func_desligar' => fn (Cenario $c): int => $funcionario($c, 2300.00, 'func-desligar'),
+        'func_rescisao' => function (Cenario $c) use ($funcionario): int {
+            $id = $funcionario($c, 2400.00, 'func-rescisao');
+            app(FuncionarioService::class)->desligar($c->donaId, $id, '2026-08-15');
+
+            return $id;
+        },
+        'func_da_folha' => fn (Cenario $c): int => $funcionario($c, 2500.00, 'func-folha'),
+    ],
+    'linhas' => [
+        [
+            'metodo' => 'POST', 'caminho' => 'api/anuncios', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null,
+            'pedido' => function (Cenario $c) use ($animal, $aprovarKyc): array {
+                $aprovarKyc($c->fazendaDaDona);
+                // A pessoa de fora também tem KYC aprovado: a recusa do passo 2 tem de vir do animal da dona, não da falta de KYC dela.
+                $aprovarKyc($c->fazendaDoForasteiro);
+
+                return [
+                    'preco_total' => 5200.00,
+                    'animal_ids' => [$animal($c->fazendaDaDona, 2600.00)],
+                    'chave_idempotencia' => $c->chave('anuncio'),
+                ];
+            },
+        ],
+        [
+            'metodo' => 'POST', 'caminho' => 'api/negociacoes', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null,
+            'pedido' => fn (Cenario $c): array => [
+                'anuncio_id' => $c->registro('neg_anuncio_da_terceira'),
+                'fazenda_compradora_id' => $c->fazendaDaDona,
+                'preco_proposto' => 4100.00,
+                'chave_idempotencia' => $c->chave('negociacao'),
+            ],
+        ],
+        ['metodo' => 'POST', 'caminho' => 'api/negociacoes/{negociacao}/aceitar', 'fazenda' => 'corpo', 'tipo' => 'neg_aceitar', 'pendente' => null, 'pedido' => fn (Cenario $c): array => []],
+        ['metodo' => 'POST', 'caminho' => 'api/negociacoes/{negociacao}/recusar', 'fazenda' => 'corpo', 'tipo' => 'neg_recusar', 'pendente' => null, 'pedido' => fn (Cenario $c): array => []],
+        ['metodo' => 'POST', 'caminho' => 'api/negociacoes/{negociacao}/cancelar', 'fazenda' => 'corpo', 'tipo' => 'neg_cancelar', 'pendente' => null, 'pedido' => fn (Cenario $c): array => ['motivo' => 'Desistência do elenco']],
+        ['metodo' => 'POST', 'caminho' => 'api/negociacoes/{negociacao}/confirmar-vendedor', 'fazenda' => 'corpo', 'tipo' => 'neg_confirmar_vendedor', 'pendente' => null, 'pedido' => fn (Cenario $c): array => []],
+        ['metodo' => 'POST', 'caminho' => 'api/negociacoes/{negociacao}/confirmar-comprador', 'fazenda' => 'corpo', 'tipo' => 'neg_confirmar_comprador', 'pendente' => null, 'pedido' => fn (Cenario $c): array => []],
+        [
+            'metodo' => 'POST', 'caminho' => 'api/gtas', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null,
+            'pedido' => fn (Cenario $c): array => [
+                'animal_ids' => [$animal($c->fazendaDaDona, 2200.00)],
+                'destino' => 'Frigorífico São Marcos',
+                'valor_bruto' => 9100.00,
+                'data_emissao' => '2026-09-30 10:00:00',
+                'chave_idempotencia' => $c->chave('gta'),
+            ],
+        ],
+        ['metodo' => 'POST', 'caminho' => 'api/gtas/{gta}/concluir', 'fazenda' => 'corpo', 'tipo' => 'gta_emitida', 'pendente' => null, 'pedido' => fn (Cenario $c): array => []],
+        ['metodo' => 'POST', 'caminho' => 'api/ordens-frete', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => false, 'pendente' => null, 'pedido' => fn (Cenario $c): array => ['chave_idempotencia' => $c->chave('frete')]],
+        [
+            'metodo' => 'POST', 'caminho' => 'api/ordens-frete/contratar-direto', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => false, 'pendente' => null,
+            'pedido' => fn (Cenario $c): array => [
+                'motorista_id' => $c->registro('frete_motorista'),
+                'valor_frete' => 950.00,
+                'vencimento' => '2026-12-31',
+                'chave_idempotencia' => $c->chave('frete-direto'),
+            ],
+        ],
+        [
+            'metodo' => 'POST', 'caminho' => 'api/ordens-frete/{ordemFrete}/aceitar-proposta', 'fazenda' => 'corpo', 'tipo' => 'frete_com_proposta', 'pendente' => null,
+            'pedido' => fn (Cenario $c): array => [
+                'proposta_id' => PropostaFrete::where('ordem_frete_id', $c->registro('frete_com_proposta'))->value('id'),
+                'vencimento' => '2026-12-30',
+            ],
+        ],
+        ['metodo' => 'POST', 'caminho' => 'api/ordens-frete/{ordemFrete}/cancelar', 'fazenda' => 'corpo', 'tipo' => 'frete_cancelar', 'pendente' => null, 'pedido' => fn (Cenario $c): array => []],
+        ['metodo' => 'POST', 'caminho' => 'api/ordens-frete/{ordemFrete}/concluir', 'fazenda' => 'corpo', 'tipo' => 'frete_aceita', 'pendente' => null, 'pedido' => fn (Cenario $c): array => []],
+        [
+            'metodo' => 'POST', 'caminho' => 'api/arrendamentos', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null,
+            'pedido' => fn (Cenario $c): array => [
+                'fornecedor_id' => $c->registro('arr_fornecedor'),
+                'valor_total' => 18000.00,
+                'periodicidade' => 'mensal',
+                'data_inicio' => '2026-02-01',
+                'data_fim' => '2026-08-01',
+                'chave_idempotencia' => $c->chave('arrendamento'),
+            ],
+        ],
+        ['metodo' => 'POST', 'caminho' => 'api/arrendamentos/{arrendamento}/gerar-parcela', 'fazenda' => 'corpo', 'tipo' => 'arrendamento', 'pendente' => null, 'pedido' => fn (Cenario $c): array => []],
+        [
+            'metodo' => 'POST', 'caminho' => 'api/funcionarios', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => false, 'pendente' => null,
+            'pedido' => fn (Cenario $c): array => [
+                'nome' => 'Funcionário Contratado',
+                'cargo' => 'Vaqueiro',
+                'salario' => 2650.00,
+                'data_contratacao' => '2026-04-01',
+                'chave_idempotencia' => $c->chave('funcionario'),
+            ],
+        ],
+        ['metodo' => 'POST', 'caminho' => 'api/funcionarios/{funcionario}/desligar', 'fazenda' => 'corpo', 'tipo' => 'func_desligar', 'pendente' => null, 'pedido' => fn (Cenario $c): array => ['data_desligamento' => '2026-08-20']],
+        [
+            'metodo' => 'POST', 'caminho' => 'api/funcionarios/{funcionario}/acerto-rescisao', 'fazenda' => 'corpo', 'tipo' => 'func_rescisao', 'pendente' => null,
+            'pedido' => fn (Cenario $c): array => [
+                'itens' => [['nome' => 'Saldo de salário', 'valor' => 1180.00, 'vencimento' => '2026-09-05'], ['nome' => 'Férias proporcionais', 'valor' => 770.00, 'vencimento' => '2026-09-05']],
+                'chave_idempotencia' => $c->chave('rescisao'),
+            ],
+        ],
+        [
+            'metodo' => 'POST', 'caminho' => 'api/folha-pagamento/gerar-mes', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => false, 'pendente' => null,
+            'pedido' => function (Cenario $c): array {
+                $c->registro('func_da_folha');
+
+                return ['mes_referencia' => '2026-09'];
+            },
+        ],
+    ],
+];
