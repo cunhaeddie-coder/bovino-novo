@@ -53,10 +53,12 @@ class MovimentoPastagemService
         if ($existente = $this->movimentoDaChave($fazendaId, $chave)) {
             return $this->resposta($fazendaId, (int) $existente->id, true);
         }
-        $this->dia($corpo['data'] ?? null);
+        // DAr13: o horário da fazenda é lido antes da transação (a leitura comum fixaria a foto do REPEATABLE READ).
+        $hoje = HojeDaFazenda::de($fazendaId);
+        $this->dia($corpo['data'] ?? null, $hoje);
 
         try {
-            $feito = DB::transaction(fn () => $this->moverNaTransacao($usuarioId, $fazendaId, $corpo, $chave));
+            $feito = DB::transaction(fn () => $this->moverNaTransacao($usuarioId, $fazendaId, $corpo, $chave, $hoje));
         } catch (QueryException $e) {
             if ($e->getCode() === '23000' && ($existente = $this->movimentoDaChave($fazendaId, $chave))) {
                 return $this->resposta($fazendaId, (int) $existente->id, true);
@@ -73,15 +75,16 @@ class MovimentoPastagemService
      * (o colocar já travou os animais e os piquetes), não trava de novo.
      *
      * @param  array<string, mixed>  $corpo  como o de `mover`; `reabrir` é opcional
+     * @param  HojeDaFazenda  $hoje  o horário da fazenda, criado antes da transação (DAr13)
      * @param  bool  $semMovimentoSeNinguemSeMove  em vez de recusar, devolve nulo quando ninguém precisa se mover
      * @param  ?int  $loteId  o lote do movimento numa seleção de animais (o "levar" é do lote)
      * @param  bool  $levarDoLote  o "levar" do colocar no lote (Q1, aceitar): o destino com situação à mão é aceito sem pedir a abertura e a situação não muda
      * @param  ?array{animais: Collection<int, object>, piquetes: Collection<int, Piquete>}  $travadas  as linhas que o chamador já travou (seleção por animais)
      * @return ?array{id: int, reenvio: bool}
      */
-    public function moverNaTransacao(int $usuarioId, int $fazendaId, array $corpo, string $chave, bool $semMovimentoSeNinguemSeMove = false, ?int $loteId = null, bool $levarDoLote = false, ?array $travadas = null): ?array
+    public function moverNaTransacao(int $usuarioId, int $fazendaId, array $corpo, string $chave, HojeDaFazenda $hoje, bool $semMovimentoSeNinguemSeMove = false, ?int $loteId = null, bool $levarDoLote = false, ?array $travadas = null): ?array
     {
-        $data = $this->dia($corpo['data'] ?? null);
+        $data = $this->dia($corpo['data'] ?? null, $hoje);
 
         if ($travadas === null) {
             // Todas as travas primeiro (DAp15): o lote e os animais da seleção, depois os piquetes (destinos e lugar atual).
@@ -179,7 +182,8 @@ class MovimentoPastagemService
     public function previa(int $usuarioId, int $fazendaId, array $corpo): array
     {
         $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
-        $data = $this->dia($corpo['data'] ?? null);
+        $hoje = HojeDaFazenda::de($fazendaId);
+        $data = $this->dia($corpo['data'] ?? null, $hoje);
 
         $travada = $this->lerSelecao($fazendaId, $corpo['selecao'] ?? null);
         $animais = $this->validarSelecao($travada);
@@ -187,7 +191,7 @@ class MovimentoPastagemService
         $plano = $this->planejar($animais, $destinos, $data, $travada['tipo'] === 'lote', false);
 
         $configuracao = (array) (DB::table('configuracoes_fazenda')->where('fazenda_id', $fazendaId)->first() ?? []);
-        $mes = (int) HojeDaFazenda::dia()->format('n');
+        $mes = (int) $hoje->dia()->format('n');
         $descansos = $this->descansos($fazendaId, $plano, $data);
 
         $idsDosPiquetes = array_map(fn ($d) => (int) $d['piquete']->id, $plano['destinos']);
@@ -721,12 +725,12 @@ class MovimentoPastagemService
         return $chave;
     }
 
-    private function dia(mixed $data): string
+    private function dia(mixed $data, HojeDaFazenda $hoje): string
     {
         if (! is_string($data) || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $data) || Carbon::createFromFormat('Y-m-d', $data)->format('Y-m-d') !== $data) {
             throw new DomainException('Informe a data.');
         }
-        if ($data > HojeDaFazenda::data()) {
+        if ($data > $hoje->data()) {
             throw new DomainException('A data não pode ser depois de hoje.');
         }
 

@@ -221,7 +221,7 @@ class CompraListaDetalheHttpTest extends TestCase
         $r2 = $this->como($this->tokenA)->getJson("/api/compras/{$compra2->id}?fazenda_id={$this->fazendaA}")->assertOk();
         $r2->assertJsonPath('compra.animais.0.valor_pago', '1990.00');
         $r2->assertJsonPath('compra.animais.0.situacao.tipo', 'transferido');
-        $r2->assertJsonPath('compra.animais.0.situacao.data', HojeDaFazenda::data());
+        $r2->assertJsonPath('compra.animais.0.situacao.data', HojeDaFazenda::de($this->fazendaA)->data());
         $r2->assertJsonPath('compra.animais.0.situacao.destino', 'Fazenda Terra Roxa C');
     }
 

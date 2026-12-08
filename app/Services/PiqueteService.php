@@ -294,8 +294,9 @@ class PiqueteService
         }
         $desde = null;
         if ($situacao !== null) {
+            $hoje = HojeDaFazenda::de($fazendaId);
             $desde = $this->dia($data);
-            if ($desde > HojeDaFazenda::data()) {
+            if ($desde > $hoje->data()) {
                 throw new DomainException('A data não pode ser depois de hoje.');
             }
         }

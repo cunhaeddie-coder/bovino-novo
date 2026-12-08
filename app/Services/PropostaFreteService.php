@@ -6,6 +6,7 @@ use App\Models\Motorista;
 use App\Models\OrdemFrete;
 use App\Models\PropostaFrete;
 use App\Models\Usuario;
+use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -57,7 +58,9 @@ class PropostaFreteService
 
         $this->garantirRelacaoComFazenda($usuarioId, $ordemInicial->fazenda_id);
 
-        return DB::transaction(function () use ($ordemFreteId, $propostaId, $vencimento) {
+        $hoje = HojeDaFazenda::de($ordemInicial->fazenda_id);
+
+        return DB::transaction(function () use ($ordemFreteId, $propostaId, $vencimento, $hoje) {
             // Mesma defesa que protege contra 2 aceites concorrentes ou
             // aceite concorrente com cancelamento (categoria já provada em
             // Marketplace, Ataque O).
@@ -82,7 +85,7 @@ class PropostaFreteService
             $proposta->update(['status' => 'aceita']);
             PropostaFrete::where('ordem_frete_id', $ordemFreteId)->where('id', '!=', $propostaId)->where('status', 'pendente')->update(['status' => 'recusada']);
 
-            app(OrdemFreteService::class)->registrarEfeitosDeAceite($ordem->fresh(), $vencimento);
+            app(OrdemFreteService::class)->registrarEfeitosDeAceite($ordem->fresh(), $vencimento, $hoje);
 
             return ['ordem_frete' => $ordem->fresh(), 'proposta' => $proposta->fresh()];
         });

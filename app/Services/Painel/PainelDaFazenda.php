@@ -50,7 +50,7 @@ class PainelDaFazenda
     /** A mesma consulta da aba "Pendentes": formas de pagamento da fazenda com `pago_em` nulo. Vencida: vencimento antes de hoje. */
     private function contasPendentes(int $fazendaId): ?array
     {
-        $hoje = HojeDaFazenda::data();
+        $hoje = HojeDaFazenda::de($fazendaId)->data();
         $conta = DB::table('formas_pagamento')
             ->join('obrigacoes_financeiras', 'obrigacoes_financeiras.id', '=', 'formas_pagamento.obrigacao_financeira_id')
             ->where('obrigacoes_financeiras.fazenda_id', $fazendaId)

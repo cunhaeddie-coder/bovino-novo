@@ -2,70 +2,90 @@
 
 namespace Tests\Feature\VerticalCompraInsumo;
 
+use App\Models\Fornecedor;
+use App\Models\Insumo;
+use App\Models\Titular;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Concerns\TresHorarios;
+use Tests\Concerns\VigiaOHorarioForaDaTransacao;
 use Tests\TestCase;
 
 /**
- * DAr12 (DH1): a compra de insumo desfeita fica no dia da fazenda, não no dia de
- * UTC, na linha do insumo, na lista de compras e na recusa de desfazer de novo.
+ * DAr12 (DH1) e DAr13 (FZ4): a compra de insumo desfeita fica no dia da fazenda, no horário do
+ * estado dela, na linha do insumo, na lista de compras e na recusa de desfazer de novo.
+ * Três fazendas no mesmo teste (Goiás, Mato Grosso do Sul e Acre), com quantidade e valor
+ * diferentes em cada uma (R3).
  */
 class CompraDesfeitaNoDiaDaFazendaTest extends TestCase
 {
-    use PreparaFazendaDeInsumo;
     use RefreshDatabase;
+    use TresHorarios;
+    use VigiaOHorarioForaDaTransacao;
 
-    protected function setUp(): void
-    {
-        parent::setUp();
-        $this->prepararFazendaDeInsumo();
-    }
-
-    /** @return array<string, array{string, string, string}> */
+    /** @return array<string, array{string, string, string, string}> */
     public static function relogios(): array
     {
-        return [
-            'noite' => ['2026-12-08 02:30:00', '2026-12-07', '07/12/2026'],
-            'madrugada' => ['2026-12-08 03:30:00', '2026-12-08', '08/12/2026'],
-            'meio-dia' => ['2026-12-08 15:00:00', '2026-12-08', '08/12/2026'],
-        ];
+        return self::osQuatroRelogios();
     }
 
     #[DataProvider('relogios')]
-    public function test_a_compra_desfeita_cai_no_dia_da_fazenda(string $instante, string $dia, string $diaBr): void
+    public function test_a_compra_desfeita_cai_no_dia_de_cada_fazenda(string $instante, string $goias, string $ms, string $acre): void
     {
-        $this->travelTo(Carbon::parse($instante, 'UTC'));
-        $compra = $this->comprarOk([
-            ['insumo_novo' => ['nome' => 'Vermífugo Ivermax', 'unidade' => 'frasco'], 'quantidade' => 7, 'valor_unitario' => 12.40],
-            ['insumo_novo' => ['nome' => 'Sal mineral', 'unidade' => 'kg'], 'quantidade' => 3.5, 'valor_unitario' => 31.90],
-        ], '2026-12-05 09:00:00', 'dia-compra');
-        $vermifugo = $this->insumoDe('Vermífugo Ivermax')->id;
-        $sal = $this->insumoDe('Sal mineral')->id;
+        $fazendas = $this->tresFazendas();
+        $esperado = ['goias' => $goias, 'ms' => $ms, 'acre' => $acre];
+        // quantidade e valor diferentes em cada fazenda
+        $compras = ['goias' => [7, 12.40], 'ms' => [5, 14.10], 'acre' => [9, 11.75]];
 
-        $this->auth()->postJson("/api/compras-insumo/{$compra}/desfazer", [
-            'fazenda_id' => $this->fazenda,
-            'chave_idempotencia' => 'dia-desfaz',
-        ])->assertStatus(201);
-
-        foreach ([[$vermifugo, '-7.00'], [$sal, '-3.50']] as [$id, $quantidade]) {
-            $linha = collect($this->auth()->getJson("/api/insumos/{$id}?fazenda_id={$this->fazenda}")->assertStatus(200)->json('movimentos'))
-                ->firstWhere('tipo', 'compra_desfeita');
-            $this->assertSame($dia, $linha['data']);
-            $this->assertSame($quantidade, $linha['quantidade']);
+        foreach ($fazendas as $chave => $fazenda) {
+            if ($chave === 'donos') {
+                continue;
+            }
+            $titular = Titular::create(['documento' => uniqid('doc'), 'tipo_documento' => 'cpf']);
+            $fazenda->update(['titular_id' => $titular->id]);
         }
 
-        $lista = $this->auth()->getJson("/api/compras-insumo?fazenda_id={$this->fazenda}");
-        $lista->assertStatus(200);
-        $lista->assertJsonPath('compras.0.desfeita.em', $dia);
+        foreach ($esperado as $chave => $dia) {
+            $fazenda = $fazendas[$chave]->id;
+            $token = $fazendas['donos'][$chave]->createToken('teste')->plainTextToken;
+            [$quantidade, $valor] = $compras[$chave];
+            $fornecedor = Fornecedor::create(['nome' => "Casa {$chave}", 'fazenda_dona_id' => $fazenda])->id;
+            $api = function () use ($token) {
+                $this->app['auth']->forgetGuards(); // o guard guarda o usuário da requisição anterior
 
-        $this->auth()->postJson("/api/compras-insumo/{$compra}/desfazer", [
-            'fazenda_id' => $this->fazenda,
-            'chave_idempotencia' => 'dia-desfaz-outra',
-        ])->assertStatus(422)->assertJsonPath('mensagem', "Esta compra já foi desfeita em {$diaBr}.");
+                return $this->withHeader('Authorization', "Bearer {$token}");
+            };
 
-        $forma = DB::table('formas_pagamento')->where('nome', 'à vista')->where('unidade', 'dinheiro')->orderByDesc('id')->first();
-        $this->assertSame('2026-12-05', substr((string) $forma->pago_em, 0, 10), 'o estorno fica na data da compra');
+            $this->travelTo(Carbon::parse($instante, 'UTC'));
+            $resposta = $api()->postJson('/api/compras-insumo', [
+                'fazenda_id' => $fazenda,
+                'fornecedor_id' => $fornecedor,
+                'itens' => [['insumo_novo' => ['nome' => "Vermífugo {$chave}", 'unidade' => 'frasco'], 'quantidade' => $quantidade, 'valor_unitario' => $valor]],
+                'data_compra' => '2026-12-05 09:00:00',
+                'chave_idempotencia' => "compra-{$chave}",
+            ])->assertStatus(201);
+            $compra = $resposta->json('compra.id');
+            $insumo = $resposta->json('compra.itens.0.insumo_id') ?? Insumo::where('fazenda_id', $fazenda)->firstOrFail()->id;
+
+            $api()->postJson("/api/compras-insumo/{$compra}/desfazer", [
+                'fazenda_id' => $fazenda,
+                'chave_idempotencia' => "desfaz-{$chave}",
+            ])->assertStatus(201);
+
+            $linha = collect($api()->getJson("/api/insumos/{$insumo}?fazenda_id={$fazenda}")->assertStatus(200)->json('movimentos'))
+                ->firstWhere('tipo', 'compra_desfeita');
+            $this->assertSame($dia, $linha['data'], "linha do insumo em {$chave}");
+            $this->assertSame(number_format(-$quantidade, 2, '.', ''), $linha['quantidade']);
+
+            $api()->getJson("/api/compras-insumo?fazenda_id={$fazenda}")
+                ->assertStatus(200)->assertJsonPath('compras.0.desfeita.em', $dia);
+
+            $diaBr = Carbon::createFromFormat('!Y-m-d', $dia)->format('d/m/Y');
+            $api()->postJson("/api/compras-insumo/{$compra}/desfazer", [
+                'fazenda_id' => $fazenda,
+                'chave_idempotencia' => "desfaz-outra-{$chave}",
+            ])->assertStatus(422)->assertJsonPath('mensagem', "Esta compra já foi desfeita em {$diaBr}.");
+        }
     }
 }

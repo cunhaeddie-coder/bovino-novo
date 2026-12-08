@@ -90,7 +90,9 @@ class GtaService
 
         $this->garantirRelacaoComFazenda($usuarioId, $gta->fazenda_id);
 
-        return DB::transaction(function () use ($usuarioId, $gtaId) {
+        $hoje = HojeDaFazenda::de($gta->fazenda_id);
+
+        return DB::transaction(function () use ($usuarioId, $gtaId, $hoje) {
             $gta = Gta::lockForUpdate()->findOrFail($gtaId);
 
             if ($gta->status === 'concluida') {
@@ -111,7 +113,7 @@ class GtaService
                 $gta->fazenda_id,
                 $gta->animal_ids,
                 (float) $gta->valor_bruto,
-                HojeDaFazenda::agora(),
+                $hoje->agora(),
                 $gta->chave_idempotencia.':venda'
             );
 

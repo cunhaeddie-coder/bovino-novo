@@ -33,12 +33,14 @@ class FolhaPagamentoService
 
         $funcionariosAtivos = Funcionario::where('fazenda_id', $fazendaId)->where('status', 'ativo')->get();
 
+        $hoje = HojeDaFazenda::de($fazendaId);
+
         $geradas = [];
         $puladas = [];
 
         foreach ($funcionariosAtivos as $funcionario) {
             try {
-                $resultado = DB::transaction(function () use ($funcionario, $fazendaId, $mesReferencia) {
+                $resultado = DB::transaction(function () use ($funcionario, $fazendaId, $mesReferencia, $hoje) {
                     $folha = FolhaPagamento::create([
                         'fazenda_id' => $fazendaId,
                         'funcionario_id' => $funcionario->id,
@@ -61,7 +63,7 @@ class FolhaPagamentoService
                         'nome' => 'Salário',
                         'unidade' => 'dinheiro',
                         'valor' => $funcionario->salario,
-                        'data' => HojeDaFazenda::dia(),
+                        'data' => $hoje->dia(),
                         'vencimento' => $vencimento,
                         'pago_em' => null,
                     ]);

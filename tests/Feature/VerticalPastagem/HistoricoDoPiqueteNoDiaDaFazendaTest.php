@@ -10,7 +10,8 @@ use Tests\TestCase;
 
 /**
  * DAr12 (D2): as linhas do cadastro no histórico do piquete (`piquete_historico.created_at`,
- * gravado em UTC) caem no dia da fazenda, não no dia de UTC. A hora vai em `em`, em UTC.
+ * gravado em UTC) caem no dia da fazenda, não no dia de UTC. A fazenda do `PreparaPiquetes` é de
+ * Mato Grosso (`America/Cuiaba`, DAr13): a madrugada dela começa às 04:30 UTC. A hora vai em `em`, em UTC.
  */
 class HistoricoDoPiqueteNoDiaDaFazendaTest extends TestCase
 {
@@ -28,7 +29,7 @@ class HistoricoDoPiqueteNoDiaDaFazendaTest extends TestCase
     {
         return [
             'noite' => ['2026-12-08 02:30:00', '2026-12-07', '2026-12-08T02:30:00Z'],
-            'madrugada' => ['2026-12-08 03:30:00', '2026-12-08', '2026-12-08T03:30:00Z'],
+            'madrugada' => ['2026-12-08 04:30:00', '2026-12-08', '2026-12-08T04:30:00Z'],
             'meio-dia' => ['2026-12-08 15:00:00', '2026-12-08', '2026-12-08T15:00:00Z'],
         ];
     }

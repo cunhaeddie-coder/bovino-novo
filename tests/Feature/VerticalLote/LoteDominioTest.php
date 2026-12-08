@@ -296,7 +296,7 @@ class LoteDominioTest extends TestCase
 
         try {
             app(MovimentoPastagemService::class)->mover($this->dono, $this->fazenda, [
-                'fazenda_id' => $this->fazenda, 'data' => HojeDaFazenda::data(), 'chave_idempotencia' => 'mover-1',
+                'fazenda_id' => $this->fazenda, 'data' => HojeDaFazenda::de($this->fazenda)->data(), 'chave_idempotencia' => 'mover-1',
                 'selecao' => ['tipo' => 'lote', 'lote_id' => $lote],
                 'destinos' => [['piquete_id' => $piquete]],
             ]);

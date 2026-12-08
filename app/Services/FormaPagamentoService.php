@@ -90,7 +90,9 @@ class FormaPagamentoService
         // MySQL (defeito do Ataque CC de 07/09).
         $fornecedorGenerico = ($meio === 'especie' && $direcao === 'a_receber') ? Fornecedor::genericoDeAnimalRecebido() : null;
 
-        return DB::transaction(function () use ($forma, $usuarioId, $fazendaId, $direcao, $animalId, $cotacaoArroba, $meio, $fornecedorGenerico, $valorAnimal, $acertoDiferenca, $vencimentoDiferenca) {
+        $horario = HojeDaFazenda::de($fazendaId);
+
+        return DB::transaction(function () use ($forma, $usuarioId, $fazendaId, $horario, $direcao, $animalId, $cotacaoArroba, $meio, $fornecedorGenerico, $valorAnimal, $acertoDiferenca, $vencimentoDiferenca) {
             // DA28 — ordem das travas: obrigação, depois parcela (a de
             // editar()). A liquidação pode dividir a parcela e criar outra na
             // mesma conta, o que é uma edição da conta; com a ordem contrária
@@ -103,7 +105,7 @@ class FormaPagamentoService
                 return $this->jaLiquidada($forma, $fazendaId);
             }
 
-            $agora = HojeDaFazenda::agora();
+            $agora = $horario->agora();
             $hoje = substr($agora, 0, 10);
             $valorEmReais = $forma->unidade === 'arroba'
                 ? round((float) $forma->valor * $cotacaoArroba, 2)
@@ -367,7 +369,9 @@ class FormaPagamentoService
             throw new DomainException('O valor da Forma de Pagamento precisa ser maior que zero.');
         }
 
-        return DB::transaction(function () use ($forma, $usuarioId, $novosDados) {
+        $horario = HojeDaFazenda::de($fazendaId);
+
+        return DB::transaction(function () use ($forma, $usuarioId, $novosDados, $horario) {
             $obrigacao = ObrigacaoFinanceira::where('id', $forma->obrigacao_financeira_id)->lockForUpdate()->firstOrFail();
             $forma = FormaPagamento::where('id', $forma->id)->lockForUpdate()->firstOrFail();
 
@@ -398,7 +402,7 @@ class FormaPagamentoService
             ]);
 
             $forma->update($dadosEditaveis);
-            $this->completarDiferenca($forma);
+            $this->completarDiferenca($forma, $horario);
 
             return $forma->fresh();
         });
@@ -428,7 +432,7 @@ class FormaPagamentoService
      * (pagar em arroba é aceitar a cotação do dia): aí a soma não é
      * comparável e nenhuma diferença é criada por cotação adivinhada.
      */
-    private function completarDiferenca(FormaPagamento $editada): void
+    private function completarDiferenca(FormaPagamento $editada, HojeDaFazenda $horario): void
     {
         $obrigacao = $editada->obrigacaoFinanceira()->firstOrFail();
         $formas = $obrigacao->formasPagamento()->get();
@@ -446,7 +450,7 @@ class FormaPagamentoService
             'nome' => "Diferença de {$editada->nome}",
             'unidade' => 'dinheiro',
             'valor' => $diferenca,
-            'data' => HojeDaFazenda::dia(),
+            'data' => $horario->dia(),
             'vencimento' => $editada->vencimento,
             'pago_em' => null,
         ]);
