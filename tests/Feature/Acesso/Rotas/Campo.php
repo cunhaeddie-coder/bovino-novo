@@ -41,17 +41,17 @@ $loteComAnimais = fn (string $nome, float $custo): Closure => function (Cenario 
     return $lote;
 };
 
-$linha = fn (string $metodo, string $caminho, string|array|null $tipo, Closure $pedido): array => [
+$linha = fn (string $metodo, string $caminho, string|array|null $tipo, Closure $pedido, ?bool $corpo = null): array => [
     'metodo' => $metodo,
     'caminho' => $caminho,
     'fazenda' => 'corpo',
     'tipo' => $tipo,
     'pedido' => $pedido,
     'pendente' => null,
-];
+] + ($corpo === null ? [] : ['registro_no_corpo' => $corpo]);
 
 $acao = fn (string $metodo, string $caminho, string|array|null $tipo, array $extra = []): array => $linha(
-    $metodo, $caminho, $tipo, fn (Cenario $c): array => ['chave_idempotencia' => $c->chave('campo')] + $extra,
+    $metodo, $caminho, $tipo, fn (Cenario $c): array => ['chave_idempotencia' => $c->chave('campo')] + $extra, corpo: false,
 );
 
 return [

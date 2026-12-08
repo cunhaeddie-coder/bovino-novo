@@ -17,12 +17,14 @@ use Tests\TestCase;
  * O teste que percorre todas as rotas com login (DOP3, forma da DA12). Para cada rota com `auth:sanctum`:
  *  - a pessoa de outra fazenda chama a rota com a fazenda da dona e recebe a recusa de acesso de hoje
  *    ("Operação recusada: usuário … sem relação com a Fazenda …"), sem nenhum efeito no banco (`Efeitos::de`);
- *  - se a rota recebe um registro, ela chama de novo com a fazenda dela e o registro da dona e recebe o
- *    "não encontrado" do registro de outra fazenda, também sem efeito;
+ *  - se a rota recebe um registro da dona (no caminho, pelo 'tipo', ou no corpo, com 'registro_no_corpo' => true),
+ *    a pessoa de fora chama de novo com o mesmo pedido (com os registros da dona), mas com a fazenda dela, e recebe a
+ *    recusa de acesso ou o "não encontrado" do registro de outra fazenda, também sem efeito;
  *  - a dona chama com o mesmo pedido e passa (2xx): prova que a recusa de cima foi de acesso, não de validação.
  * Uma recusa de validação não conta: esconderia a falta da conferência.
  *
- * Rota nova sem linha faz o teste falhar (`test_toda_rota_com_login_tem_linha_ou_motivo`). As linhas ficam em
+ * Rota nova sem linha faz o teste falhar (`test_toda_rota_com_login_tem_linha_ou_motivo`), e linha de 'corpo' sem 'tipo'
+ * que não diga 'registro_no_corpo' (true ou false) também. As linhas ficam em
  * `Rotas/*.php`, um arquivo por grupo (formato em `Rotas/Leituras.php`). Linha `pendente` (só o código do achado
  * de vazamento) é pulada; a descrição fica no arquivo privado da pasta `bovino`, nunca no teste.
  */
@@ -56,7 +58,9 @@ class TodasAsRotasTest extends TestCase
     // com as variações; mensagem de validação não entra.
     private const ACESSO = '/^Operação recusada: usuário .*sem relação com (a|nenhuma das) Fazenda|sem relação com a Fazenda do usuário|não encontrad[oa]|não pertence/u';
 
-    private const NAO_ENCONTRADO = self::ACESSO;
+    // Passo 2: além das frases de acesso, duas rotas recusam o animal da dona com a frase da própria regra ("só animais ativos da fazenda").
+    // É recusa de fazenda (o registro de outra fazenda não entra), mas com outro texto: uniformizar é do item 4.
+    private const NAO_ENCONTRADO = '/^Operação recusada: usuário .*sem relação com (a|nenhuma das) Fazenda|sem relação com a Fazenda do usuário|não encontrad[oa]|não pertence|animais não são ativos desta fazenda|aceita animais ativos da própria Fazenda/u';
 
     private const EMAIL_DONA = 'dona@elenco-rotas.test';
 
@@ -124,6 +128,12 @@ class TodasAsRotasTest extends TestCase
         $this->assertSame(count($aPreencher), count(array_unique($aPreencher)), "rota repetida em 'a_preencher'");
 
         $this->assertSame(count($linhas), count(array_unique($linhas)), 'a mesma rota tem duas linhas');
+
+        $semDeclarar = array_values(array_map(
+            fn (array $l) => $l['metodo'].' '.$l['caminho'],
+            array_filter($dados['linhas'], fn (array $l) => $l['fazenda'] === 'corpo' && ($l['tipo'] ?? null) === null && ! is_bool($l['registro_no_corpo'] ?? null)),
+        ));
+        $this->assertSame([], $semDeclarar, "linha de 'corpo' sem 'tipo' precisa dizer 'registro_no_corpo' => true (o pedido leva registro da dona) ou false");
 
         $semLinha = array_values(array_diff($rotas['com_login'], $linhas, $aPreencher, array_keys(self::FORA_DA_TABELA)));
         $this->assertSame([], $semLinha, 'rota nova com login sem linha no teste de acesso (Rotas/*.php) nem motivo para ficar fora');
@@ -200,8 +210,8 @@ class TodasAsRotasTest extends TestCase
         $this->assertRecusa($efeitos->retorno, self::ACESSO, "{$nome}: a pessoa de outra fazenda, com a fazenda da dona");
         $efeitos->nadaNovo("{$nome}: recusa de acesso");
 
-        // 2) outra fazenda, com a fazenda dela e o registro da dona
-        if ($ids !== []) {
+        // 2) outra fazenda, com a fazenda dela e o registro da dona (no caminho, ou no corpo do pedido)
+        if ($ids !== [] || ($linha['registro_no_corpo'] ?? false) === true) {
             $efeitos = Efeitos::de(fn () => $this->enviar($linha, $uri, $pedido, $c->fazendaDoForasteiro));
             $this->assertRecusa($efeitos->retorno, self::NAO_ENCONTRADO, "{$nome}: registro da dona, com a fazenda de quem pede");
             $efeitos->nadaNovo("{$nome}: registro de outra fazenda");

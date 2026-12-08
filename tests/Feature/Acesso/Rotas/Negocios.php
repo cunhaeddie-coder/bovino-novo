@@ -122,9 +122,11 @@ return [
     ],
     'linhas' => [
         [
-            'metodo' => 'POST', 'caminho' => 'api/anuncios', 'fazenda' => 'corpo', 'tipo' => null, 'pendente' => null,
+            'metodo' => 'POST', 'caminho' => 'api/anuncios', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null,
             'pedido' => function (Cenario $c) use ($animal, $aprovarKyc): array {
                 $aprovarKyc($c->fazendaDaDona);
+                // A pessoa de fora também tem KYC aprovado: a recusa do passo 2 tem de vir do animal da dona, não da falta de KYC dela.
+                $aprovarKyc($c->fazendaDoForasteiro);
 
                 return [
                     'preco_total' => 5200.00,
@@ -134,7 +136,7 @@ return [
             },
         ],
         [
-            'metodo' => 'POST', 'caminho' => 'api/negociacoes', 'fazenda' => 'corpo', 'tipo' => null, 'pendente' => null,
+            'metodo' => 'POST', 'caminho' => 'api/negociacoes', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null,
             'pedido' => fn (Cenario $c): array => [
                 'anuncio_id' => $c->registro('neg_anuncio_da_terceira'),
                 'fazenda_compradora_id' => $c->fazendaDaDona,
@@ -148,7 +150,7 @@ return [
         ['metodo' => 'POST', 'caminho' => 'api/negociacoes/{negociacao}/confirmar-vendedor', 'fazenda' => 'corpo', 'tipo' => 'neg_confirmar_vendedor', 'pendente' => null, 'pedido' => fn (Cenario $c): array => []],
         ['metodo' => 'POST', 'caminho' => 'api/negociacoes/{negociacao}/confirmar-comprador', 'fazenda' => 'corpo', 'tipo' => 'neg_confirmar_comprador', 'pendente' => null, 'pedido' => fn (Cenario $c): array => []],
         [
-            'metodo' => 'POST', 'caminho' => 'api/gtas', 'fazenda' => 'corpo', 'tipo' => null, 'pendente' => 'VZ-B2e-1',
+            'metodo' => 'POST', 'caminho' => 'api/gtas', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => 'VZ-B2e-1',
             'pedido' => fn (Cenario $c): array => [
                 'animal_ids' => [$animal($c->fazendaDaDona, 2200.00)],
                 'destino' => 'Frigorífico São Marcos',
@@ -158,9 +160,9 @@ return [
             ],
         ],
         ['metodo' => 'POST', 'caminho' => 'api/gtas/{gta}/concluir', 'fazenda' => 'corpo', 'tipo' => 'gta_emitida', 'pendente' => null, 'pedido' => fn (Cenario $c): array => []],
-        ['metodo' => 'POST', 'caminho' => 'api/ordens-frete', 'fazenda' => 'corpo', 'tipo' => null, 'pendente' => null, 'pedido' => fn (Cenario $c): array => ['chave_idempotencia' => $c->chave('frete')]],
+        ['metodo' => 'POST', 'caminho' => 'api/ordens-frete', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => false, 'pendente' => null, 'pedido' => fn (Cenario $c): array => ['chave_idempotencia' => $c->chave('frete')]],
         [
-            'metodo' => 'POST', 'caminho' => 'api/ordens-frete/contratar-direto', 'fazenda' => 'corpo', 'tipo' => null, 'pendente' => null,
+            'metodo' => 'POST', 'caminho' => 'api/ordens-frete/contratar-direto', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => false, 'pendente' => null,
             'pedido' => fn (Cenario $c): array => [
                 'motorista_id' => $c->registro('frete_motorista'),
                 'valor_frete' => 950.00,
@@ -178,7 +180,7 @@ return [
         ['metodo' => 'POST', 'caminho' => 'api/ordens-frete/{ordemFrete}/cancelar', 'fazenda' => 'corpo', 'tipo' => 'frete_cancelar', 'pendente' => null, 'pedido' => fn (Cenario $c): array => []],
         ['metodo' => 'POST', 'caminho' => 'api/ordens-frete/{ordemFrete}/concluir', 'fazenda' => 'corpo', 'tipo' => 'frete_aceita', 'pendente' => null, 'pedido' => fn (Cenario $c): array => []],
         [
-            'metodo' => 'POST', 'caminho' => 'api/arrendamentos', 'fazenda' => 'corpo', 'tipo' => null, 'pendente' => null,
+            'metodo' => 'POST', 'caminho' => 'api/arrendamentos', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null,
             'pedido' => fn (Cenario $c): array => [
                 'fornecedor_id' => $c->registro('arr_fornecedor'),
                 'valor_total' => 18000.00,
@@ -190,7 +192,7 @@ return [
         ],
         ['metodo' => 'POST', 'caminho' => 'api/arrendamentos/{arrendamento}/gerar-parcela', 'fazenda' => 'corpo', 'tipo' => 'arrendamento', 'pendente' => null, 'pedido' => fn (Cenario $c): array => []],
         [
-            'metodo' => 'POST', 'caminho' => 'api/funcionarios', 'fazenda' => 'corpo', 'tipo' => null, 'pendente' => null,
+            'metodo' => 'POST', 'caminho' => 'api/funcionarios', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => false, 'pendente' => null,
             'pedido' => fn (Cenario $c): array => [
                 'nome' => 'Funcionário Contratado',
                 'cargo' => 'Vaqueiro',
@@ -208,7 +210,7 @@ return [
             ],
         ],
         [
-            'metodo' => 'POST', 'caminho' => 'api/folha-pagamento/gerar-mes', 'fazenda' => 'corpo', 'tipo' => null, 'pendente' => null,
+            'metodo' => 'POST', 'caminho' => 'api/folha-pagamento/gerar-mes', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => false, 'pendente' => null,
             'pedido' => function (Cenario $c): array {
                 $c->registro('func_da_folha');
 

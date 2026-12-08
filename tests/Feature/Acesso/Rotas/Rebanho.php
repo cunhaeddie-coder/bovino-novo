@@ -18,14 +18,14 @@ $animal = fn (Cenario $c, array $extra = []): Animal => Animal::create($extra + 
 
 $vaca = fn (Cenario $c, array $extra = []): Animal => $animal($c, $extra + ['sexo' => 'femea']);
 
-$linha = fn (string $caminho, ?string $tipo, Closure $pedido, string $metodo = 'POST'): array => [
+$linha = fn (string $caminho, ?string $tipo, Closure $pedido, string $metodo = 'POST', ?bool $corpo = null): array => [
     'metodo' => $metodo,
     'caminho' => $caminho,
     'fazenda' => 'corpo',
     'tipo' => $tipo,
     'pedido' => $pedido,
     'pendente' => null,
-];
+] + ($corpo === null ? [] : ['registro_no_corpo' => $corpo]);
 
 return [
     'registros' => [
@@ -56,7 +56,7 @@ return [
         $linha('api/animais/completar', null, fn (Cenario $c): array => [
             'chave_idempotencia' => $c->chave('completar'),
             'alteracoes' => [['animal_id' => $c->registro('rb_animal_a_sexar'), 'sexo' => 'macho']],
-        ]),
+        ], corpo: true),
         $linha('api/animais/{animal}/funcao-reprodutiva', 'rb_animal_funcao', fn (Cenario $c): array => [
             'funcao' => 'rufiao', 'chave_idempotencia' => $c->chave('funcao'),
         ]),
@@ -66,15 +66,15 @@ return [
         $linha('api/confirmacoes-prenhez', null, fn (Cenario $c): array => [
             'vaca_id' => $c->registro('rb_vaca_prenhez'), 'resultado' => 'positivo', 'tipo_exame' => 'ultrassom',
             'data_confirmacao' => '2026-09-12', 'chave_idempotencia' => $c->chave('prenhez'),
-        ]),
+        ], corpo: true),
         $linha('api/eventos-saude', null, fn (Cenario $c): array => [
             'animal_ids' => [$c->registro('rb_animal_saude')], 'insumo_id' => $c->registro('rb_insumo_saude'), 'quantidade' => 3,
             'descricao' => 'Vacinação do elenco', 'data_aplicacao' => '2026-09-14 08:00:00', 'chave_idempotencia' => $c->chave('saude'),
-        ]),
+        ], corpo: true),
         $linha('api/lotes', null, fn (Cenario $c): array => [
             'nome' => 'Lote novo do elenco', 'animal_ids' => [$c->registro('rb_animal_lote_novo_a'), $c->registro('rb_animal_lote_novo_b')],
             'chave_idempotencia' => $c->chave('lote'),
-        ]),
+        ], corpo: true),
         $linha('api/lotes/{lote}/colocar', 'rb_lote_colocar', fn (Cenario $c): array => [
             'animal_ids' => [$c->registro('rb_animal_colocar')], 'chave_idempotencia' => $c->chave('colocar'),
         ]),
@@ -87,14 +87,14 @@ return [
         $linha('api/marcacoes-cio', null, fn (Cenario $c): array => [
             'vaca_id' => $c->registro('rb_vaca_cio'), 'rufiao_id' => $c->registro('rb_rufiao_cio'),
             'data_marcacao' => '2026-09-13', 'chave_idempotencia' => $c->chave('cio'),
-        ]),
+        ], corpo: true),
         $linha('api/producoes-leiteiras', null, fn (Cenario $c): array => [
             'animal_id' => $c->registro('rb_vaca_leite'), 'data_producao' => '2026-09-15',
             'quantidade_total' => 38.5, 'quantidade_vendida' => 21.25, 'chave_idempotencia' => $c->chave('leite'),
-        ]),
+        ], corpo: true),
         $linha('api/protocolos-reprodutivos', null, fn (Cenario $c): array => [
             'animal_ids' => [$c->registro('rb_vaca_protocolo')], 'data_inicio' => '2026-09-16', 'chave_idempotencia' => $c->chave('protocolo'),
-        ]),
+        ], corpo: true),
         $linha('api/protocolos-reprodutivos/{protocolo}/etapas', 'rb_protocolo', fn (Cenario $c): array => [
             'tipo_etapa' => 'prostaglandina', 'data_realizada' => '2026-09-08',
         ]),

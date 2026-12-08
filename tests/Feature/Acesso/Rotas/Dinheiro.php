@@ -17,14 +17,14 @@ use Tests\Feature\Acesso\Cenario;
  * cada rota que muda o registro tem o seu, para uma não estragar a outra.
  */
 
-$linha = fn (string $metodo, string $caminho, $tipo, Closure $pedido, ?string $pendente = null): array => [
+$linha = fn (string $metodo, string $caminho, $tipo, Closure $pedido, ?string $pendente = null, ?bool $corpo = null): array => [
     'metodo' => $metodo,
     'caminho' => $caminho,
     'fazenda' => 'corpo',
     'tipo' => $tipo,
     'pedido' => $pedido,
     'pendente' => $pendente,
-];
+] + ($corpo === null ? [] : ['registro_no_corpo' => $corpo]);
 
 // Uma parcela a pagar, ainda aberta, em conta nova da compra da dona (as compras e vendas à vista já nascem pagas).
 $formaAberta = function (Cenario $c, float $valorDaConta, float $valorDaParcela, string $nome): int {
@@ -75,20 +75,20 @@ return [
             'valores_por_animal' => [4100.00, 6300.00],
             'data_compra' => '2026-10-02',
             'chave_idempotencia' => $c->chave('compra'),
-        ]),
+        ], corpo: true),
         $linha('POST', 'api/compras-insumo', null, fn (Cenario $c): array => [
             'fornecedor_id' => $c->registro('fornecedor'),
             'itens' => [['insumo_novo' => ['nome' => 'Vacina da rota', 'unidade' => 'dose'], 'quantidade' => 55, 'valor_unitario' => 6.35]],
             'data_compra' => '2026-10-03',
             'chave_idempotencia' => $c->chave('compra-insumo'),
-        ]),
+        ], corpo: true),
         $linha('POST', 'api/compras-insumo/{compra}/desfazer', 'din_compra_insumo', fn (Cenario $c): array => [
             'chave_idempotencia' => $c->chave('desfazer-compra-insumo'),
         ]),
         $linha('POST', 'api/formas-pagamento/{formaPagamento}/liquidar', 'din_forma_liquidar', fn (Cenario $c): array => []),
         $linha('POST', 'api/fornecedores', null, fn (Cenario $c): array => [
             'nome' => 'Fornecedor novo da rota', 'telefone' => '65999990001', 'chave_idempotencia' => $c->chave('fornecedor'),
-        ]),
+        ], corpo: false),
         $linha('POST', 'api/fornecedores/{fornecedor}/arquivar', 'din_fornecedor_arquivar', fn (Cenario $c): array => [
             'chave_idempotencia' => $c->chave('arquivar'),
         ]),
@@ -102,13 +102,13 @@ return [
             'data_referencia' => '2026-10-04',
             'grupos' => [['quantidade' => 3, 'sexo' => 'femea', 'categoria' => 'adulto', 'valor_por_cabeca' => '3150.00']],
             'chave_idempotencia' => $c->chave('patrimonio'),
-        ]),
+        ], corpo: false),
         $linha('POST', 'api/vendas', null, fn (Cenario $c): array => [
             'animal_ids' => [$c->registro('din_animal_venda')],
             'valor_bruto' => 2760.00,
             'data_venda' => '2026-10-05 10:00:00',
             'chave_idempotencia' => $c->chave('venda'),
-        ]),
+        ], corpo: true),
         $linha('POST', 'api/vendas/{venda}/corrigir', 'din_venda_corrigir', fn (Cenario $c): array => [
             // A correção só tira animais da venda: fica o primeiro dos dois.
             'novos_animal_ids' => [(int) DB::table('venda_animal')->where('venda_id', $c->registro('din_venda_corrigir'))->orderBy('animal_id')->value('animal_id')],
