@@ -43,14 +43,14 @@ class ParcelasNoRegistroTest extends TestCase
 
     private function vender(Animal $animal, float $valor, ?array $parcelas, string $chave = 'venda-1')
     {
-        return app(VendaService::class)->registrar($this->usuario, $this->fazenda, [$animal->id], $valor, now()->format('Y-m-d H:i:s'), $chave, $parcelas);
+        return app(VendaService::class)->registrar($this->usuario, $this->fazenda, [$animal->id], $valor, now(config('app.fuso_da_fazenda'))->format('Y-m-d H:i:s'), $chave, $parcelas);
     }
 
     private function comprar(array $valores, ?array $parcelas, string $chave = 'compra-1')
     {
         $fornecedor = Fornecedor::create(['nome' => 'Marília']);
 
-        return app(CompraService::class)->registrar($this->usuario, $this->fazenda, $fornecedor->id, $valores, now()->format('Y-m-d H:i:s'), $chave, $parcelas);
+        return app(CompraService::class)->registrar($this->usuario, $this->fazenda, $fornecedor->id, $valores, now(config('app.fuso_da_fazenda'))->format('Y-m-d H:i:s'), $chave, $parcelas);
     }
 
     public function test_venda_sem_parcelas_continua_a_vista_paga_com_evento(): void

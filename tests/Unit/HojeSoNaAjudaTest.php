@@ -5,10 +5,11 @@ namespace Tests\Unit;
 use PHPUnit\Framework\TestCase;
 
 /**
- * DAr9 (RT02): o "hoje" do servidor (UTC) não serve às travas de data nem às contas
- * que nascem no servidor. Só `App\Support\HojeDaFazenda` diz que dia é hoje: nenhum
- * outro arquivo de `app/` chama `Carbon::today(`, `today()`, `now()->toDateString(`
- * nem grava `'data' => now()`.
+ * DAr9 (RT02) e DAr11: o "hoje" do servidor (UTC) não serve às travas de data nem às
+ * contas e vendas que nascem no servidor. Só `App\Support\HojeDaFazenda` diz que dia (e
+ * que hora de parede) é agora: nenhum outro arquivo de `app/` chama `Carbon::today(`,
+ * `today()`, `now()->toDateString(`, `now()->format(` (e afins) nem grava
+ * `'data' => now()`; e só ele conhece o `fuso_da_fazenda`.
  */
 class HojeSoNaAjudaTest extends TestCase
 {
@@ -17,26 +18,47 @@ class HojeSoNaAjudaTest extends TestCase
         '/(?<![>:\w])today\(/',
         '/now\(\)->toDateString\(/',
         "/'data'\s*=>\s*now\(\)/",
+        '/now\(\)->(?:format|toDateTimeString|toDateTimeLocalString)\(/',
     ];
 
     public function test_nenhum_hoje_do_servidor_fora_da_ajuda(): void
     {
         $raiz = dirname(__DIR__, 2).'/app';
-        $ajuda = $raiz.'/Support/HojeDaFazenda.php';
         $achou = false;
+        $infratores = [];
 
         $arquivos = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($raiz, \FilesystemIterator::SKIP_DOTS));
         foreach ($arquivos as $arquivo) {
-            if ($arquivo->getExtension() !== 'php' || $arquivo->getPathname() === $ajuda) {
+            if ($arquivo->getExtension() !== 'php' || $arquivo->getFilename() === 'HojeDaFazenda.php') {
                 continue;
             }
             $achou = true;
             $codigo = $this->semComentarios((string) file_get_contents($arquivo->getPathname()));
             foreach (self::PROIBIDOS as $padrao) {
-                $this->assertSame(0, preg_match($padrao, $codigo), $arquivo->getFilename().' usa o hoje do servidor: '.$padrao);
+                if (preg_match($padrao, $codigo) === 1) {
+                    $infratores[] = $arquivo->getFilename().' usa o hoje do servidor: '.$padrao;
+                }
             }
         }
         $this->assertTrue($achou);
+        $this->assertSame([], $infratores);
+    }
+
+    public function test_o_fuso_da_fazenda_so_na_ajuda(): void
+    {
+        $raiz = dirname(__DIR__, 2).'/app';
+
+        $arquivos = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($raiz, \FilesystemIterator::SKIP_DOTS));
+        foreach ($arquivos as $arquivo) {
+            if ($arquivo->getExtension() !== 'php' || $arquivo->getFilename() === 'HojeDaFazenda.php') {
+                continue;
+            }
+            $this->assertStringNotContainsString(
+                'fuso_da_fazenda',
+                $this->semComentarios((string) file_get_contents($arquivo->getPathname())),
+                $arquivo->getFilename().' lê o fuso da fazenda: só HojeDaFazenda conhece'
+            );
+        }
     }
 
     public function test_a_ajuda_existe(): void

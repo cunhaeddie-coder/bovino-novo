@@ -4,9 +4,11 @@ namespace Tests\Feature\VerticalPastagem;
 
 use App\Models\Funcionario;
 use App\Services\FolhaPagamentoService;
+use App\Support\HojeDaFazenda;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Tests\Concerns\CongelaNaNoiteDeBrasilia;
 use Tests\Feature\VerticalPastagem\Concerns\PreparaPiquetes;
 use Tests\TestCase;
 
@@ -19,6 +21,7 @@ use Tests\TestCase;
  */
 class AvisosDaPastagemTest extends TestCase
 {
+    use CongelaNaNoiteDeBrasilia;
     use PreparaPiquetes;
     use RefreshDatabase;
 
@@ -341,8 +344,8 @@ class AvisosDaPastagemTest extends TestCase
         $this->gado($para, 1, ['sexo' => 'a_sexar']);
         $this->gado($para, 1, ['categoria' => null]);
         $formas = $this->contasPendentes(3, '2026-09');
-        DB::table('formas_pagamento')->whereIn('id', $formas)->update(['vencimento' => now()->addDay()->toDateString()]);
-        DB::table('formas_pagamento')->where('id', $formas[0])->update(['vencimento' => now()->subDay()->toDateString()]);
+        DB::table('formas_pagamento')->whereIn('id', $formas)->update(['vencimento' => HojeDaFazenda::dia()->addDay()->toDateString()]);
+        DB::table('formas_pagamento')->where('id', $formas[0])->update(['vencimento' => HojeDaFazenda::dia()->subDay()->toDateString()]);
 
         $avisos = $this->painel()->assertOk()->json('avisos');
 
