@@ -276,6 +276,9 @@ jobs:
         with:
           name: revisao-${{ env.PR }}-${{ env.MODELO }}
           path: .revisao/
+          # A pasta começa com ponto: sem isto, a ação não guarda nada e só avisa.
+          include-hidden-files: true
+          if-no-files-found: error
           retention-days: 30
 
       - name: Aplicar o veredito
