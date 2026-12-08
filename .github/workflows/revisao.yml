@@ -1,0 +1,200 @@
+name: Revisão automática (R4)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Número do PR a revisar'
+        required: true
+        type: string
+      modelo:
+        description: 'Modelo do revisor'
+        required: true
+        default: claude-opus-5-5
+        type: choice
+        options:
+          - claude-haiku-5-5
+          - claude-sonnet-5-5
+          - claude-opus-5-5
+
+env:
+  # Branch do repositório bovino com os documentos de domínio (trocar só aqui).
+  DOCS_REF: docs/bovino-novo
+
+concurrency:
+  group: revisao-${{ github.event_name == 'pull_request' && github.event.pull_request.number || format('{0}-{1}', inputs.pr, inputs.modelo) }}
+  cancel-in-progress: true
+
+jobs:
+  revisao:
+    # Não revisa PR rascunho.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      TEM_SEGREDOS: ${{ secrets.ANTHROPIC_API_KEY != '' && secrets.BOVINO_DOCS_TOKEN != '' }}
+      PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.number || inputs.pr }}
+      MODELO: ${{ github.event_name == 'pull_request' && 'claude-opus-5-5' || inputs.modelo }}
+      EVENTO: ${{ github.event_name }}
+
+    steps:
+      - name: Aviso de revisão desligada
+        if: env.TEM_SEGREDOS != 'true'
+        run: |
+          echo "Revisão desligada: faltam os segredos (ANTHROPIC_API_KEY e BOVINO_DOCS_TOKEN)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Baixar o código do PR
+        if: env.TEM_SEGREDOS == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || format('refs/pull/{0}/head', inputs.pr) }}
+          fetch-depth: 0
+
+      - name: Baixar os documentos de domínio
+        if: env.TEM_SEGREDOS == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: cunhaeddie-coder/bovino
+          ref: ${{ env.DOCS_REF }}
+          token: ${{ secrets.BOVINO_DOCS_TOKEN }}
+          path: .documentos-bovino
+          sparse-checkout: |
+            auditoria-modulos/laboratorio/INVARIANTES-BOVINO-NOVO.md
+            auditoria-modulos/laboratorio/PRINCIPIOS-BOVINO-NOVO.md
+          sparse-checkout-cone-mode: false
+
+      - name: Gerar a mudança do PR
+        if: env.TEM_SEGREDOS == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_PR: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir -p .revisao
+          if [ "$EVENTO" = "pull_request" ]; then
+            BASE="$BASE_PR"
+          else
+            BASE="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json baseRefOid --jq .baseRefOid)"
+          fi
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "$BASE"
+          fi
+          git diff "$BASE...HEAD" > .revisao/diff.patch
+          git diff --name-only "$BASE...HEAD" > .revisao/arquivos.txt
+          echo "BASE=$BASE" >> "$GITHUB_ENV"
+          wc -l .revisao/diff.patch .revisao/arquivos.txt
+
+      - name: Instalar o Claude Code
+        if: env.TEM_SEGREDOS == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Instalar o CLI
+        if: env.TEM_SEGREDOS == 'true'
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Rodar o revisor (só leitura)
+        id: revisor
+        if: env.TEM_SEGREDOS == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          # Sem Bash e sem escrita: o revisor só lê. Falha do CLI não derruba o passo:
+          # o passo seguinte vê o JSON ausente ou com erro e marca a revisão como falha.
+          # As instruções vêm da base: um PR não afrouxa a própria revisão. Só o PR que
+          # cria o arquivo (a base ainda não o tem) usa as instruções dele mesmo.
+          if git cat-file -e "$BASE:.github/revisao/instrucoes.md" 2>/dev/null; then
+            git show "$BASE:.github/revisao/instrucoes.md" > .revisao/instrucoes.md
+            echo "Instruções lidas da base."
+          else
+            cp .github/revisao/instrucoes.md .revisao/instrucoes.md
+            echo "Instruções lidas do próprio PR (a base ainda não tem o arquivo)."
+          fi
+          claude -p "$(cat .revisao/instrucoes.md)" \
+            --model "$MODELO" \
+            --output-format json \
+            --max-turns 40 \
+            --allowedTools "Read,Grep,Glob" \
+            > .revisao/saida.json 2> .revisao/erro.txt || echo "O CLI saiu com erro (código $?)." >> .revisao/erro.txt
+
+      - name: Montar o comentário e o veredito
+        id: montar
+        if: env.TEM_SEGREDOS == 'true' && !cancelled() && steps.revisor.conclusion != 'skipped'
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          modelo = os.environ["MODELO"]
+          try:
+              with open(".revisao/saida.json", encoding="utf-8") as f:
+                  d = json.load(f)
+          except Exception:
+              d = None
+
+          turnos = custo = "?"
+          texto = ""
+          falhou = True
+          if isinstance(d, dict):
+              turnos = d.get("num_turns", "?")
+              custo = d.get("total_cost_usd")
+              custo = "%.2f" % custo if isinstance(custo, (int, float)) else "?"
+              texto = (d.get("result") or "").strip()
+              falhou = bool(d.get("is_error")) or not texto
+
+          veredito = "FALHA"
+          if falhou:
+              corpo = "A revisão automática falhou (o revisor não devolveu resultado). Veja o artefato da execução."
+          else:
+              corpo = texto
+              linhas = [l.strip().strip("*`_ ") for l in texto.splitlines() if l.strip()]
+              marcas = [l for l in linhas if l.startswith("VEREDITO:")]
+              veredito = "AUSENTE"
+              if marcas:
+                  ultima = marcas[-1]
+                  if ultima == "VEREDITO: SEM ACHADO GRAVE":
+                      veredito = "SEM ACHADO GRAVE"
+                  elif ultima == "VEREDITO: ACHADO GRAVE":
+                      veredito = "ACHADO GRAVE"
+              if veredito == "AUSENTE":
+                  corpo += "\n\n**A revisão não terminou com a linha de veredito; tratada como achado grave.**"
+
+          rodape = "Revisão automática (R4) · modelo %s · %s turnos · custo US$ %s" % (modelo, turnos, custo)
+          with open(".revisao/comentario.md", "w", encoding="utf-8") as f:
+              f.write(corpo + "\n\n---\n" + rodape + "\n")
+          with open(".revisao/veredito.txt", "w", encoding="utf-8") as f:
+              f.write(veredito + "\n")
+          PY
+          cat .revisao/comentario.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comentar no PR
+        if: env.TEM_SEGREDOS == 'true' && !cancelled() && steps.montar.conclusion == 'success' && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr comment "$PR" --edit-last --body-file .revisao/comentario.md \
+            || gh pr comment "$PR" --body-file .revisao/comentario.md
+
+      - name: Guardar o resultado
+        if: env.TEM_SEGREDOS == 'true' && !cancelled() && steps.revisor.conclusion != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: revisao-${{ env.PR }}-${{ env.MODELO }}
+          path: .revisao/
+          retention-days: 30
+
+      - name: Aplicar o veredito
+        if: env.TEM_SEGREDOS == 'true' && !cancelled() && steps.revisor.conclusion != 'skipped'
+        run: |
+          V="$(cat .revisao/veredito.txt 2>/dev/null || echo FALHA)"
+          echo "Veredito: $V"
+          if [ "$V" != "SEM ACHADO GRAVE" ]; then
+            exit 1
+          fi
