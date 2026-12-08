@@ -24,7 +24,7 @@ on:
 
 env:
   # Branch do repositório bovino com os documentos de domínio (trocar só aqui).
-  DOCS_REF: docs/bovino-novo
+  DOCS_REF: main
 
 concurrency:
   group: revisao-${{ github.event_name == 'pull_request' && github.event.pull_request.number || format('{0}-{1}', inputs.pr, inputs.modelo) }}
