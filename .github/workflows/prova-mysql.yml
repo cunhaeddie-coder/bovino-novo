@@ -1,0 +1,279 @@
+name: Prova em MySQL
+
+# A API é pública: NADA aqui pode imprimir o nome de roteiro, de ataque ou o texto da prova (DOP1).
+# O `run:` leva só o número da prova; quem fecha a saída é o ci/rodar-prova.sh do laboratório.
+# Proibido neste arquivo: `set -x`, `cat` ou eco da saída de um roteiro.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 7 * * 1'
+  workflow_dispatch:
+    inputs:
+      provas:
+        description: 'Números das provas, separados por vírgula, ou "todas"'
+        required: true
+        default: 'todas'
+        type: string
+      execucoes:
+        description: 'Execuções de cada prova (1 a 4)'
+        required: true
+        default: '1'
+        type: string
+
+concurrency:
+  group: prova-mysql-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+env:
+  LAB_URL: https://github.com/cunhaeddie-coder/bovino-lab.git
+
+jobs:
+  planejar:
+    name: planejar
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      rodar: ${{ steps.plano.outputs.rodar }}
+      matriz: ${{ steps.plano.outputs.matriz }}
+      lab_ref: ${{ steps.lab.outputs.ref }}
+      lab_sha: ${{ steps.lab.outputs.sha }}
+
+    steps:
+      # Só no PR: roda a prova se ele muda os caminhos da DOP2 (mais este workflow e a chave).
+      # Um workflow pulado por filtro de caminho deixaria o check obrigatório esperando para sempre,
+      # por isso o filtro é feito aqui e o trabalho final `prova-mysql` termina verde dizendo por quê.
+      - name: Conferir se o PR muda o que a prova cobre
+        id: caminhos
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENTO: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -eu
+          if [ "$EVENTO" != "pull_request" ]; then
+            echo "mudou=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename' > "$RUNNER_TEMP/arquivos.txt"
+          if grep -Eq '^(app|bootstrap|config|database|routes)/|^composer\.(json|lock)$|^\.github/workflows/prova-mysql\.yml$|^\.github/prova-mysql/' "$RUNNER_TEMP/arquivos.txt"; then
+            echo "mudou=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "mudou=false" >> "$GITHUB_OUTPUT"
+            echo "Prova em MySQL: o PR não muda app/, bootstrap/, config/, database/, routes/, composer.json nem composer.lock. Nada a provar." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # O laboratório: o branch de mesmo nome do branch da API, ou a main (como o B0 do site).
+      # O token vai só por variável de ambiente e vale só para cada comando git; nada fica gravado.
+      - name: Baixar o laboratório (branch de mesmo nome, ou main)
+        id: lab
+        if: steps.caminhos.outputs.mudou == 'true'
+        env:
+          BOVINO_LAB_TOKEN: ${{ secrets.BOVINO_LAB_TOKEN }}
+          BRANCH_DA_API: ${{ github.head_ref || github.ref_name }}
+        run: |
+          set -eu
+          if [ -z "$BOVINO_LAB_TOKEN" ]; then
+            echo "Falta o segredo BOVINO_LAB_TOKEN (leitura do laboratório). PR vindo de fork não o recebe." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          AUT="$(printf 'x-access-token:%s' "$BOVINO_LAB_TOKEN" | base64 -w0)"
+          echo "::add-mask::$AUT"
+          git_lab() { git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUT" "$@"; }
+          RAMO=main
+          codigo=0
+          git_lab ls-remote --exit-code --heads "$LAB_URL" "refs/heads/$BRANCH_DA_API" > /dev/null || codigo=$?
+          if [ "$codigo" -eq 0 ]; then
+            RAMO="$BRANCH_DA_API"
+          elif [ "$codigo" -ne 2 ]; then
+            echo "Erro ao consultar o laboratório (git ls-remote saiu com $codigo)" >&2
+            exit 1
+          fi
+          git_lab clone -q --depth 1 --branch "$RAMO" "$LAB_URL" "$RUNNER_TEMP/lab"
+          SHA="$(git -C "$RUNNER_TEMP/lab" rev-parse HEAD)"
+          echo "ref=$RAMO" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+      # A matriz sai só com números. A lista não é impressa.
+      - name: Montar a matriz (só números)
+        id: plano
+        env:
+          EVENTO: ${{ github.event_name }}
+          MUDOU: ${{ steps.caminhos.outputs.mudou }}
+          PROVAS_PEDIDAS: ${{ inputs.provas }}
+          EXECUCOES_PEDIDAS: ${{ inputs.execucoes }}
+        run: |
+          set -eu
+          if [ "$MUDOU" != "true" ]; then
+            echo "rodar=false" >> "$GITHUB_OUTPUT"
+            echo 'matriz={"include":[]}' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          LISTA="$RUNNER_TEMP/lab/spikes/007-concorrencia-real-mysql/ci/lista-de-provas.json"
+          EXEC=1
+          PEDIDAS=""
+          TODAS_AS_DE_DISPARO=false
+          if [ "$EVENTO" = "workflow_dispatch" ]; then
+            EXEC="$EXECUCOES_PEDIDAS"
+            case "$EXEC" in 1|2|3|4) ;; *) echo "execucoes: use de 1 a 4." >&2; exit 1 ;; esac
+            if [ "$PROVAS_PEDIDAS" = "todas" ]; then
+              TODAS_AS_DE_DISPARO=true
+            else
+              PEDIDAS="$(printf '%s' "$PROVAS_PEDIDAS" | tr -d ' ')"
+              if ! printf '%s' "$PEDIDAS" | grep -Eq '^[0-9]+(,[0-9]+)*$'; then
+                echo "provas: use números separados por vírgula, ou 'todas'." >&2
+                exit 1
+              fi
+            fi
+          fi
+          MATRIZ="$(jq -c --argjson exec "$EXEC" --arg pedidas "$PEDIDAS" --argjson todas "$TODAS_AS_DE_DISPARO" '
+            ($pedidas | split(",") | map(select(. != "") | tonumber)) as $p
+            | [ .provas[]
+                | select(
+                    if $pedidas != "" then (.numero as $n | $p | index($n) != null)
+                    elif $todas then true
+                    else (.so_disparo | not) end)
+                | .numero as $n
+                | range(1; $exec + 1) as $e
+                | {prova: $n, execucao: $e} ]
+            | {include: .}' "$LISTA")"
+          if [ "$(printf '%s' "$MATRIZ" | jq '.include | length')" -eq 0 ]; then
+            echo "Nenhuma prova escolhida." >&2
+            exit 1
+          fi
+          echo "rodar=true" >> "$GITHUB_OUTPUT"
+          echo "matriz=$MATRIZ" >> "$GITHUB_OUTPUT"
+          echo "Provas na matriz: $(printf '%s' "$MATRIZ" | jq '.include | length') trabalhos." | tee -a "$GITHUB_STEP_SUMMARY"
+
+  prova:
+    name: prova ${{ matrix.prova }} · execução ${{ matrix.execucao }}
+    needs: planejar
+    if: needs.planejar.outputs.rodar == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.planejar.outputs.matriz) }}
+
+    # A versão é a da homologação (mysqld 8.0.46). Os roteiros entram como root sem senha.
+    services:
+      mysql:
+        image: mysql:8.0.46
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # O mesmo commit do laboratório que o trabalho `planejar` viu.
+      - name: Baixar o laboratório
+        env:
+          BOVINO_LAB_TOKEN: ${{ secrets.BOVINO_LAB_TOKEN }}
+          LAB_SHA: ${{ needs.planejar.outputs.lab_sha }}
+        run: |
+          set -eu
+          AUT="$(printf 'x-access-token:%s' "$BOVINO_LAB_TOKEN" | base64 -w0)"
+          echo "::add-mask::$AUT"
+          git_lab() { git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUT" "$@"; }
+          mkdir "$RUNNER_TEMP/lab"
+          git -C "$RUNNER_TEMP/lab" init -q
+          git_lab -C "$RUNNER_TEMP/lab" fetch -q --depth 1 "$LAB_URL" "$LAB_SHA"
+          git -C "$RUNNER_TEMP/lab" checkout -q FETCH_HEAD
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo, pdo_mysql
+          coverage: none
+
+      - name: Instalar dependências (com as de desenvolvimento)
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Preparar o ambiente e o banco
+        run: |
+          set -eu
+          cp .env.example .env
+          php artisan key:generate
+          echo "CACHE_STORE=database" >> .env
+          php -r '$p = new PDO("mysql:host=127.0.0.1;port=3306", "root", ""); $p->exec("CREATE DATABASE IF NOT EXISTS bovino_spike007");'
+
+      # O único passo que roda a prova. Só a linha pública do rodar-prova.sh sai no registro e no resumo.
+      # Nenhum outro passo lê ou imprime a saída do roteiro.
+      - name: Rodar a prova
+        env:
+          BOVINO_NOVO_PATH: ${{ github.workspace }}
+          EXECUCAO: ${{ matrix.execucao }}
+          PROVA: ${{ matrix.prova }}
+        run: |
+          set -o pipefail
+          bash "$RUNNER_TEMP/lab/spikes/007-concorrencia-real-mysql/ci/rodar-prova.sh" "$PROVA" .github/prova-mysql/chave-publica.asc "$RUNNER_TEMP/prova" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Resumo (API e laboratório)
+        if: always()
+        env:
+          LAB_REF: ${{ needs.planejar.outputs.lab_ref }}
+          LAB_SHA: ${{ needs.planejar.outputs.lab_sha }}
+          API_REF: ${{ github.head_ref || github.ref_name }}
+        run: |
+          {
+            echo ""
+            echo "API: branch \`$API_REF\`, commit \`$(git rev-parse HEAD)\`"
+            echo "Laboratório: branch \`$LAB_REF\`, commit \`$LAB_SHA\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Só o .gpg, só quando o trabalho falha, por 7 dias. Sem a chave do produtor, não se lê.
+      - name: Detalhe cifrado
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: detalhe-prova-${{ matrix.prova }}-${{ matrix.execucao }}
+          path: ${{ runner.temp }}/prova/*.gpg
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Reprova se o planejamento ou qualquer prova não passou. É este o check que vira obrigatório (OR-B1c).
+  # Sem mudança nos caminhos da DOP2, o planejar termina verde e este também.
+  prova-mysql:
+    name: prova-mysql
+    needs: [planejar, prova]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Julgar
+        env:
+          PLANEJAR: ${{ needs.planejar.result }}
+          RODAR: ${{ needs.planejar.outputs.rodar }}
+          PROVA: ${{ needs.prova.result }}
+        run: |
+          if [ "$PLANEJAR" != "success" ]; then
+            echo "Prova em MySQL: o planejamento não terminou ($PLANEJAR)." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if [ "$RODAR" != "true" ]; then
+            echo "Prova em MySQL: nada a provar neste PR." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$PROVA" != "success" ]; then
+            echo "Prova em MySQL: alguma prova não passou ($PROVA). O detalhe cifrado está nos artefatos." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "Prova em MySQL: todas as provas passaram." | tee -a "$GITHUB_STEP_SUMMARY"
