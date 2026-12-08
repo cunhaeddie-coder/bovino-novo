@@ -35,6 +35,8 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
 - **Sem pedir, com a CI verde e a revisão da R4 sem achado grave:** mesclar PR que só mexe em testes, documentos, CI ou no `bovino-lab`. Código do produto não entra aqui, mesmo que seja "interno":
   - na API: `app/`, `routes/`, `config/` e `database/`;
   - no site: `app/`, `components/` e `lib/`.
+
+  Também fica de fora, mesmo sendo mudança de CI: o PR que mexe no próprio revisor (`.github/workflows/revisao.yml`, `.github/revisao/`) ou nas configurações do Claude Code (`.claude/`). Esse pede o "pode" do produtor (decisão de 08/12/2026). O motivo: o GitHub roda o workflow que está no próprio PR, e um PR assim poderia afrouxar a revisão que o aprova.
 - **Um "pode" por item:** "pode publicar o item N" vale para:
   - mesclar os PRs do item, primeiro a API e depois o site;
   - publicar cada um na homologação;
@@ -80,6 +82,12 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
 - O estado (commits, número de testes, versão na homologação) sai de comando (git, suíte, servidor), nunca copiado à mão de outro documento.
 - O mapa vai ao admin nos marcos: deploy, decisão que precisa do produtor, item ou etapa fechada. Não vai a cada passo intermediário.
 - Ao atualizar o mapa, conferir que nenhuma seção contradiz o topo. Contradição achada é corrigida ou marcada como "histórico".
+- **Roteiro de teste com respostas** (regra da agência, 07/12/2026; como fazer em `_Agencia/playbooks/roteiro-de-teste.md`):
+  - cada parte que entra no ar para o produtor testar ganha os seus passos no roteiro da etapa, na Documentação do admin (`bovino-novo/roteiro-teste-<etapa>`);
+  - cada passo tem um código fixo, o "Esperado" com o texto exato da tela e as opções A (funcionou), B (estranhei) e C (não consegui testar);
+  - no início de cada sessão, ler as respostas com `bash _Agencia/ferramentas/enviar-documentacao.sh --respostas bovino-novo roteiro-teste-<etapa>`;
+  - erro vira correção, que vai ao ar com o "pode"; pergunta vira resposta escrita no próprio passo; recomendação fica guardada para o produtor decidir.
+  - Roteiro em markdown solto ou no chat não conta.
 
 ### R6. Segredos
 - Chave de API só por variável de ambiente ou segredo da CI.
