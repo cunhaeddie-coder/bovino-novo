@@ -28,7 +28,7 @@ class LeituraDoPiquete
     {
         $lista = $piquetes->values()->all();
         $ids = array_map(fn (Piquete $p) => $p->id, $lista);
-        $hoje = HojeDaFazenda::dia();
+        $hoje = HojeDaFazenda::de($fazendaId)->dia();
 
         $configuracao = (array) (DB::table('configuracoes_fazenda')->where('fazenda_id', $fazendaId)->first() ?? []);
         $linhas = LinhaDoTempoDoPiquete::de($fazendaId, $ids);
@@ -166,11 +166,12 @@ class LeituraDoPiquete
             ];
         }
 
+        $hojeDaFazenda = HojeDaFazenda::de($fazendaId);
         $historico = DB::table('piquete_historico')->where('fazenda_id', $fazendaId)->where('piquete_id', $piqueteId)->orderBy('id')->get();
         $nomes = DB::table('usuarios')->whereIn('id', $historico->pluck('usuario_id')->unique()->all())->pluck('nome', 'id');
         foreach ($historico as $h) {
             $linhas[] = [
-                'tipo' => $h->tipo, 'data' => HojeDaFazenda::diaDe($h->created_at), 'em' => MovimentoLido::iso($h->created_at),
+                'tipo' => $h->tipo, 'data' => $hojeDaFazenda->diaDe($h->created_at), 'em' => MovimentoLido::iso($h->created_at),
                 'usuario' => $nomes[$h->usuario_id] ?? null,
                 'alteracoes' => json_decode((string) $h->alteracoes, true),
             ];

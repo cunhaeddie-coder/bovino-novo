@@ -344,8 +344,8 @@ class AvisosDaPastagemTest extends TestCase
         $this->gado($para, 1, ['sexo' => 'a_sexar']);
         $this->gado($para, 1, ['categoria' => null]);
         $formas = $this->contasPendentes(3, '2026-09');
-        DB::table('formas_pagamento')->whereIn('id', $formas)->update(['vencimento' => HojeDaFazenda::dia()->addDay()->toDateString()]);
-        DB::table('formas_pagamento')->where('id', $formas[0])->update(['vencimento' => HojeDaFazenda::dia()->subDay()->toDateString()]);
+        DB::table('formas_pagamento')->whereIn('id', $formas)->update(['vencimento' => HojeDaFazenda::de($this->fazenda)->dia()->addDay()->toDateString()]);
+        DB::table('formas_pagamento')->where('id', $formas[0])->update(['vencimento' => HojeDaFazenda::de($this->fazenda)->dia()->subDay()->toDateString()]);
 
         $avisos = $this->painel()->assertOk()->json('avisos');
 

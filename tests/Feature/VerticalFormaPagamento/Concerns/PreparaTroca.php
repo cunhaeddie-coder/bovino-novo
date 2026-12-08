@@ -28,12 +28,15 @@ trait PreparaTroca
 {
     use CongelaNaNoiteDeBrasilia;
 
+    private int $ultimaFazendaComDono;
+
     /** @return array{0:int,1:int,2:string} fazenda, usuario, token */
     private function fazendaComDono(string $email): array
     {
         $fazenda = Fazenda::create(['nome' => "Fazenda {$email}"]);
         $titular = Titular::create(['documento' => uniqid('doc'), 'tipo_documento' => 'cpf']);
         $fazenda->update(['titular_id' => $titular->id]);
+        $this->ultimaFazendaComDono = $fazenda->id;
         Kyc::create(['titular_id' => $titular->id, 'status' => 'aprovado', 'verificado_em' => now()]);
         $usuario = app(AuthService::class)->registrar('Dono', $email, null, 'senha123');
         Papel::create(['usuario_id' => $usuario->id, 'fazenda_id' => $fazenda->id, 'papel' => 'dono']);
@@ -84,9 +87,10 @@ trait PreparaTroca
         return $this->withHeader('Authorization', "Bearer {$token}");
     }
 
-    private function hoje(): string
+    /** O dia da fazenda dada, ou o da última criada por `fazendaComDono` (todas de Brasília nesses testes). */
+    private function hoje(?int $fazendaId = null): string
     {
-        return HojeDaFazenda::data();
+        return HojeDaFazenda::de($fazendaId ?? $this->ultimaFazendaComDono)->data();
     }
 
     private function vendaDaTroca(FormaPagamento $p): Venda

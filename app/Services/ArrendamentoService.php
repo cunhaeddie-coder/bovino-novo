@@ -130,8 +130,10 @@ class ArrendamentoService
             ? round((float) $arrendamento->valor_total - round(((float) $arrendamento->valor_total / $totalParcelas), 2) * ($totalParcelas - 1), 2)
             : round((float) $arrendamento->valor_total / $totalParcelas, 2);
 
+        $hoje = HojeDaFazenda::de($arrendamento->fazenda_id);
+
         try {
-            return DB::transaction(function () use ($arrendamento, $numeroParcela, $valorParcela) {
+            return DB::transaction(function () use ($arrendamento, $numeroParcela, $valorParcela, $hoje) {
                 $parcela = ParcelaArrendamento::create([
                     'fazenda_id' => $arrendamento->fazenda_id,
                     'arrendamento_id' => $arrendamento->id,
@@ -156,7 +158,7 @@ class ArrendamentoService
                     'nome' => "Parcela {$numeroParcela}",
                     'unidade' => 'dinheiro',
                     'valor' => $valorParcela,
-                    'data' => HojeDaFazenda::dia(),
+                    'data' => $hoje->dia(),
                     'vencimento' => $vencimento,
                     'pago_em' => null,
                 ]);

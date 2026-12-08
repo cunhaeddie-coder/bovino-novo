@@ -49,8 +49,8 @@ class OrigemPorTransferenciaNoDiaDaFazendaTest extends TestCase
 
         $titular = Titular::create(['documento' => 'doc-transf', 'tipo_documento' => 'cpf']);
         Kyc::create(['titular_id' => $titular->id, 'status' => 'aprovado', 'verificado_em' => now()]);
-        $fazendaA = Fazenda::create(['nome' => 'Sítio Origem', 'estado' => 'MT', 'titular_id' => $titular->id])->id;
-        $fazendaB = Fazenda::create(['nome' => 'Fazenda Destino', 'estado' => 'MT', 'titular_id' => $titular->id])->id;
+        $fazendaA = Fazenda::create(['nome' => 'Sítio Origem', 'estado' => 'GO', 'titular_id' => $titular->id])->id;
+        $fazendaB = Fazenda::create(['nome' => 'Fazenda Destino', 'estado' => 'GO', 'titular_id' => $titular->id])->id;
         $dono = app(AuthService::class)->registrar('Ana', 'ana@x.com', null, 'senha123')->id;
         Papel::create(['usuario_id' => $dono, 'fazenda_id' => $fazendaA, 'papel' => 'dono']);
         Papel::create(['usuario_id' => $dono, 'fazenda_id' => $fazendaB, 'papel' => 'dono']);

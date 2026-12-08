@@ -268,12 +268,15 @@ class DetalheNegocioService
             ->whereIn('entrada_patrimonio_inicial_animais.animal_id', $ids)
             ->pluck('entradas_patrimonio_inicial.data_referencia', 'entrada_patrimonio_inicial_animais.animal_id')->all();
 
+        // A chegada é o dia do destino, a fazenda do detalhe (DAr13, FU5).
+        $horario = HojeDaFazenda::de($fazendaId);
+
         $resultado = [];
         foreach ($animais as $id => $animal) {
             if (isset($compras[$id])) {
                 $resultado[$id] = ['tipo' => 'compra', 'data' => Carbon::parse($compras[$id]->data_compra)->toDateString(), 'fornecedor' => $compras[$id]->nome];
             } elseif (isset($transferencias[$id])) {
-                $resultado[$id] = ['tipo' => 'transferencia', 'data' => HojeDaFazenda::diaDe($transferencias[$id]), 'fornecedor' => null];
+                $resultado[$id] = ['tipo' => 'transferencia', 'data' => $horario->diaDe($transferencias[$id]), 'fornecedor' => null];
             } elseif (isset($entradas[$id])) {
                 $resultado[$id] = ['tipo' => 'patrimonio_inicial', 'data' => Carbon::parse($entradas[$id])->toDateString(), 'fornecedor' => null];
             } elseif ($animal->tipo_origem === 'nascido_na_fazenda') {

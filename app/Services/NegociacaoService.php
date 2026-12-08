@@ -231,7 +231,11 @@ class NegociacaoService
 
         $outro = $lado === 'vendedor' ? 'comprador' : 'vendedor';
 
-        return DB::transaction(function () use ($usuarioId, $negociacaoId, $lado, $outro) {
+        // Cada lado tem o horário da própria fazenda (DAr13, FU5), lido antes da transação.
+        $horarioDoVendedor = HojeDaFazenda::de($previa->anuncio->fazenda_id);
+        $horarioDoComprador = HojeDaFazenda::de($previa->fazenda_compradora_id);
+
+        return DB::transaction(function () use ($usuarioId, $negociacaoId, $lado, $outro, $horarioDoVendedor, $horarioDoComprador) {
             [$anuncio, $negociacao] = $this->travar($negociacaoId);
 
             if ($negociacao->{"confirmado_{$lado}_em"} !== null) {
@@ -248,12 +252,12 @@ class NegociacaoService
                 return ['reenvio_detectado' => false, 'negociacao' => $negociacao->fresh()];
             }
 
-            return $this->concluir($negociacao, $anuncio);
+            return $this->concluir($negociacao, $anuncio, $horarioDoVendedor, $horarioDoComprador);
         });
     }
 
     // 2ª confirmação: reconfere os animais (travados) e cria venda e compra.
-    private function concluir(Negociacao $negociacao, Anuncio $anuncio): array
+    private function concluir(Negociacao $negociacao, Anuncio $anuncio, HojeDaFazenda $horarioDoVendedor, HojeDaFazenda $horarioDoComprador): array
     {
         $animalIds = $anuncio->animais()->pluck('animais.id')->all();
         sort($animalIds);
@@ -269,14 +273,12 @@ class NegociacaoService
         }
 
         $preco = (float) $negociacao->preco_proposto;
-        $agora = HojeDaFazenda::agora();
-
         $venda = app(VendaService::class)->registrar(
             $negociacao->confirmado_vendedor_por,
             $anuncio->fazenda_id,
             $animalIds,
             $preco,
-            $agora,
+            $horarioDoVendedor->agora(),
             $negociacao->chave_idempotencia.':venda'
         )['venda'];
 
@@ -287,7 +289,7 @@ class NegociacaoService
             $negociacao->fazenda_compradora_id,
             $fornecedor->id,
             $this->itensDaCompra($animais, DivisaoIgual::dividir($preco, count($animalIds))),
-            $agora,
+            $horarioDoComprador->agora(),
             $negociacao->chave_idempotencia.':compra'
         )['compra'];
 

@@ -98,10 +98,11 @@ class DataDoNegocioNoServidorTest extends TestCase
     public function test_agora_e_a_hora_da_fazenda_e_data_sao_os_10_primeiros_caracteres(string $relogio, string $dia, string $agora): void
     {
         $this->relogio($relogio);
+        $hoje = HojeDaFazenda::de(Fazenda::create(['nome' => 'Fazenda Alegria', 'estado' => 'GO']));
 
-        $this->assertSame($agora, HojeDaFazenda::agora());
-        $this->assertSame($dia, HojeDaFazenda::data());
-        $this->assertSame(substr(HojeDaFazenda::agora(), 0, 10), HojeDaFazenda::data());
+        $this->assertSame($agora, $hoje->agora());
+        $this->assertSame($dia, $hoje->data());
+        $this->assertSame(substr($hoje->agora(), 0, 10), $hoje->data());
     }
 
     #[DataProvider('relogios')]

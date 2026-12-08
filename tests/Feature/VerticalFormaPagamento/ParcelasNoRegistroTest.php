@@ -11,6 +11,7 @@ use App\Models\ObrigacaoFinanceira;
 use App\Models\Venda;
 use App\Services\CompraService;
 use App\Services\VendaService;
+use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Feature\VerticalFormaPagamento\Concerns\PreparaTroca;
@@ -43,14 +44,14 @@ class ParcelasNoRegistroTest extends TestCase
 
     private function vender(Animal $animal, float $valor, ?array $parcelas, string $chave = 'venda-1')
     {
-        return app(VendaService::class)->registrar($this->usuario, $this->fazenda, [$animal->id], $valor, now(config('app.fuso_da_fazenda'))->format('Y-m-d H:i:s'), $chave, $parcelas);
+        return app(VendaService::class)->registrar($this->usuario, $this->fazenda, [$animal->id], $valor, HojeDaFazenda::de($this->fazenda)->agora(), $chave, $parcelas);
     }
 
     private function comprar(array $valores, ?array $parcelas, string $chave = 'compra-1')
     {
         $fornecedor = Fornecedor::create(['nome' => 'Marília']);
 
-        return app(CompraService::class)->registrar($this->usuario, $this->fazenda, $fornecedor->id, $valores, now(config('app.fuso_da_fazenda'))->format('Y-m-d H:i:s'), $chave, $parcelas);
+        return app(CompraService::class)->registrar($this->usuario, $this->fazenda, $fornecedor->id, $valores, HojeDaFazenda::de($this->fazenda)->agora(), $chave, $parcelas);
     }
 
     public function test_venda_sem_parcelas_continua_a_vista_paga_com_evento(): void
@@ -68,13 +69,13 @@ class ParcelasNoRegistroTest extends TestCase
     public function test_venda_com_parcelas_paga_e_pendente_cada_uma_no_seu_estado(): void
     {
         $r = $this->vender($this->animal(), 2480, [
-            ['nome' => 'Troca: Frete #7', 'valor' => 1250, 'vencimento' => $this->hoje(), 'pago' => true],
+            ['nome' => 'Troca: Frete #7', 'valor' => 1250, 'vencimento' => $this->hoje($this->fazenda), 'pago' => true],
             ['nome' => 'Diferença da troca: Frete #7', 'valor' => 1230, 'vencimento' => '2026-12-20', 'pago' => false],
         ]);
 
         $parcelas = $this->parcelasPorNome($this->obrigacaoDaVenda($r['venda']));
         $paga = $parcelas['Troca: Frete #7'];
-        $this->assertSame($this->hoje(), $paga->pago_em->toDateString());
+        $this->assertSame($this->hoje($this->fazenda), $paga->pago_em->toDateString());
         $this->assertEqualsWithDelta(1250.00, (float) $paga->valor_liquidado_reais, 0.001);
         $this->assertNull($paga->meio_liquidacao);
 
@@ -93,8 +94,8 @@ class ParcelasNoRegistroTest extends TestCase
     {
         $origem = $this->parcela($this->fazenda, 'a_pagar', 1250, 'Frete #7');
         $r = $this->vender($this->animal(), 2480, [
-            ['nome' => 'Troca: Frete #7', 'valor' => 1250, 'vencimento' => $this->hoje(), 'pago' => true],
-            ['nome' => 'Diferença da troca: Frete #7', 'valor' => 1230, 'vencimento' => $this->hoje(), 'pago' => true, 'meio' => 'dinheiro', 'diferenca_de_forma_pagamento_id' => $origem->id],
+            ['nome' => 'Troca: Frete #7', 'valor' => 1250, 'vencimento' => $this->hoje($this->fazenda), 'pago' => true],
+            ['nome' => 'Diferença da troca: Frete #7', 'valor' => 1230, 'vencimento' => $this->hoje($this->fazenda), 'pago' => true, 'meio' => 'dinheiro', 'diferenca_de_forma_pagamento_id' => $origem->id],
         ]);
 
         $dif = $this->diferencaDe($origem);
@@ -151,7 +152,7 @@ class ParcelasNoRegistroTest extends TestCase
     public function test_compra_com_parcelas_soma_dos_animais_paga_com_evento_e_pendente_sem(): void
     {
         $r = $this->comprar([1800, 1620], [
-            ['nome' => 'Troca: Venda a prazo', 'valor' => 3180, 'vencimento' => $this->hoje(), 'pago' => true],
+            ['nome' => 'Troca: Venda a prazo', 'valor' => 3180, 'vencimento' => $this->hoje($this->fazenda), 'pago' => true],
             ['nome' => 'Diferença da troca: Venda a prazo', 'valor' => 240, 'vencimento' => '2026-12-22', 'pago' => false],
         ]);
 

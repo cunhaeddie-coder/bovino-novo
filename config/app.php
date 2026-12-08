@@ -68,13 +68,6 @@ return [
     'timezone' => 'UTC',
 
     /*
-    | O fuso do "hoje da fazenda" (DAr9): o dia das travas de data, dos "há N dias" e das
-    | contas que nascem no servidor. O `timezone` acima continua UTC (os horários gravados).
-    */
-
-    'fuso_da_fazenda' => env('FUSO_DA_FAZENDA', 'America/Sao_Paulo'),
-
-    /*
     |--------------------------------------------------------------------------
     | Application Locale Configuration
     |--------------------------------------------------------------------------

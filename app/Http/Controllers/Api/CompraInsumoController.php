@@ -38,6 +38,8 @@ class CompraInsumoController extends Controller
             throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$dados['fazenda_id']}.");
         }
 
+        $hoje = HojeDaFazenda::de((int) $dados['fazenda_id']);
+
         $compras = CompraInsumo::where('fazenda_id', $dados['fazenda_id'])
             ->with(['fornecedor:id,nome', 'itens.insumo:id,nome,unidade', 'desfeita.usuario:id,nome'])
             ->orderByDesc('data_compra')
@@ -54,7 +56,7 @@ class CompraInsumoController extends Controller
                     'valor_unitario' => $item->valor_unitario,
                 ])->values(),
                 'desfeita' => $compra->desfeita
-                    ? ['em' => HojeDaFazenda::diaDe($compra->desfeita->created_at), 'por' => $compra->desfeita->usuario?->nome]
+                    ? ['em' => $hoje->diaDe($compra->desfeita->created_at), 'por' => $compra->desfeita->usuario?->nome]
                     : null,
             ]);
 

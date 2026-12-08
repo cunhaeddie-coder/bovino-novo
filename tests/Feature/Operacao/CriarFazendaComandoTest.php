@@ -85,4 +85,57 @@ class CriarFazendaComandoTest extends TestCase
 
         $this->assertSame(2, Papel::count());
     }
+
+    public function test_estado_grava_o_horario_dele(): void
+    {
+        app(AuthService::class)->registrar('José', 'jose@fazenda.com', null, 'senha123');
+
+        $this->artisan('fazenda:criar', ['identificador' => 'jose@fazenda.com', 'nome' => 'Fazenda Sul', '--estado' => 'MS'])->assertSuccessful();
+
+        $this->assertSame('America/Campo_Grande', Fazenda::sole()->fuso);
+    }
+
+    public function test_sem_estado_o_horario_e_o_de_brasilia(): void
+    {
+        app(AuthService::class)->registrar('José', 'jose@fazenda.com', null, 'senha123');
+
+        $this->artisan('fazenda:criar', ['identificador' => 'jose@fazenda.com', 'nome' => 'Sítio'])->assertSuccessful();
+
+        $this->assertSame('America/Sao_Paulo', Fazenda::sole()->fuso);
+    }
+
+    public function test_amazonas_com_horario_grava_a_escolha(): void
+    {
+        app(AuthService::class)->registrar('José', 'jose@fazenda.com', null, 'senha123');
+
+        $this->artisan('fazenda:criar', ['identificador' => 'jose@fazenda.com', 'nome' => 'Fazenda Oeste', '--estado' => 'AM', '--horario' => 'oeste'])->assertSuccessful();
+        $this->artisan('fazenda:criar', ['identificador' => 'jose@fazenda.com', 'nome' => 'Fazenda Capital', '--estado' => 'AM', '--horario' => 'manaus'])->assertSuccessful();
+
+        $this->assertSame('America/Eirunepe', Fazenda::where('nome', 'Fazenda Oeste')->sole()->fuso);
+        $this->assertSame('America/Manaus', Fazenda::where('nome', 'Fazenda Capital')->sole()->fuso);
+    }
+
+    public function test_amazonas_sem_horario_falha_sem_criar_nada(): void
+    {
+        app(AuthService::class)->registrar('José', 'jose@fazenda.com', null, 'senha123');
+
+        $this->artisan('fazenda:criar', ['identificador' => 'jose@fazenda.com', 'nome' => 'Fazenda Oeste', '--estado' => 'AM'])
+            ->expectsOutputToContain('No Amazonas, diga o horário: --horario=manaus ou --horario=oeste.')
+            ->assertFailed();
+
+        $this->assertSame(0, Fazenda::count());
+        $this->assertSame(0, Papel::count());
+    }
+
+    public function test_uf_que_nao_existe_falha_sem_criar_nada(): void
+    {
+        app(AuthService::class)->registrar('José', 'jose@fazenda.com', null, 'senha123');
+
+        $this->artisan('fazenda:criar', ['identificador' => 'jose@fazenda.com', 'nome' => 'Fazenda X', '--estado' => 'XX'])
+            ->expectsOutputToContain('Escolha o estado.')
+            ->assertFailed();
+
+        $this->assertSame(0, Fazenda::count());
+        $this->assertSame(0, Papel::count());
+    }
 }

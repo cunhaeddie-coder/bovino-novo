@@ -109,7 +109,7 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
 ## Convenções do código da API
 - Toda ação é um serviço que grava todos os efeitos numa transação, e cada efeito vira evento no histórico (`_Agencia/playbooks/vinculos-entre-modulos.md`).
 - Recusa de regra é `DomainException`. Num pedido a `api/*`, ela vira uma linha INFO no registro, sem rastro (`bootstrap/app.php`).
-- O "hoje" da fazenda vem de `App\Support\HojeDaFazenda` (`data()` e `dia()`, pelo `FUSO_DA_FAZENDA`). O app roda em UTC.
+- O "hoje" da fazenda vem de `App\Support\HojeDaFazenda::de($fazenda)` (`agora()`, `data()`, `dia()` e `diaDe($instante)`), no horário da própria fazenda (`fazendas.fuso`, tirado do estado; DAr13, INV-071). O objeto nasce ANTES do `DB::transaction`. Num negócio entre duas fazendas, cada lado usa o horário dele. O app roda em UTC.
 - As rotas de cada domínio ficam num arquivo próprio, incluído pelo `routes/api.php` (exemplo: `routes/conta.php`).
 - **Limites:**
   - sempre com nome (`RateLimiter::for` no `AppServiceProvider`), nunca `throttle:x,y`;

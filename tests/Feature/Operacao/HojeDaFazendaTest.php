@@ -18,8 +18,9 @@ use Tests\Feature\VerticalMovimentoPastagem\Concerns\PreparaMovimento;
 use Tests\TestCase;
 
 /**
- * DAr9 (RT02): o "hoje da fazenda" é o dia de São Paulo, não o de UTC. Às 23h30 de
- * Brasília de 07/12/2026 o servidor (UTC) já está em 08/12 às 02h30; as travas e as
+ * DAr9 (RT02) e DAr13: o "hoje da fazenda" é o dia do horário dela, não o de UTC. A fazenda do
+ * `PreparaMovimento` é de Mato Grosso (`America/Cuiaba`, 1 hora atrás de Brasília). Às 23h30 de
+ * Cuiabá de 07/12/2026 o servidor (UTC) já está em 08/12 às 03h30; as travas e as
  * contas que nascem no servidor têm de continuar em 07/12.
  */
 class HojeDaFazendaTest extends TestCase
@@ -31,7 +32,7 @@ class HojeDaFazendaTest extends TestCase
     {
         parent::setUp();
         $this->prepararFazenda();
-        Carbon::setTestNow(Carbon::parse('2026-12-07 23:30:00', 'America/Sao_Paulo'));
+        Carbon::setTestNow(Carbon::parse('2026-12-07 23:30:00', 'America/Cuiaba'));
     }
 
     protected function tearDown(): void
@@ -159,7 +160,7 @@ class HojeDaFazendaTest extends TestCase
 
     public function test_as_00h30_de_brasilia_o_hoje_ja_e_o_dia_seguinte_em_todos(): void
     {
-        Carbon::setTestNow(Carbon::parse('2026-12-08 00:30:00', 'America/Sao_Paulo'));
+        Carbon::setTestNow(Carbon::parse('2026-12-08 00:30:00', 'America/Cuiaba'));
         [$lote] = $this->loteCom(2, 'Garrotes');
         $acude = $this->piquete('Açude', 30);
 

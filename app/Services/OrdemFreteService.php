@@ -67,7 +67,9 @@ class OrdemFreteService
             return ['reenvio_detectado' => true, 'ordem_frete' => $existente];
         }
 
-        return DB::transaction(function () use ($fazendaId, $motoristaId, $valorFrete, $chaveIdempotencia, $vencimento) {
+        $hoje = HojeDaFazenda::de($fazendaId);
+
+        return DB::transaction(function () use ($fazendaId, $motoristaId, $valorFrete, $chaveIdempotencia, $vencimento, $hoje) {
             // INV-042 — lockForUpdate contra uma reprovação concorrente do
             // mesmo Motorista (mesma defesa já provada desde o Ataque A).
             $motorista = Motorista::where('id', $motoristaId)->lockForUpdate()->first();
@@ -91,7 +93,7 @@ class OrdemFreteService
                 throw $e;
             }
 
-            $this->registrarEfeitosDeAceite($ordem, $vencimento);
+            $this->registrarEfeitosDeAceite($ordem, $vencimento, $hoje);
 
             return ['reenvio_detectado' => false, 'ordem_frete' => $ordem->fresh()];
         });
@@ -149,7 +151,7 @@ class OrdemFreteService
      * depois que a OrdemFrete já está com motorista_id/valor_frete/status
      * gravados, dentro da mesma transação.
      */
-    public function registrarEfeitosDeAceite(OrdemFrete $ordem, string $vencimento): void
+    public function registrarEfeitosDeAceite(OrdemFrete $ordem, string $vencimento, HojeDaFazenda $hoje): void
     {
         $obrigacao = ObrigacaoFinanceira::create([
             'fazenda_id' => $ordem->fazenda_id,
@@ -165,7 +167,7 @@ class OrdemFreteService
             'nome' => "Frete #{$ordem->id}",
             'unidade' => 'dinheiro',
             'valor' => $ordem->valor_frete,
-            'data' => HojeDaFazenda::dia(),
+            'data' => $hoje->dia(),
             'vencimento' => $vencimento,
             'pago_em' => null,
         ]);

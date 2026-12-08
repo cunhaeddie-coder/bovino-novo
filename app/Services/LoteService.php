@@ -209,9 +209,11 @@ class LoteService
             return $existente;
         }
         $animalIds = $this->idsDosAnimais($animalIds);
+        // DAr13: o horário da fazenda é lido antes da transação.
+        $hoje = HojeDaFazenda::de($fazendaId);
 
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $loteId, $animalIds, $chaveIdempotencia, $tipo, $levarParaPiqueteId) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $loteId, $animalIds, $chaveIdempotencia, $tipo, $levarParaPiqueteId, $hoje) {
                 // DAp15: o lote, os animais pela chave e a conferência em PHP, nas linhas travadas.
                 $lote = $this->travarLote($fazendaId, $loteId);
                 $linhas = app(Travas::class)->animais($animalIds);
@@ -254,10 +256,10 @@ class LoteService
                 if ($levarParaPiqueteId !== null) {
                     // O "levar": mesma transação, data de hoje, só os que ainda não estão lá (nenhum: sem movimento).
                     app(MovimentoPastagemService::class)->moverNaTransacao($usuarioId, $fazendaId, [
-                        'data' => HojeDaFazenda::data(),
+                        'data' => $hoje->data(),
                         'selecao' => ['tipo' => 'animais', 'animal_ids' => $animalIds],
                         'destinos' => [['piquete_id' => $levarParaPiqueteId]],
-                    ], "{$chaveIdempotencia}:levar", true, $lote->id, levarDoLote: true, travadas: $travadas);
+                    ], "{$chaveIdempotencia}:levar", $hoje, true, $lote->id, levarDoLote: true, travadas: $travadas);
                 }
 
                 return ['reenvio_detectado' => false, 'lote' => $lote->fresh()];

@@ -45,6 +45,9 @@ class DesfazerCompraInsumoService
             return ['reenvio_detectado' => true, 'desfeita' => $existente, 'compra' => $existente->compraInsumo];
         }
 
+        // O horário da fazenda (DAr13) é leitura comum: lido aqui, fora da transação, antes das travas.
+        $hoje = HojeDaFazenda::de($fazendaId);
+
         // Sob REPEATABLE READ, a primeira leitura comum de uma transação fixa a foto do
         // banco. Os insumos da compra são lidos fora da transação (os itens de uma
         // compra não mudam) para travá-los antes de qualquer leitura comum: assim a busca
@@ -57,7 +60,7 @@ class DesfazerCompraInsumoService
             ->orderBy('insumo_id')->pluck('insumo_id')->all();
 
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $compraInsumoId, $chaveIdempotencia, $insumoIds) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $compraInsumoId, $chaveIdempotencia, $insumoIds, $hoje) {
                 $compra = CompraInsumo::where('id', $compraInsumoId)->where('fazenda_id', $fazendaId)->lockForUpdate()->first();
                 if (! $compra) {
                     throw new DomainException('Compra de insumo não encontrada.');
@@ -72,7 +75,7 @@ class DesfazerCompraInsumoService
                 // da trava dos insumos, já veem o último commit.
                 $jaDesfeita = CompraInsumoDesfeita::where('compra_insumo_id', $compra->id)->first();
                 if ($jaDesfeita) {
-                    throw new DomainException('Esta compra já foi desfeita em '.Carbon::createFromFormat('!Y-m-d', HojeDaFazenda::diaDe($jaDesfeita->created_at))->format('d/m/Y').'.');
+                    throw new DomainException('Esta compra já foi desfeita em '.Carbon::createFromFormat('!Y-m-d', $hoje->diaDe($jaDesfeita->created_at))->format('d/m/Y').'.');
                 }
 
                 $itens = $compra->itens()->orderBy('insumo_id')->get();

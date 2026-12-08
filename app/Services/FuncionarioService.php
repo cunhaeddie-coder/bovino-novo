@@ -150,8 +150,10 @@ class FuncionarioService
             }
         }
 
+        $hoje = HojeDaFazenda::de($funcionario->fazenda_id);
+
         try {
-            return DB::transaction(function () use ($funcionario, $itens, $chaveIdempotencia) {
+            return DB::transaction(function () use ($funcionario, $itens, $chaveIdempotencia, $hoje) {
                 $acerto = AcertoRescisao::create([
                     'fazenda_id' => $funcionario->fazenda_id,
                     'funcionario_id' => $funcionario->id,
@@ -180,7 +182,7 @@ class FuncionarioService
                         'nome' => $item['nome'],
                         'unidade' => 'dinheiro',
                         'valor' => $item['valor'],
-                        'data' => HojeDaFazenda::dia(),
+                        'data' => $hoje->dia(),
                         'vencimento' => $item['vencimento'],
                         'pago_em' => null,
                     ]);

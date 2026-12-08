@@ -33,6 +33,7 @@ class EstoqueDoInsumo
             throw new DomainException('Insumo não encontrado.');
         }
 
+        $hoje = HojeDaFazenda::de($fazendaId);
         $movimentos = [];
 
         $itens = CompraInsumoItem::where('insumo_id', $insumo->id)
@@ -53,7 +54,7 @@ class EstoqueDoInsumo
                 /** @var CompraInsumoDesfeita $desfeita */
                 $desfeita = $compra->desfeita;
                 $movimentos[] = [
-                    'data' => HojeDaFazenda::diaDe($desfeita->created_at),
+                    'data' => $hoje->diaDe($desfeita->created_at),
                     'tipo' => 'compra_desfeita',
                     'quantidade' => $this->decimal(-(float) $item->quantidade),
                     'compra_insumo_id' => $compra->id,

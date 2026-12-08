@@ -36,6 +36,11 @@ jobs:
         env:
           TESTE_RELOGIO: "2026-12-08 02:30:00"
 
+      - name: Testes com o relógio às 00h30 de Brasília (23h30 em Mato Grosso)
+        run: php artisan test
+        env:
+          TESTE_RELOGIO: "2026-12-08 03:30:00"
+
   deploy-script:
     runs-on: ubuntu-latest
 

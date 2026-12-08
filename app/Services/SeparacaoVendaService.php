@@ -86,7 +86,9 @@ class SeparacaoVendaService
 
         $this->garantirRelacaoComFazenda($usuarioId, $separacao->fazenda_id);
 
-        return DB::transaction(function () use ($usuarioId, $separacaoId) {
+        $hoje = HojeDaFazenda::de($separacao->fazenda_id);
+
+        return DB::transaction(function () use ($usuarioId, $separacaoId, $hoje) {
             $separacao = SeparacaoVenda::lockForUpdate()->findOrFail($separacaoId);
 
             if ($separacao->status === 'concluida') {
@@ -107,7 +109,7 @@ class SeparacaoVendaService
                 $separacao->fazenda_id,
                 $separacao->animal_ids,
                 (float) $separacao->valor_total,
-                HojeDaFazenda::agora(),
+                $hoje->agora(),
                 $separacao->chave_idempotencia.':venda'
             );
 

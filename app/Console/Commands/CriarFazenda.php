@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Fazenda;
 use App\Models\Papel;
 use App\Models\Usuario;
+use App\Support\HorarioDaFazenda;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -18,7 +19,8 @@ use Illuminate\Support\Facades\DB;
 #[Signature('fazenda:criar
     {identificador : E-mail ou celular de um usuário já cadastrado}
     {nome : Nome da Fazenda}
-    {--estado= : UF da Fazenda, 2 letras (opcional)}')]
+    {--estado= : UF da Fazenda, 2 letras (opcional)}
+    {--horario= : No Amazonas, o horário da Fazenda: manaus ou oeste}')]
 #[Description('Cria uma Fazenda e liga o usuário a ela como dono (operação da homologação)')]
 class CriarFazenda extends Command
 {
@@ -34,8 +36,19 @@ class CriarFazenda extends Command
             return self::FAILURE;
         }
 
-        if ($estado !== null && preg_match('/^[A-Z]{2}$/', $estado) !== 1) {
-            $this->error('Estado precisa ser a UF com 2 letras (ex.: MT).');
+        $horario = $this->option('horario') !== null ? strtolower(trim($this->option('horario'))) : null;
+        $fusoDoAmazonas = ['manaus' => HorarioDaFazenda::AMAZONAS[0], 'oeste' => HorarioDaFazenda::AMAZONAS[1]][$horario] ?? null;
+
+        if ($estado === 'AM' && $fusoDoAmazonas === null) {
+            $this->error('No Amazonas, diga o horário: --horario=manaus ou --horario=oeste.');
+
+            return self::FAILURE;
+        }
+
+        try {
+            $fuso = HorarioDaFazenda::doEstado($estado, $fusoDoAmazonas);
+        } catch (\DomainException $e) {
+            $this->error($e->getMessage());
 
             return self::FAILURE;
         }
@@ -51,8 +64,8 @@ class CriarFazenda extends Command
             return self::FAILURE;
         }
 
-        $fazenda = DB::transaction(function () use ($usuario, $nome, $estado) {
-            $fazenda = Fazenda::create(['nome' => $nome, 'estado' => $estado]);
+        $fazenda = DB::transaction(function () use ($usuario, $nome, $estado, $fuso) {
+            $fazenda = Fazenda::create(['nome' => $nome, 'estado' => $estado, 'fuso' => $fuso]);
             Papel::create(['usuario_id' => $usuario->id, 'fazenda_id' => $fazenda->id, 'papel' => 'dono']);
 
             return $fazenda;

@@ -135,13 +135,15 @@ class FichaDoAnimal
     /** A trilha do cadastro (sexo, categoria, raça, nome, marca de reprodução); a data é a do registro. */
     private function cadastro(Animal $animal): array
     {
+        $hoje = HojeDaFazenda::de($animal->fazenda_id);
+
         return AnimalCadastroHistorico::with('usuario:id,nome')->where('fazenda_id', $animal->fazenda_id)->get()
-            ->flatMap(function (AnimalCadastroHistorico $h) use ($animal) {
+            ->flatMap(function (AnimalCadastroHistorico $h) use ($animal, $hoje) {
                 $linhas = [];
                 foreach ($h->alteracoes ?? [] as $alteracao) {
                     if (($alteracao['animal_id'] ?? null) === $animal->id) {
                         $linhas[] = [
-                            'data' => HojeDaFazenda::diaDe($h->created_at), '_id' => $h->id, 'tipo' => 'cadastro',
+                            'data' => $hoje->diaDe($h->created_at), '_id' => $h->id, 'tipo' => 'cadastro',
                             'antes' => $alteracao['antes'] ?? [], 'depois' => $alteracao['depois'] ?? [],
                             'por' => $h->usuario?->nome,
                         ];

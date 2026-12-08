@@ -86,8 +86,11 @@ class TransferenciaFazendaService
             );
         }
 
+        // O dia de saída é o da origem (DAr13, FU5), lido antes da transação.
+        $horarioDaOrigem = HojeDaFazenda::de($fazendaOrigem);
+
         try {
-            return DB::transaction(function () use ($fazendaOrigemId, $fazendaDestinoId, $animalIds, $chaveIdempotencia) {
+            return DB::transaction(function () use ($fazendaOrigemId, $fazendaDestinoId, $animalIds, $chaveIdempotencia, $horarioDaOrigem) {
                 $animaisOrigem = Animal::whereIn('id', $animalIds)
                     ->where('fazenda_id', $fazendaOrigemId)
                     ->lockForUpdate()
@@ -143,7 +146,7 @@ class TransferenciaFazendaService
 
                 $animaisDestino = [];
                 foreach ($animaisOrigem as $animalOrigem) {
-                    $animalOrigem->update(['status' => 'transferido', 'data_saida' => HojeDaFazenda::data()]);
+                    $animalOrigem->update(['status' => 'transferido', 'data_saida' => $horarioDaOrigem->data()]);
 
                     // Categoria/finalidade/mae_id/peso_nascimento não são
                     // herdados (VERTICAL-TRANSFERENCIA-FAZENDA.md §3.6/§7) —

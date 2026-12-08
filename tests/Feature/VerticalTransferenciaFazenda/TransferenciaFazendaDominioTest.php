@@ -146,7 +146,7 @@ class TransferenciaFazendaDominioTest extends TestCase
     public function test_animal_ja_vendido_e_recusado(): void
     {
         $animal = $this->criarAnimalAtivo($this->fazendaOrigemId);
-        $animal->update(['status' => 'vendido', 'data_saida' => HojeDaFazenda::data()]);
+        $animal->update(['status' => 'vendido', 'data_saida' => HojeDaFazenda::de($this->fazendaOrigemId)->data()]);
 
         $this->expectException(DomainException::class);
         $this->service->transferir($this->usuarioId, $this->fazendaOrigemId, $this->fazendaDestinoId, [$animal->id], 'chave-1');
@@ -156,7 +156,7 @@ class TransferenciaFazendaDominioTest extends TestCase
     {
         $animalValido = $this->criarAnimalAtivo($this->fazendaOrigemId);
         $animalInvalido = $this->criarAnimalAtivo($this->fazendaOrigemId);
-        $animalInvalido->update(['status' => 'morto', 'data_saida' => HojeDaFazenda::data()]);
+        $animalInvalido->update(['status' => 'morto', 'data_saida' => HojeDaFazenda::de($this->fazendaOrigemId)->data()]);
 
         try {
             $this->service->transferir($this->usuarioId, $this->fazendaOrigemId, $this->fazendaDestinoId, [$animalValido->id, $animalInvalido->id], 'chave-1');
