@@ -23,12 +23,18 @@ Olhe só o que o PR muda e o que a mudança afeta:
 - Gravidade: GRAVE, MÉDIO ou OBSERVAÇÃO.
 - `arquivo:linha`.
 - A regra: o código da invariante ou da R.
-- O que está errado, com um cenário concreto: o que entra e o que sai de errado.
+- O que está errado, com um cenário concreto: o que entra e o que sai de errado. Em repositório público (a API), num achado de acesso a dado de outra fazenda ou de outro furo explorável, o cenário fica só na regra quebrada e no `arquivo:linha` (ver "Gravidade").
 - Só vale achado conferido lendo o código. Não aponte estilo, nome ou preferência.
 - Se não houver achado, diga isso em uma frase e liste em poucas linhas o que foi conferido.
 
 ## Gravidade
-GRAVE é o que quebra uma invariante, vaza dado entre fazendas, perde dado ou expõe segredo.
+GRAVE é o que quebra uma invariante, vaza dado entre fazendas, perde dado ou expõe segredo. Também é GRAVE, quando conferido no código:
+- um teste de dinheiro, custo ou quantidade com valores iguais entre si, que não distingue um campo do outro (R3: não conta como prova);
+- uma migração sem `down()`, com um `down()` que apaga dado que existia antes dela, ou com um `down()` que não roda no MySQL (por exemplo, tirar um índice antes da chave estrangeira que o usa: erro 1553).
+
+Um `down()` que só tira o que o próprio `up()` criou não perde dado, mesmo que, depois de desfeita, a mudança peça de novo o que só existia nela: isso é OBSERVAÇÃO.
+
+Quando o repositório é público (a API), um achado de acesso a dado de outra fazenda, ou de outro furo explorável, é descrito só pela regra quebrada e pelo `arquivo:linha`, sem o cenário passo a passo de como explorar. O veredito e a gravidade não mudam. Em repositório privado (o site), o cenário pode continuar completo.
 
 ## Fim da resposta
 Escreva em português, curto e sem jargão desnecessário. Termine com exatamente uma destas duas linhas, sozinha na última linha, sem nada depois:
