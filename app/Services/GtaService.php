@@ -60,17 +60,32 @@ class GtaService
             throw new DomainException("GTA exige valor_bruto positivo (recebido: {$valorBruto}).");
         }
 
+        $animalIds = array_values($animalIds);
+        $ids = array_map('intval', $animalIds);
+        if (count(array_unique($ids)) !== count($ids)) {
+            throw new DomainException('A GTA não aceita o mesmo animal duas vezes.');
+        }
+
         try {
-            $gta = Gta::create([
-                'fazenda_id' => $fazendaId,
-                'animal_ids' => array_values($animalIds),
-                'destino' => $destino,
-                'quantidade_declarada' => $quantidadeDeclarada,
-                'valor_bruto' => $valorBruto,
-                'status' => 'emitida',
-                'data_emissao' => $dataEmissao,
-                'chave_idempotencia' => $chaveIdempotencia,
-            ]);
+            $gta = DB::transaction(function () use ($fazendaId, $ids, $animalIds, $destino, $quantidadeDeclarada, $valorBruto, $dataEmissao, $chaveIdempotencia) {
+                // A GTA aceita só animais ativos da própria Fazenda: trava e confere antes de gravar (mesmo padrão do LoteService::criar).
+                $validos = app(Travas::class)->animais($ids)
+                    ->filter(fn ($a) => (int) $a->fazenda_id === $fazendaId && $a->status === 'ativo');
+                if ($validos->count() !== count($ids)) {
+                    throw new DomainException('Um ou mais animais não são ativos desta fazenda — a GTA aceita só animais ativos da própria Fazenda; nenhum efeito aplicado.');
+                }
+
+                return Gta::create([
+                    'fazenda_id' => $fazendaId,
+                    'animal_ids' => $animalIds,
+                    'destino' => $destino,
+                    'quantidade_declarada' => $quantidadeDeclarada,
+                    'valor_bruto' => $valorBruto,
+                    'status' => 'emitida',
+                    'data_emissao' => $dataEmissao,
+                    'chave_idempotencia' => $chaveIdempotencia,
+                ]);
+            });
 
             return ['reenvio_detectado' => false, 'gta' => $gta];
         } catch (QueryException $e) {
