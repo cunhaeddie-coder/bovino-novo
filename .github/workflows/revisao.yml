@@ -127,7 +127,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BASE_PR: ${{ github.event.pull_request.base.sha }}
         run: |
-          mkdir -p .revisao
+          # Começa vazia: um PR poderia trazer uma .revisao/ com um resultado pronto.
+          rm -rf .revisao && mkdir .revisao
           if [ "$EVENTO" = "pull_request" ]; then
             BASE="$BASE_PR"
           else
@@ -156,7 +157,8 @@ jobs:
 
       - name: Instalar o CLI
         if: env.TEM_SEGREDOS == 'true'
-        run: npm install -g @anthropic-ai/claude-code
+        # Versão fixa: trocar só por PR (o comportamento de --restricted e --safe-mode depende dela).
+        run: npm install -g @anthropic-ai/claude-code@2.1.337
 
       - name: Rodar o revisor (só leitura)
         id: revisor
@@ -230,10 +232,10 @@ jobs:
           else:
               corpo = texto
               linhas = [l.strip().strip("*`_ ") for l in texto.splitlines() if l.strip()]
-              marcas = [l for l in linhas if l.startswith("VEREDITO:")]
+              # O veredito vale só na última linha, como as instruções pedem.
+              ultima = linhas[-1] if linhas else ""
               veredito = "AUSENTE"
-              if marcas:
-                  ultima = marcas[-1]
+              if ultima.startswith("VEREDITO:"):
                   if ultima == "VEREDITO: SEM ACHADO GRAVE":
                       veredito = "SEM ACHADO GRAVE"
                   elif ultima == "VEREDITO: ACHADO GRAVE":
@@ -283,7 +285,13 @@ jobs:
 
       - name: Aplicar o veredito
         if: env.TEM_SEGREDOS == 'true' && !cancelled() && steps.revisor.conclusion != 'skipped'
+        env:
+          REVISOR: ${{ steps.revisor.outcome }}
         run: |
+          if [ "$REVISOR" != "success" ]; then
+            echo "O passo do revisor não terminou bem ($REVISOR): a revisão não vale."
+            exit 1
+          fi
           V="$(cat .revisao/veredito.txt 2>/dev/null || echo FALHA)"
           echo "Veredito: $V"
           if [ "$V" != "SEM ACHADO GRAVE" ]; then
