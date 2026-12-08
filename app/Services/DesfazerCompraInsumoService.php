@@ -10,9 +10,11 @@ use App\Models\Insumo;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\HojeDaFazenda;
 use App\Support\UnidadeDoInsumo;
 use DomainException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -70,7 +72,7 @@ class DesfazerCompraInsumoService
                 // da trava dos insumos, já veem o último commit.
                 $jaDesfeita = CompraInsumoDesfeita::where('compra_insumo_id', $compra->id)->first();
                 if ($jaDesfeita) {
-                    throw new DomainException('Esta compra já foi desfeita em '.$jaDesfeita->created_at->format('d/m/Y').'.');
+                    throw new DomainException('Esta compra já foi desfeita em '.Carbon::createFromFormat('!Y-m-d', HojeDaFazenda::diaDe($jaDesfeita->created_at))->format('d/m/Y').'.');
                 }
 
                 $itens = $compra->itens()->orderBy('insumo_id')->get();

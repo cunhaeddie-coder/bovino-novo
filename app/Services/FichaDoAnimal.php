@@ -10,6 +10,7 @@ use App\Models\EventoSaude;
 use App\Models\Insumo;
 use App\Models\MarcacaoCio;
 use App\Models\Usuario;
+use App\Support\HojeDaFazenda;
 use App\Support\ResumoDoAnimal;
 use DomainException;
 
@@ -140,7 +141,7 @@ class FichaDoAnimal
                 foreach ($h->alteracoes ?? [] as $alteracao) {
                     if (($alteracao['animal_id'] ?? null) === $animal->id) {
                         $linhas[] = [
-                            'data' => $h->created_at->format('Y-m-d'), '_id' => $h->id, 'tipo' => 'cadastro',
+                            'data' => HojeDaFazenda::diaDe($h->created_at), '_id' => $h->id, 'tipo' => 'cadastro',
                             'antes' => $alteracao['antes'] ?? [], 'depois' => $alteracao['depois'] ?? [],
                             'por' => $h->usuario?->nome,
                         ];

@@ -8,6 +8,7 @@ use App\Models\ConsumoInsumo;
 use App\Models\EventoSaude;
 use App\Models\Insumo;
 use App\Models\Usuario;
+use App\Support\HojeDaFazenda;
 use DomainException;
 
 /**
@@ -52,7 +53,7 @@ class EstoqueDoInsumo
                 /** @var CompraInsumoDesfeita $desfeita */
                 $desfeita = $compra->desfeita;
                 $movimentos[] = [
-                    'data' => $desfeita->created_at->format('Y-m-d'),
+                    'data' => HojeDaFazenda::diaDe($desfeita->created_at),
                     'tipo' => 'compra_desfeita',
                     'quantidade' => $this->decimal(-(float) $item->quantidade),
                     'compra_insumo_id' => $compra->id,

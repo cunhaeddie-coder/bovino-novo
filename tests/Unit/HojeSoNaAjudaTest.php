@@ -10,6 +10,9 @@ use PHPUnit\Framework\TestCase;
  * que hora de parede) é agora: nenhum outro arquivo de `app/` chama `Carbon::today(`,
  * `today()`, `now()->toDateString(`, `now()->format(` (e afins) nem grava
  * `'data' => now()`; e só ele conhece o `fuso_da_fazenda`.
+ *
+ * DAr12 (D2): o dia de um instante gravado em UTC (`created_at`, `*_em`, `data_transferencia`)
+ * também só sai de `HojeDaFazenda::diaDe()`; à noite o dia de UTC é o seguinte.
  */
 class HojeSoNaAjudaTest extends TestCase
 {
@@ -37,6 +40,33 @@ class HojeSoNaAjudaTest extends TestCase
             foreach (self::PROIBIDOS as $padrao) {
                 if (preg_match($padrao, $codigo) === 1) {
                     $infratores[] = $arquivo->getFilename().' usa o hoje do servidor: '.$padrao;
+                }
+            }
+        }
+        $this->assertTrue($achou);
+        $this->assertSame([], $infratores);
+    }
+
+    public function test_nenhum_dia_de_instante_fora_da_ajuda(): void
+    {
+        $proibidos = [
+            '/(?:created_at|updated_at|(?<!pago)_em|data_transferencia|data_conclusao|data_geracao|data_indicacao)\??->(?:toDateString\(|format\(\s*\'(?:Y-m-d\'|d\/m\/Y\'))/',
+            '/substr\(\(string\)\s*\$[\w>-]*(?:created_at|updated_at|(?<!pago)_em|data_transferencia|data_conclusao)\s*,\s*0\s*,\s*10\)/',
+        ];
+        $raiz = dirname(__DIR__, 2).'/app';
+        $achou = false;
+        $infratores = [];
+
+        $arquivos = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($raiz, \FilesystemIterator::SKIP_DOTS));
+        foreach ($arquivos as $arquivo) {
+            if ($arquivo->getExtension() !== 'php' || $arquivo->getFilename() === 'HojeDaFazenda.php') {
+                continue;
+            }
+            $achou = true;
+            $codigo = $this->semComentarios((string) file_get_contents($arquivo->getPathname()));
+            foreach ($proibidos as $padrao) {
+                if (preg_match($padrao, $codigo) === 1) {
+                    $infratores[] = $arquivo->getFilename().' tira o dia de um instante em UTC: use HojeDaFazenda::diaDe()';
                 }
             }
         }
