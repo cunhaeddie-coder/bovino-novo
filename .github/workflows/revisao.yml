@@ -32,15 +32,21 @@ concurrency:
 
 jobs:
   revisao:
-    # Não revisa PR rascunho.
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    # Não revisa PR rascunho nem PR vindo de fork (o repositório da API é público).
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.draft == false &&
+       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: write
+      # Entrada na API da Anthropic sem chave guardada (Workload Identity Federation):
+      # o GitHub emite um token de identidade, trocado por um acesso de 10 minutos.
+      id-token: write
     env:
-      TEM_SEGREDOS: ${{ secrets.ANTHROPIC_API_KEY != '' && secrets.BOVINO_DOCS_TOKEN != '' }}
+      TEM_SEGREDOS: ${{ secrets.BOVINO_DOCS_TOKEN != '' }}
       PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.number || inputs.pr }}
       MODELO: ${{ github.event_name == 'pull_request' && 'claude-opus-5-5' || inputs.modelo }}
       EVENTO: ${{ github.event_name }}
@@ -49,7 +55,7 @@ jobs:
       - name: Aviso de revisão desligada
         if: env.TEM_SEGREDOS != 'true'
         run: |
-          echo "Revisão desligada: faltam os segredos (ANTHROPIC_API_KEY e BOVINO_DOCS_TOKEN)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Revisão desligada: falta o segredo BOVINO_DOCS_TOKEN (leitura do repositório bovino)." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Baixar o código do PR
         if: env.TEM_SEGREDOS == 'true'
@@ -105,8 +111,25 @@ jobs:
         id: revisor
         if: env.TEM_SEGREDOS == 'true'
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Identificadores da federação no Console da Anthropic (não são segredos). A regra
+          # só aceita este workflow, em pull_request ou workflow_dispatch, deste repositório.
+          ANTHROPIC_ORGANIZATION_ID: 990478cf-d666-41aa-bc6c-5edb6919efa8
+          ANTHROPIC_FEDERATION_RULE_ID: fdrl_01CANNuyZCeeMtY9o5TA4XMW
+          ANTHROPIC_SERVICE_ACCOUNT_ID: svac_01DLKfoauobNhgh52KpLABN7
+          ANTHROPIC_WORKSPACE_ID: wrkspc_012NWqWtPsCMjdUMx1eL7wUx
+          ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/identidade-github.jwt
         run: |
+          # O token de identidade do GitHub vale uma troca só e uns 5 minutos: um novo é
+          # gravado antes do revisor e renovado a cada 4 minutos enquanto ele roda. O arquivo
+          # fica fora de .revisao/, que vira artefato.
+          unset ANTHROPIC_API_KEY
+          buscar_identidade() {
+            curl -sS --fail -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN"               "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com"               | jq -er .value > "$ANTHROPIC_IDENTITY_TOKEN_FILE.novo"               && mv "$ANTHROPIC_IDENTITY_TOKEN_FILE.novo" "$ANTHROPIC_IDENTITY_TOKEN_FILE"
+          }
+          buscar_identidade
+          ( while sleep 240; do buscar_identidade || echo "Renovação do token de identidade falhou."; done ) &
+          RENOVA=$!
+
           # Sem Bash e sem escrita: o revisor só lê. Falha do CLI não derruba o passo:
           # o passo seguinte vê o JSON ausente ou com erro e marca a revisão como falha.
           # As instruções vêm da base: um PR não afrouxa a própria revisão. Só o PR que
@@ -124,6 +147,8 @@ jobs:
             --max-turns 40 \
             --allowedTools "Read,Grep,Glob" \
             > .revisao/saida.json 2> .revisao/erro.txt || echo "O CLI saiu com erro (código $?)." >> .revisao/erro.txt
+          kill "$RENOVA" 2>/dev/null || true
+          rm -f "$ANTHROPIC_IDENTITY_TOKEN_FILE"
 
       - name: Montar o comentário e o veredito
         id: montar
