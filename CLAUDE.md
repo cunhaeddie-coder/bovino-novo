@@ -35,6 +35,8 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
 - **Sem pedir, com a CI verde e a revisão da R4 sem achado grave:** mesclar PR que só mexe em testes, documentos, CI ou no `bovino-lab`. Código do produto não entra aqui, mesmo que seja "interno":
   - na API: `app/`, `routes/`, `config/` e `database/`;
   - no site: `app/`, `components/` e `lib/`.
+
+  Também fica de fora, mesmo sendo mudança de CI: o PR que mexe no próprio revisor (`.github/workflows/revisao.yml`, `.github/revisao/`) ou nas configurações do Claude Code (`.claude/`). Esse pede o "pode" do produtor (decisão de 08/12/2026). O motivo: o GitHub roda o workflow que está no próprio PR, e um PR assim poderia afrouxar a revisão que o aprova.
 - **Um "pode" por item:** "pode publicar o item N" vale para:
   - mesclar os PRs do item, primeiro a API e depois o site;
   - publicar cada um na homologação;
