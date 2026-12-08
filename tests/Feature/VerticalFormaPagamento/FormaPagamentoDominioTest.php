@@ -91,10 +91,10 @@ class FormaPagamentoDominioTest extends TestCase
 
         $this->assertNull($forma->fresh()->valor_liquidado_reais, 'nao_tem_valor_em_reais_antes_de_liquidar');
 
-        $resultado = app(FormaPagamentoService::class)->liquidar($this->jose, $forma->id, cotacaoArroba: 320.00);
+        $resultado = app(FormaPagamentoService::class)->liquidar($this->jose, $forma->id, cotacaoArroba: 100.00);
 
-        $this->assertEqualsWithDelta(32000.00, (float) $resultado['forma_pagamento']->valor_liquidado_reais, 0.01);
-        $this->assertEqualsWithDelta(320.00, (float) $resultado['forma_pagamento']->cotacao_arroba_na_liquidacao, 0.01);
+        $this->assertEqualsWithDelta(10000.00, (float) $resultado['forma_pagamento']->valor_liquidado_reais, 0.01);
+        $this->assertEqualsWithDelta(100.00, (float) $resultado['forma_pagamento']->cotacao_arroba_na_liquidacao, 0.01);
     }
 
     public function test_liquidacao_em_especie_a_pagar_dispara_baixa_real_do_animal(): void

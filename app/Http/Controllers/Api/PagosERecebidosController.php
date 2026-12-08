@@ -19,11 +19,6 @@ class PagosERecebidosController extends Controller
     {
         $dados = $request->validate(['fazenda_id' => ['required', 'integer']]);
 
-        $usuario = Usuario::findOrFail($request->user()->id);
-        if (! $usuario->temRelacaoComFazenda((int) $dados['fazenda_id'])) {
-            throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$dados['fazenda_id']}.");
-        }
-
         return response()->json($this->pagosERecebidos->ler((int) $dados['fazenda_id']));
     }
 }
