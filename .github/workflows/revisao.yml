@@ -30,11 +30,9 @@ concurrency:
 
 jobs:
   revisao:
-    # Não revisa PR rascunho nem PR vindo de fork (o repositório da API é público).
-    if: >-
-      github.event_name != 'pull_request' ||
-      (github.event.pull_request.draft == false &&
-       github.event.pull_request.head.repo.full_name == github.repository)
+    # Não revisa PR rascunho (volta a rodar em ready_for_review). PR vindo de fork reprova no
+    # primeiro passo, em vez de pular: um job pulado conta como aprovado no GitHub.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -56,6 +54,12 @@ jobs:
       ANTHROPIC_WORKSPACE_ID: wrkspc_012NWqWtPsCMjdUMx1eL7wUx
 
     steps:
+      - name: Recusar PR vindo de fork
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "PR vindo de fork: a revisão automática não roda aqui. Revisão por uma pessoa." | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
+
       - name: Conferir a entrada na Anthropic (sem chamar o Claude, sem custo)
         run: |
           # Troca um token de identidade do GitHub por um acesso da Anthropic e só diz se deu
@@ -84,7 +88,8 @@ jobs:
       - name: Aviso de revisão desligada
         if: env.TEM_SEGREDOS != 'true'
         run: |
-          echo "Revisão desligada: falta o segredo BOVINO_DOCS_TOKEN (leitura do repositório bovino)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Revisão não rodou: falta o segredo BOVINO_DOCS_TOKEN (leitura do repositório bovino)." | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
 
       - name: Baixar o código do PR
         if: env.TEM_SEGREDOS == 'true'
@@ -92,6 +97,8 @@ jobs:
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || format('refs/pull/{0}/head', inputs.pr) }}
           fetch-depth: 0
+          # Sem credencial no .git/config: a pasta inteira é legível pelo revisor.
+          persist-credentials: false
 
       - name: Baixar os documentos de domínio
         if: env.TEM_SEGREDOS == 'true'
@@ -105,6 +112,14 @@ jobs:
             auditoria-modulos/laboratorio/INVARIANTES-BOVINO-NOVO.md
             auditoria-modulos/laboratorio/PRINCIPIOS-BOVINO-NOVO.md
           sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Tirar o git da pasta dos documentos
+        if: env.TEM_SEGREDOS == 'true'
+        run: |
+          # Só os dois documentos ficam; o .git (e qualquer rastro do token) sai.
+          rm -rf .documentos-bovino/.git
+          ls -R .documentos-bovino
 
       - name: Gerar a mudança do PR
         if: env.TEM_SEGREDOS == 'true'
@@ -116,10 +131,17 @@ jobs:
           if [ "$EVENTO" = "pull_request" ]; then
             BASE="$BASE_PR"
           else
+            if [ "$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json isCrossRepository --jq .isCrossRepository)" = "true" ]; then
+              echo "O PR $PR vem de fork: o disparo manual não o revisa." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
             BASE="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json baseRefOid --jq .baseRefOid)"
           fi
           if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            git fetch --no-tags origin "$BASE"
+            # A credencial vale só para este comando e não fica gravada.
+            AUT="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+            echo "::add-mask::$AUT"
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUT" fetch --no-tags origin "$BASE"
           fi
           git diff "$BASE...HEAD" > .revisao/diff.patch
           git diff --name-only "$BASE...HEAD" > .revisao/arquivos.txt
@@ -219,9 +241,14 @@ jobs:
               if veredito == "AUSENTE":
                   corpo += "\n\n**A revisão não terminou com a linha de veredito; tratada como achado grave.**"
 
-          # Um JWT (três partes base64url, a primeira começando por eyJ) nunca vai para o
-          # comentário: um texto plantado no PR poderia pedir ao revisor que copiasse um token.
-          padrao_jwt = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
+          # Nada com cara de credencial vai para o comentário: um texto plantado no PR poderia
+          # pedir ao revisor que copiasse um token. JWT (eyJ...), tokens do GitHub (ghp_, ghs_,
+          # github_pat_...), chaves da Anthropic (sk-ant-...) e o cabeçalho de autorização do git.
+          padrao_jwt = re.compile(
+              r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
+              r"|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}"
+              r"|(?i:authorization:\s*(?:basic|bearer)\s+)[A-Za-z0-9+/=_.-]{16,}"
+          )
           if padrao_jwt.search(corpo):
               corpo = padrao_jwt.sub("[token removido]", corpo)
               corpo += "\n\n**A resposta do revisor trazia algo com cara de token, que foi removido; tratada como achado grave.**"
