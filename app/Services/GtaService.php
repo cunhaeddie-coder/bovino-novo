@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Gta;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -110,7 +111,7 @@ class GtaService
                 $gta->fazenda_id,
                 $gta->animal_ids,
                 (float) $gta->valor_bruto,
-                now()->format('Y-m-d H:i:s'),
+                HojeDaFazenda::agora(),
                 $gta->chave_idempotencia.':venda'
             );
 

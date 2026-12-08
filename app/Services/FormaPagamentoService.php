@@ -103,7 +103,8 @@ class FormaPagamentoService
                 return $this->jaLiquidada($forma, $fazendaId);
             }
 
-            $hoje = HojeDaFazenda::data();
+            $agora = HojeDaFazenda::agora();
+            $hoje = substr($agora, 0, 10);
             $valorEmReais = $forma->unidade === 'arroba'
                 ? round((float) $forma->valor * $cotacaoArroba, 2)
                 : (float) $forma->valor;
@@ -148,12 +149,12 @@ class FormaPagamentoService
                 }
 
                 if ($direcao === 'a_pagar') {
-                    $venda = $this->entregarAnimal($usuarioId, $forma, $fazendaId, $animalId, $v, $parcelasDoNegocio);
+                    $venda = $this->entregarAnimal($usuarioId, $forma, $fazendaId, $animalId, $v, $agora, $parcelasDoNegocio);
                     $dados['animal_id'] = $animalId;
                     $payload['venda_id'] = $venda->id;
                     $direcaoDaDiferencaNoNegocio = 'a_receber';
                 } else {
-                    $compra = $this->receberAnimal($usuarioId, $forma, $fazendaId, $fornecedorGenerico, $v, $hoje, $parcelasDoNegocio);
+                    $compra = $this->receberAnimal($usuarioId, $forma, $fazendaId, $fornecedorGenerico, $v, $agora, $parcelasDoNegocio);
                     $dados['animal_id'] = $compra['animais'][0]->id;
                     $payload['compra_id'] = $compra['compra']->id;
                     $direcaoDaDiferencaNoNegocio = 'a_pagar';
@@ -312,14 +313,14 @@ class FormaPagamentoService
      * transação da liquidação, depois da trava da parcela; o VendaService
      * trava o animal e o lote.
      */
-    private function entregarAnimal(int $usuarioId, FormaPagamento $forma, int $fazendaId, int $animalId, float $valorDaTroca, array $parcelas): Venda
+    private function entregarAnimal(int $usuarioId, FormaPagamento $forma, int $fazendaId, int $animalId, float $valorDaTroca, string $data, array $parcelas): Venda
     {
         return app(VendaService::class)->registrar(
             $usuarioId,
             $fazendaId,
             [$animalId],
             $valorDaTroca,
-            now()->format('Y-m-d H:i:s'),
+            $data,
             "forma-pagamento-{$forma->id}:especie",
             $parcelas
         )['venda'];

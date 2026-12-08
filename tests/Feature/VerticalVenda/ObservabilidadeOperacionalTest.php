@@ -25,6 +25,9 @@ class ObservabilidadeOperacionalTest extends TestCase
 {
     use RefreshDatabase;
 
+    // Prova com sleep de tempo real: não aceita o relógio congelado do TESTE_RELOGIO.
+    protected bool $usaTempoReal = true;
+
     public function test_fase_1_estado_normal_sinais_refletem_ausencia_de_trabalho(): void
     {
         Artisan::call('eventos:processar');

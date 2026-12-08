@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\SeparacaoVenda;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -106,7 +107,7 @@ class SeparacaoVendaService
                 $separacao->fazenda_id,
                 $separacao->animal_ids,
                 (float) $separacao->valor_total,
-                now()->format('Y-m-d H:i:s'),
+                HojeDaFazenda::agora(),
                 $separacao->chave_idempotencia.':venda'
             );
 

@@ -8,9 +8,11 @@ use App\Models\Piquete;
 use App\Services\LoteService;
 use App\Services\Pastagem\MovimentoPastagemService;
 use App\Services\VendaService;
+use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Tests\Concerns\CongelaNaNoiteDeBrasilia;
 use Tests\Feature\VerticalLote\Concerns\PreparaLote;
 use Tests\TestCase;
 
@@ -24,6 +26,7 @@ use Tests\TestCase;
  */
 class LoteDominioTest extends TestCase
 {
+    use CongelaNaNoiteDeBrasilia;
     use PreparaLote;
     use RefreshDatabase;
 
@@ -293,7 +296,7 @@ class LoteDominioTest extends TestCase
 
         try {
             app(MovimentoPastagemService::class)->mover($this->dono, $this->fazenda, [
-                'fazenda_id' => $this->fazenda, 'data' => now()->toDateString(), 'chave_idempotencia' => 'mover-1',
+                'fazenda_id' => $this->fazenda, 'data' => HojeDaFazenda::data(), 'chave_idempotencia' => 'mover-1',
                 'selecao' => ['tipo' => 'lote', 'lote_id' => $lote],
                 'destinos' => [['piquete_id' => $piquete]],
             ]);

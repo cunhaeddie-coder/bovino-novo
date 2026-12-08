@@ -9,8 +9,10 @@ use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\AuthService;
 use App\Services\FolhaPagamentoService;
+use App\Support\HojeDaFazenda;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Tests\Concerns\CongelaNaNoiteDeBrasilia;
 use Tests\TestCase;
 
 /**
@@ -19,6 +21,7 @@ use Tests\TestCase;
  */
 class PainelDaFazendaTest extends TestCase
 {
+    use CongelaNaNoiteDeBrasilia;
     use RefreshDatabase;
 
     private int $fazenda;
@@ -89,9 +92,9 @@ class PainelDaFazendaTest extends TestCase
         // Contas: 4 pendentes, 1 vencida.
         $formas = $this->contasPendentes($this->fazenda, 4, '2026-09');
         $this->assertCount(4, $formas);
-        $amanha = now()->addDay()->toDateString();
+        $amanha = HojeDaFazenda::dia()->addDay()->toDateString();
         DB::table('formas_pagamento')->whereIn('id', $formas)->update(['vencimento' => $amanha]);
-        DB::table('formas_pagamento')->where('id', $formas[0])->update(['vencimento' => now()->subDay()->toDateString()]);
+        DB::table('formas_pagamento')->where('id', $formas[0])->update(['vencimento' => HojeDaFazenda::dia()->subDay()->toDateString()]);
 
         $r = $this->auth()->getJson("/api/painel?fazenda_id={$this->fazenda}")->assertOk();
 
@@ -104,11 +107,11 @@ class PainelDaFazendaTest extends TestCase
     public function test_conta_vence_hoje_nao_e_vencida_e_paga_nao_e_pendente(): void
     {
         $formas = $this->contasPendentes($this->fazenda, 3, '2026-10');
-        DB::table('formas_pagamento')->where('id', $formas[0])->update(['vencimento' => now()->toDateString()]);
-        DB::table('formas_pagamento')->where('id', $formas[1])->update(['vencimento' => now()->subDays(10)->toDateString()]);
-        DB::table('formas_pagamento')->where('id', $formas[2])->update(['vencimento' => now()->subDays(3)->toDateString()]);
+        DB::table('formas_pagamento')->where('id', $formas[0])->update(['vencimento' => HojeDaFazenda::data()]);
+        DB::table('formas_pagamento')->where('id', $formas[1])->update(['vencimento' => HojeDaFazenda::dia()->subDays(10)->toDateString()]);
+        DB::table('formas_pagamento')->where('id', $formas[2])->update(['vencimento' => HojeDaFazenda::dia()->subDays(3)->toDateString()]);
         // Uma paga some da conta, mesmo vencida.
-        DB::table('formas_pagamento')->where('id', $formas[2])->update(['pago_em' => now()->toDateString()]);
+        DB::table('formas_pagamento')->where('id', $formas[2])->update(['pago_em' => HojeDaFazenda::data()]);
 
         $r = $this->auth()->getJson("/api/painel?fazenda_id={$this->fazenda}")->assertOk();
 
@@ -128,7 +131,7 @@ class PainelDaFazendaTest extends TestCase
         Animal::where('fazenda_id', $this->fazenda)->delete();
         $this->animal();
         $formas = $this->contasPendentes($this->fazenda, 1, '2026-11');
-        DB::table('formas_pagamento')->where('id', $formas[0])->update(['vencimento' => now()->addDays(5)->toDateString()]);
+        DB::table('formas_pagamento')->where('id', $formas[0])->update(['vencimento' => HojeDaFazenda::dia()->addDays(5)->toDateString()]);
 
         $r = $this->auth()->getJson("/api/painel?fazenda_id={$this->fazenda}")->assertOk();
         $this->assertSame([['tipo' => 'contas_pendentes', 'quantidade' => 1, 'vencidas' => 0]], $r->json('avisos'));
