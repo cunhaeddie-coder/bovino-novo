@@ -50,8 +50,39 @@ jobs:
       PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.number || inputs.pr }}
       MODELO: ${{ github.event_name == 'pull_request' && 'claude-opus-5-5' || inputs.modelo }}
       EVENTO: ${{ github.event_name }}
+      # Identificadores da federação no Console da Anthropic (não são segredos). A regra
+      # só aceita este workflow, em pull_request ou workflow_dispatch, deste repositório.
+      ANTHROPIC_ORGANIZATION_ID: 990478cf-d666-41aa-bc6c-5edb6919efa8
+      ANTHROPIC_FEDERATION_RULE_ID: fdrl_01CANNuyZCeeMtY9o5TA4XMW
+      ANTHROPIC_SERVICE_ACCOUNT_ID: svac_01DLKfoauobNhgh52KpLABN7
+      ANTHROPIC_WORKSPACE_ID: wrkspc_012NWqWtPsCMjdUMx1eL7wUx
 
     steps:
+      - name: Conferir a entrada na Anthropic (sem chamar o Claude, sem custo)
+        run: |
+          # Troca um token de identidade do GitHub por um acesso da Anthropic e só diz se deu
+          # certo; o acesso não é usado nem mostrado. Se a regra no Console não aceitar este
+          # workflow, a revisão para aqui com o motivo.
+          JWT="$(curl -sS --fail -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN"             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" | jq -er .value)"
+          echo "::add-mask::$JWT"
+          jq -n --arg a "$JWT" '{
+            grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+            assertion: $a,
+            federation_rule_id: env.ANTHROPIC_FEDERATION_RULE_ID,
+            organization_id: env.ANTHROPIC_ORGANIZATION_ID,
+            service_account_id: env.ANTHROPIC_SERVICE_ACCOUNT_ID,
+            workspace_id: env.ANTHROPIC_WORKSPACE_ID
+          }' | curl -sS https://api.anthropic.com/v1/oauth/token             -H "content-type: application/json" --data @- > "$RUNNER_TEMP/troca.json"
+          if jq -e 'has("access_token")' "$RUNNER_TEMP/troca.json" >/dev/null; then
+            echo "Entrada na Anthropic: ok (acesso por $(jq -r '.expires_in // "?"' "$RUNNER_TEMP/troca.json") segundos)."
+            rm -f "$RUNNER_TEMP/troca.json"
+          else
+            echo "Entrada na Anthropic recusada:"
+            jq 'del(.access_token)' "$RUNNER_TEMP/troca.json" || cat "$RUNNER_TEMP/troca.json"
+            rm -f "$RUNNER_TEMP/troca.json"
+            exit 1
+          fi
+
       - name: Aviso de revisão desligada
         if: env.TEM_SEGREDOS != 'true'
         run: |
@@ -111,12 +142,6 @@ jobs:
         id: revisor
         if: env.TEM_SEGREDOS == 'true'
         env:
-          # Identificadores da federação no Console da Anthropic (não são segredos). A regra
-          # só aceita este workflow, em pull_request ou workflow_dispatch, deste repositório.
-          ANTHROPIC_ORGANIZATION_ID: 990478cf-d666-41aa-bc6c-5edb6919efa8
-          ANTHROPIC_FEDERATION_RULE_ID: fdrl_01CANNuyZCeeMtY9o5TA4XMW
-          ANTHROPIC_SERVICE_ACCOUNT_ID: svac_01DLKfoauobNhgh52KpLABN7
-          ANTHROPIC_WORKSPACE_ID: wrkspc_012NWqWtPsCMjdUMx1eL7wUx
           ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/identidade-github.jwt
         run: |
           # O token de identidade do GitHub vale uma troca só e uns 5 minutos: um novo é
