@@ -11,6 +11,7 @@ use App\Models\Negociacao;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\DivisaoIgual;
+use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
@@ -268,13 +269,14 @@ class NegociacaoService
         }
 
         $preco = (float) $negociacao->preco_proposto;
+        $agora = HojeDaFazenda::agora();
 
         $venda = app(VendaService::class)->registrar(
             $negociacao->confirmado_vendedor_por,
             $anuncio->fazenda_id,
             $animalIds,
             $preco,
-            now()->format('Y-m-d H:i:s'),
+            $agora,
             $negociacao->chave_idempotencia.':venda'
         )['venda'];
 
@@ -285,7 +287,7 @@ class NegociacaoService
             $negociacao->fazenda_compradora_id,
             $fornecedor->id,
             $this->itensDaCompra($animais, DivisaoIgual::dividir($preco, count($animalIds))),
-            now()->format('Y-m-d H:i:s'),
+            $agora,
             $negociacao->chave_idempotencia.':compra'
         )['compra'];
 

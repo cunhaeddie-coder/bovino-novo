@@ -53,6 +53,8 @@ class VendaService
     // hora REAIS do fato (declarada pelo chamador, nunca inferida de now()
     // sozinho), distinta de created_at (prova de sistema). Formato
     // 'Y-m-d H:i:s' — mesma disciplina de $dataCompra em CompraService.
+    // DAr11: é a hora de parede da fazenda (sem fuso), nunca um instante UTC; quem a
+    // gera pelo relógio usa HojeDaFazenda::agora(). O dia dela (AAAA-MM-DD) nunca é convertido.
     public function registrar(int $usuarioId, int $fazendaId, array $animalIds, float $valorBruto, string $dataVenda, string $chaveIdempotencia, ?array $parcelas = null): array
     {
         $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);

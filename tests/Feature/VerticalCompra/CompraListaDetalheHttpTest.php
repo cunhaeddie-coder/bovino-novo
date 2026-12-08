@@ -20,8 +20,10 @@ use App\Services\MorteService;
 use App\Services\NegociacaoService;
 use App\Services\TransferenciaFazendaService;
 use App\Services\VendaService;
+use App\Support\HojeDaFazenda;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\CongelaNaNoiteDeBrasilia;
 use Tests\TestCase;
 
 /**
@@ -32,6 +34,7 @@ use Tests\TestCase;
  */
 class CompraListaDetalheHttpTest extends TestCase
 {
+    use CongelaNaNoiteDeBrasilia;
     use RefreshDatabase;
 
     private int $fazendaA;
@@ -218,7 +221,7 @@ class CompraListaDetalheHttpTest extends TestCase
         $r2 = $this->como($this->tokenA)->getJson("/api/compras/{$compra2->id}?fazenda_id={$this->fazendaA}")->assertOk();
         $r2->assertJsonPath('compra.animais.0.valor_pago', '1990.00');
         $r2->assertJsonPath('compra.animais.0.situacao.tipo', 'transferido');
-        $r2->assertJsonPath('compra.animais.0.situacao.data', now()->toDateString());
+        $r2->assertJsonPath('compra.animais.0.situacao.data', HojeDaFazenda::data());
         $r2->assertJsonPath('compra.animais.0.situacao.destino', 'Fazenda Terra Roxa C');
     }
 
