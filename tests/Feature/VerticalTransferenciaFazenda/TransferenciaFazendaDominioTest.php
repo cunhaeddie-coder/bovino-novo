@@ -10,8 +10,10 @@ use App\Models\Titular;
 use App\Models\TransferenciaFazenda;
 use App\Models\Usuario;
 use App\Services\TransferenciaFazendaService;
+use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\CongelaNaNoiteDeBrasilia;
 use Tests\TestCase;
 
 /**
@@ -23,6 +25,7 @@ use Tests\TestCase;
  */
 class TransferenciaFazendaDominioTest extends TestCase
 {
+    use CongelaNaNoiteDeBrasilia;
     use RefreshDatabase;
 
     private TransferenciaFazendaService $service;
@@ -143,7 +146,7 @@ class TransferenciaFazendaDominioTest extends TestCase
     public function test_animal_ja_vendido_e_recusado(): void
     {
         $animal = $this->criarAnimalAtivo($this->fazendaOrigemId);
-        $animal->update(['status' => 'vendido', 'data_saida' => now()->toDateString()]);
+        $animal->update(['status' => 'vendido', 'data_saida' => HojeDaFazenda::data()]);
 
         $this->expectException(DomainException::class);
         $this->service->transferir($this->usuarioId, $this->fazendaOrigemId, $this->fazendaDestinoId, [$animal->id], 'chave-1');
@@ -153,7 +156,7 @@ class TransferenciaFazendaDominioTest extends TestCase
     {
         $animalValido = $this->criarAnimalAtivo($this->fazendaOrigemId);
         $animalInvalido = $this->criarAnimalAtivo($this->fazendaOrigemId);
-        $animalInvalido->update(['status' => 'morto', 'data_saida' => now()->toDateString()]);
+        $animalInvalido->update(['status' => 'morto', 'data_saida' => HojeDaFazenda::data()]);
 
         try {
             $this->service->transferir($this->usuarioId, $this->fazendaOrigemId, $this->fazendaDestinoId, [$animalValido->id, $animalInvalido->id], 'chave-1');

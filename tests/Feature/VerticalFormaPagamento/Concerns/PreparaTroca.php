@@ -15,6 +15,8 @@ use App\Models\Usuario;
 use App\Models\Venda;
 use App\Services\AuthService;
 use App\Services\OutboxService;
+use App\Support\HojeDaFazenda;
+use Tests\Concerns\CongelaNaNoiteDeBrasilia;
 
 /**
  * Apoio dos testes da etapa 1d (valor do animal na troca e a diferença):
@@ -24,6 +26,8 @@ use App\Services\OutboxService;
  */
 trait PreparaTroca
 {
+    use CongelaNaNoiteDeBrasilia;
+
     /** @return array{0:int,1:int,2:string} fazenda, usuario, token */
     private function fazendaComDono(string $email): array
     {
@@ -82,7 +86,7 @@ trait PreparaTroca
 
     private function hoje(): string
     {
-        return now()->toDateString();
+        return HojeDaFazenda::data();
     }
 
     private function vendaDaTroca(FormaPagamento $p): Venda

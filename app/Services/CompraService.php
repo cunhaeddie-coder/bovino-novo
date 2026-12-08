@@ -52,6 +52,8 @@ class CompraService
      *                                                                mae_indice aponta para um item anterior
      *                                                                da mesma compra (DA9, etapa 2).
      */
+    // DAr11: $dataCompra é a hora de parede da fazenda (sem fuso), nunca um instante UTC;
+    // quem a gera pelo relógio usa HojeDaFazenda::agora(). Colunas de dia recebem só o dia dela.
     public function registrar(int $usuarioId, int $fazendaId, int $fornecedorId, array $valoresPorAnimal, string $dataCompra, string $chaveIdempotencia, ?array $parcelas = null): array
     {
         $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
@@ -168,10 +170,12 @@ class CompraService
                     'valor' => $valorTotal,
                 ]);
 
+                $diaDaCompra = Carbon::parse($dataCompra)->toDateString();
+
                 if ($parcelas === null) {
-                    $this->criarFormaPagamentoAVista($obrigacao, $valorTotal, $dataCompra);
+                    $this->criarFormaPagamentoAVista($obrigacao, $valorTotal, $diaDaCompra);
                 } else {
-                    $this->criarParcelasDeclaradas($obrigacao, $parcelas, Carbon::parse($dataCompra)->toDateString());
+                    $this->criarParcelasDeclaradas($obrigacao, $parcelas, $diaDaCompra);
                 }
 
                 $this->registrarEvento('compra_concluida', $fazendaId, $chaveIdempotencia, [

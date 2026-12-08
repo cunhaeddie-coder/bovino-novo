@@ -15,7 +15,9 @@ use App\Models\Usuario;
 use App\Models\Venda;
 use App\Services\CompraService;
 use App\Services\FormaPagamentoService;
+use App\Support\HojeDaFazenda;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\CongelaNaNoiteDeBrasilia;
 use Tests\TestCase;
 
 /**
@@ -25,6 +27,7 @@ use Tests\TestCase;
  */
 class FormaPagamentoDominioTest extends TestCase
 {
+    use CongelaNaNoiteDeBrasilia;
     use RefreshDatabase;
 
     private int $fazenda;
@@ -113,7 +116,7 @@ class FormaPagamentoDominioTest extends TestCase
         // liquidar() grava a data REAL da liquidação (agora), não a data
         // combinada na origem da Forma de Pagamento — mesmo espírito de
         // "data de pagamento real, separada do vencimento" (§2/§9 pergunta 3).
-        $this->assertSame(now()->toDateString(), $animalEntregue->fresh()->data_saida->toDateString());
+        $this->assertSame(HojeDaFazenda::data(), $animalEntregue->fresh()->data_saida->toDateString());
     }
 
     public function test_liquidacao_em_especie_a_receber_dispara_entrada_real_do_animal(): void

@@ -5,6 +5,7 @@ namespace Tests\Feature\VerticalVenda;
 use App\Models\Animal;
 use App\Models\Lancamento;
 use App\Models\Venda;
+use App\Support\HojeDaFazenda;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Feature\VerticalFormaPagamento\Concerns\PreparaTroca;
 use Tests\TestCase;
@@ -80,7 +81,7 @@ class CorrecaoVendaDaTrocaTest extends TestCase
 
         $criada = $this->como($token)->postJson('/api/vendas', [
             'fazenda_id' => $fazenda, 'animal_ids' => [$a1->id, $a2->id], 'valor_bruto' => 5000,
-            'data_venda' => now()->format('Y-m-d H:i:s'), 'chave_idempotencia' => "forma-pagamento-{$p->id}:especie",
+            'data_venda' => HojeDaFazenda::agora(), 'chave_idempotencia' => "forma-pagamento-{$p->id}:especie",
         ])->assertCreated();
         $vendaId = $criada->json('venda.id');
 
@@ -124,7 +125,7 @@ class CorrecaoVendaDaTrocaTest extends TestCase
         $a1 = $this->animal($fazenda, 1100);
         $direta = $this->como($token)->postJson('/api/vendas', [
             'fazenda_id' => $fazenda, 'animal_ids' => [$a1->id], 'valor_bruto' => 2208.90,
-            'data_venda' => now()->format('Y-m-d H:i:s'), 'chave_idempotencia' => "forma-pagamento-{$q->id}:especie",
+            'data_venda' => HojeDaFazenda::agora(), 'chave_idempotencia' => "forma-pagamento-{$q->id}:especie",
         ])->assertCreated()->json('venda.id');
 
         $r = $this->como($token)->getJson("/api/vendas/{$troca->id}?fazenda_id={$fazenda}")->assertOk();

@@ -17,10 +17,19 @@ use Illuminate\Support\Carbon;
  */
 class HojeDaFazenda
 {
+    /**
+     * Data e hora de parede na fazenda, "AAAA-MM-DD HH:MM:SS", para `data_venda` e `data_compra`
+     * (DAr11). Nunca para instantes (`*_em`, `data_conclusao`): esses ficam em UTC.
+     */
+    public static function agora(): string
+    {
+        return now(config('app.fuso_da_fazenda'))->format('Y-m-d H:i:s');
+    }
+
     /** O dia de hoje na fazenda, "AAAA-MM-DD". */
     public static function data(): string
     {
-        return now(config('app.fuso_da_fazenda'))->format('Y-m-d');
+        return substr(self::agora(), 0, 10);
     }
 
     /** O mesmo dia, à meia-noite UTC (como as colunas DATE lidas pelo Eloquent). */
