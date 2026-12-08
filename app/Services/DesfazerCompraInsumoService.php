@@ -14,7 +14,6 @@ use App\Support\HojeDaFazenda;
 use App\Support\UnidadeDoInsumo;
 use DomainException;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -60,7 +59,7 @@ class DesfazerCompraInsumoService
             ->orderBy('insumo_id')->pluck('insumo_id')->all();
 
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $compraInsumoId, $chaveIdempotencia, $insumoIds, $hoje) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $compraInsumoId, $chaveIdempotencia, $insumoIds) {
                 $compra = CompraInsumo::where('id', $compraInsumoId)->where('fazenda_id', $fazendaId)->lockForUpdate()->first();
                 if (! $compra) {
                     throw new DomainException('Compra de insumo não encontrada.');
@@ -75,7 +74,7 @@ class DesfazerCompraInsumoService
                 // da trava dos insumos, já veem o último commit.
                 $jaDesfeita = CompraInsumoDesfeita::where('compra_insumo_id', $compra->id)->first();
                 if ($jaDesfeita) {
-                    throw new DomainException('Esta compra já foi desfeita em '.Carbon::createFromFormat('!Y-m-d', $hoje->diaDe($jaDesfeita->created_at))->format('d/m/Y').'.');
+                    throw new DomainException('Esta compra já foi desfeita em '.$jaDesfeita->created_at->format('d/m/Y').'.');
                 }
 
                 $itens = $compra->itens()->orderBy('insumo_id')->get();

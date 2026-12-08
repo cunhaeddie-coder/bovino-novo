@@ -276,7 +276,7 @@ class DetalheNegocioService
             if (isset($compras[$id])) {
                 $resultado[$id] = ['tipo' => 'compra', 'data' => Carbon::parse($compras[$id]->data_compra)->toDateString(), 'fornecedor' => $compras[$id]->nome];
             } elseif (isset($transferencias[$id])) {
-                $resultado[$id] = ['tipo' => 'transferencia', 'data' => $horario->diaDe($transferencias[$id]), 'fornecedor' => null];
+                $resultado[$id] = ['tipo' => 'transferencia', 'data' => Carbon::parse($transferencias[$id])->toDateString(), 'fornecedor' => null];
             } elseif (isset($entradas[$id])) {
                 $resultado[$id] = ['tipo' => 'patrimonio_inicial', 'data' => Carbon::parse($entradas[$id])->toDateString(), 'fornecedor' => null];
             } elseif ($animal->tipo_origem === 'nascido_na_fazenda') {

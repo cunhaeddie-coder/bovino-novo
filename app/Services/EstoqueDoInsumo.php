@@ -54,7 +54,7 @@ class EstoqueDoInsumo
                 /** @var CompraInsumoDesfeita $desfeita */
                 $desfeita = $compra->desfeita;
                 $movimentos[] = [
-                    'data' => $hoje->diaDe($desfeita->created_at),
+                    'data' => $desfeita->created_at->format('Y-m-d'),
                     'tipo' => 'compra_desfeita',
                     'quantidade' => $this->decimal(-(float) $item->quantidade),
                     'compra_insumo_id' => $compra->id,

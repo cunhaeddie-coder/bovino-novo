@@ -56,7 +56,7 @@ class CompraInsumoController extends Controller
                     'valor_unitario' => $item->valor_unitario,
                 ])->values(),
                 'desfeita' => $compra->desfeita
-                    ? ['em' => $hoje->diaDe($compra->desfeita->created_at), 'por' => $compra->desfeita->usuario?->nome]
+                    ? ['em' => $compra->desfeita->created_at->format('Y-m-d'), 'por' => $compra->desfeita->usuario?->nome]
                     : null,
             ]);
 

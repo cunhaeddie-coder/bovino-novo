@@ -138,12 +138,12 @@ class FichaDoAnimal
         $hoje = HojeDaFazenda::de($animal->fazenda_id);
 
         return AnimalCadastroHistorico::with('usuario:id,nome')->where('fazenda_id', $animal->fazenda_id)->get()
-            ->flatMap(function (AnimalCadastroHistorico $h) use ($animal, $hoje) {
+            ->flatMap(function (AnimalCadastroHistorico $h) use ($animal) {
                 $linhas = [];
                 foreach ($h->alteracoes ?? [] as $alteracao) {
                     if (($alteracao['animal_id'] ?? null) === $animal->id) {
                         $linhas[] = [
-                            'data' => $hoje->diaDe($h->created_at), '_id' => $h->id, 'tipo' => 'cadastro',
+                            'data' => $h->created_at->format('Y-m-d'), '_id' => $h->id, 'tipo' => 'cadastro',
                             'antes' => $alteracao['antes'] ?? [], 'depois' => $alteracao['depois'] ?? [],
                             'por' => $h->usuario?->nome,
                         ];
