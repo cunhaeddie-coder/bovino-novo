@@ -277,7 +277,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: revisao-${{ env.PR }}-${{ env.MODELO }}
-          path: .revisao/
+          # Só o que já passou pelo filtro de credenciais: a resposta bruta (saida.json,
+          # erro.txt) não é guardada, porque o artefato do repositório público é baixável.
+          path: |
+            .revisao/comentario.md
+            .revisao/veredito.txt
+            .revisao/arquivos.txt
           # A pasta começa com ponto: sem isto, a ação não guarda nada e só avisa.
           include-hidden-files: true
           if-no-files-found: error
