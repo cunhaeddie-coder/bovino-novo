@@ -9,6 +9,7 @@ use App\Models\Usuario;
 use App\Services\CompraInsumoService;
 use App\Services\DesfazerCompraInsumoService;
 use App\Services\EstoqueDoInsumo;
+use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Http\Request;
 
@@ -53,7 +54,7 @@ class CompraInsumoController extends Controller
                     'valor_unitario' => $item->valor_unitario,
                 ])->values(),
                 'desfeita' => $compra->desfeita
-                    ? ['em' => $compra->desfeita->created_at->format('Y-m-d'), 'por' => $compra->desfeita->usuario?->nome]
+                    ? ['em' => HojeDaFazenda::diaDe($compra->desfeita->created_at), 'por' => $compra->desfeita->usuario?->nome]
                     : null,
             ]);
 

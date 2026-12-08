@@ -170,7 +170,7 @@ class LeituraDoPiquete
         $nomes = DB::table('usuarios')->whereIn('id', $historico->pluck('usuario_id')->unique()->all())->pluck('nome', 'id');
         foreach ($historico as $h) {
             $linhas[] = [
-                'tipo' => $h->tipo, 'data' => substr((string) $h->created_at, 0, 10), 'em' => MovimentoLido::iso($h->created_at),
+                'tipo' => $h->tipo, 'data' => HojeDaFazenda::diaDe($h->created_at), 'em' => MovimentoLido::iso($h->created_at),
                 'usuario' => $nomes[$h->usuario_id] ?? null,
                 'alteracoes' => json_decode((string) $h->alteracoes, true),
             ];

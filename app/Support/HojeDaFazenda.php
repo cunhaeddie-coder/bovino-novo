@@ -32,6 +32,12 @@ class HojeDaFazenda
         return substr(self::agora(), 0, 10);
     }
 
+    /** O dia da fazenda em que caiu um instante gravado em UTC (`created_at`, `*_em`, `data_transferencia`), "AAAA-MM-DD" (DAr12). */
+    public static function diaDe(\DateTimeInterface|string $instante): string
+    {
+        return Carbon::parse($instante, 'UTC')->setTimezone(config('app.fuso_da_fazenda'))->format('Y-m-d');
+    }
+
     /** O mesmo dia, à meia-noite UTC (como as colunas DATE lidas pelo Eloquent). */
     public static function dia(): Carbon
     {
