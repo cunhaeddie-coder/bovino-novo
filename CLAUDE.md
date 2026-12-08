@@ -63,7 +63,7 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
 - Antes de cada commit da API: a suíte inteira da API (cerca de 2 min) e o `vendor/bin/pint --test`.
 - A suíte de tela inteira roda na CI de cada PR, não no computador local. No local, ela roda inteira só quando a CI não consegue conferir.
   - **Exceção à regra da agência de 02/12/2026**, que pede a suíte lenta inteira no local antes do PR.
-  - Enquanto a CI do site testar só contra a `main` da API, o PR do site espera o merge da API, e a CI dele roda de novo depois (item B0 do roteiro).
+  - A CI do site testa contra o branch da API de mesmo nome (B0), e contra a `main` quando ele não existe: o branch do site e o da API de um mesmo item têm o mesmo nome. O merge da API apaga o branch dela no GitHub, senão a CI do site continua usando o branch velho (decisão do produtor, 08/12/2026). Depois do merge da API, a CI do site roda de novo, já contra a `main`, antes do merge do site.
 - Falha que some ao repetir:
   1. antes de repetir, copiar para fora do projeto a pasta de cada falha em `test-results/` (foto, `error-context.md`, `trace.zip`);
   2. repetir só o arquivo;
