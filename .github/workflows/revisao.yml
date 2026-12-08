@@ -1,0 +1,304 @@
+name: Revisão automática (R4)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Número do PR a revisar'
+        required: true
+        type: string
+      modelo:
+        description: 'Modelo do revisor'
+        required: true
+        default: claude-opus-5-5
+        type: choice
+        options:
+          - claude-haiku-5-5
+          - claude-sonnet-5-5
+          - claude-opus-5-5
+
+env:
+  # Branch do repositório bovino com os documentos de domínio (trocar só aqui).
+  DOCS_REF: main
+
+concurrency:
+  group: revisao-${{ github.event_name == 'pull_request' && github.event.pull_request.number || format('{0}-{1}', inputs.pr, inputs.modelo) }}
+  cancel-in-progress: true
+
+jobs:
+  revisao:
+    # Não revisa PR rascunho (volta a rodar em ready_for_review). PR vindo de fork reprova no
+    # primeiro passo, em vez de pular: um job pulado conta como aprovado no GitHub.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+      # Entrada na API da Anthropic sem chave guardada (Workload Identity Federation):
+      # o GitHub emite um token de identidade, trocado por um acesso de 10 minutos.
+      id-token: write
+    env:
+      TEM_SEGREDOS: ${{ secrets.BOVINO_DOCS_TOKEN != '' }}
+      PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.number || inputs.pr }}
+      MODELO: ${{ github.event_name == 'pull_request' && 'claude-opus-5-5' || inputs.modelo }}
+      EVENTO: ${{ github.event_name }}
+      # Identificadores da federação no Console da Anthropic (não são segredos). A regra
+      # só aceita este workflow, em pull_request ou workflow_dispatch, deste repositório.
+      ANTHROPIC_ORGANIZATION_ID: 990478cf-d666-41aa-bc6c-5edb6919efa8
+      ANTHROPIC_FEDERATION_RULE_ID: fdrl_01CANNuyZCeeMtY9o5TA4XMW
+      ANTHROPIC_SERVICE_ACCOUNT_ID: svac_01DLKfoauobNhgh52KpLABN7
+      ANTHROPIC_WORKSPACE_ID: wrkspc_012NWqWtPsCMjdUMx1eL7wUx
+
+    steps:
+      - name: Recusar PR vindo de fork
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "PR vindo de fork: a revisão automática não roda aqui. Revisão por uma pessoa." | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Conferir a entrada na Anthropic (sem chamar o Claude, sem custo)
+        run: |
+          # Troca um token de identidade do GitHub por um acesso da Anthropic e só diz se deu
+          # certo; o acesso não é usado nem mostrado. Se a regra no Console não aceitar este
+          # workflow, a revisão para aqui com o motivo.
+          JWT="$(curl -sS --fail -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN"             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" | jq -er .value)"
+          echo "::add-mask::$JWT"
+          jq -n --arg a "$JWT" '{
+            grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+            assertion: $a,
+            federation_rule_id: env.ANTHROPIC_FEDERATION_RULE_ID,
+            organization_id: env.ANTHROPIC_ORGANIZATION_ID,
+            service_account_id: env.ANTHROPIC_SERVICE_ACCOUNT_ID,
+            workspace_id: env.ANTHROPIC_WORKSPACE_ID
+          }' | curl -sS https://api.anthropic.com/v1/oauth/token             -H "content-type: application/json" --data @- > "$RUNNER_TEMP/troca.json"
+          if jq -e 'has("access_token")' "$RUNNER_TEMP/troca.json" >/dev/null; then
+            echo "Entrada na Anthropic: ok (acesso por $(jq -r '.expires_in // "?"' "$RUNNER_TEMP/troca.json") segundos)."
+            rm -f "$RUNNER_TEMP/troca.json"
+          else
+            echo "Entrada na Anthropic recusada:"
+            jq 'del(.access_token)' "$RUNNER_TEMP/troca.json" || cat "$RUNNER_TEMP/troca.json"
+            rm -f "$RUNNER_TEMP/troca.json"
+            exit 1
+          fi
+
+      - name: Aviso de revisão desligada
+        if: env.TEM_SEGREDOS != 'true'
+        run: |
+          echo "Revisão não rodou: falta o segredo BOVINO_DOCS_TOKEN (leitura do repositório bovino)." | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Baixar o código do PR
+        if: env.TEM_SEGREDOS == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || format('refs/pull/{0}/head', inputs.pr) }}
+          fetch-depth: 0
+          # Sem credencial no .git/config: a pasta inteira é legível pelo revisor.
+          persist-credentials: false
+
+      - name: Baixar os documentos de domínio
+        if: env.TEM_SEGREDOS == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: cunhaeddie-coder/bovino
+          ref: ${{ env.DOCS_REF }}
+          token: ${{ secrets.BOVINO_DOCS_TOKEN }}
+          path: .documentos-bovino
+          sparse-checkout: |
+            auditoria-modulos/laboratorio/INVARIANTES-BOVINO-NOVO.md
+            auditoria-modulos/laboratorio/PRINCIPIOS-BOVINO-NOVO.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Tirar o git da pasta dos documentos
+        if: env.TEM_SEGREDOS == 'true'
+        run: |
+          # Só os dois documentos ficam; o .git (e qualquer rastro do token) sai.
+          rm -rf .documentos-bovino/.git
+          ls -R .documentos-bovino
+
+      - name: Gerar a mudança do PR
+        if: env.TEM_SEGREDOS == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_PR: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Começa vazia: um PR poderia trazer uma .revisao/ com um resultado pronto.
+          rm -rf .revisao && mkdir .revisao
+          if [ "$EVENTO" = "pull_request" ]; then
+            BASE="$BASE_PR"
+          else
+            if [ "$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json isCrossRepository --jq .isCrossRepository)" = "true" ]; then
+              echo "O PR $PR vem de fork: o disparo manual não o revisa." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            BASE="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json baseRefOid --jq .baseRefOid)"
+          fi
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            # A credencial vale só para este comando e não fica gravada.
+            AUT="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+            echo "::add-mask::$AUT"
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUT" fetch --no-tags origin "$BASE"
+          fi
+          git diff "$BASE...HEAD" > .revisao/diff.patch
+          git diff --name-only "$BASE...HEAD" > .revisao/arquivos.txt
+          echo "BASE=$BASE" >> "$GITHUB_ENV"
+          wc -l .revisao/diff.patch .revisao/arquivos.txt
+
+      - name: Instalar o Claude Code
+        if: env.TEM_SEGREDOS == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Instalar o CLI
+        if: env.TEM_SEGREDOS == 'true'
+        # Versão fixa: trocar só por PR (o comportamento de --restricted e --safe-mode depende dela).
+        run: npm install -g @anthropic-ai/claude-code@2.1.337
+
+      - name: Rodar o revisor (só leitura)
+        id: revisor
+        if: env.TEM_SEGREDOS == 'true'
+        env:
+          ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/identidade-github.jwt
+        run: |
+          # O token de identidade do GitHub vale uma troca só e uns 5 minutos: um novo é
+          # gravado antes do revisor e renovado a cada 4 minutos enquanto ele roda. O arquivo
+          # fica fora de .revisao/, que vira artefato.
+          unset ANTHROPIC_API_KEY
+          buscar_identidade() {
+            curl -sS --fail -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN"               "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com"               | jq -er .value > "$ANTHROPIC_IDENTITY_TOKEN_FILE.novo"               && mv "$ANTHROPIC_IDENTITY_TOKEN_FILE.novo" "$ANTHROPIC_IDENTITY_TOKEN_FILE"
+          }
+          buscar_identidade
+          ( while sleep 240; do buscar_identidade || echo "Renovação do token de identidade falhou."; done ) &
+          RENOVA=$!
+
+          # Sem Bash e sem escrita: o revisor só lê. Falha do CLI não derruba o passo:
+          # o passo seguinte vê o JSON ausente ou com erro e marca a revisão como falha.
+          # As instruções vêm da base: um PR não afrouxa a própria revisão. Só o PR que
+          # cria o arquivo (a base ainda não o tem) usa as instruções dele mesmo.
+          if git cat-file -e "$BASE:.github/revisao/instrucoes.md" 2>/dev/null; then
+            git show "$BASE:.github/revisao/instrucoes.md" > .revisao/instrucoes.md
+            echo "Instruções lidas da base."
+          else
+            cp .github/revisao/instrucoes.md .revisao/instrucoes.md
+            echo "Instruções lidas do próprio PR (a base ainda não tem o arquivo)."
+          fi
+          # --restricted: as ferramentas de arquivo ficam presas à pasta do PR (o token de
+          # identidade, em runner.temp, fica fora), sem ferramentas que rodam comandos e sem
+          # as configurações que o PR traga (.claude/). --safe-mode: sem CLAUDE.md, ganchos,
+          # plugins nem servidores MCP do PR; o revisor ainda pode ler esses arquivos como texto.
+          claude -p "$(cat .revisao/instrucoes.md)" \
+            --restricted --safe-mode --strict-mcp-config \
+            --model "$MODELO" \
+            --output-format json \
+            --max-turns 40 \
+            --allowedTools "Read,Grep,Glob" \
+            > .revisao/saida.json 2> .revisao/erro.txt || echo "O CLI saiu com erro (código $?)." >> .revisao/erro.txt
+          kill "$RENOVA" 2>/dev/null || true
+          rm -f "$ANTHROPIC_IDENTITY_TOKEN_FILE"
+
+      - name: Montar o comentário e o veredito
+        id: montar
+        if: env.TEM_SEGREDOS == 'true' && !cancelled() && steps.revisor.conclusion != 'skipped'
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+
+          modelo = os.environ["MODELO"]
+          try:
+              with open(".revisao/saida.json", encoding="utf-8") as f:
+                  d = json.load(f)
+          except Exception:
+              d = None
+
+          turnos = custo = "?"
+          texto = ""
+          falhou = True
+          if isinstance(d, dict):
+              turnos = d.get("num_turns", "?")
+              custo = d.get("total_cost_usd")
+              custo = "%.2f" % custo if isinstance(custo, (int, float)) else "?"
+              texto = (d.get("result") or "").strip()
+              falhou = bool(d.get("is_error")) or not texto
+
+          veredito = "FALHA"
+          if falhou:
+              corpo = "A revisão automática falhou (o revisor não devolveu resultado). Veja o artefato da execução."
+          else:
+              corpo = texto
+              linhas = [l.strip().strip("*`_ ") for l in texto.splitlines() if l.strip()]
+              # O veredito vale só na última linha, como as instruções pedem.
+              ultima = linhas[-1] if linhas else ""
+              veredito = "AUSENTE"
+              if ultima.startswith("VEREDITO:"):
+                  if ultima == "VEREDITO: SEM ACHADO GRAVE":
+                      veredito = "SEM ACHADO GRAVE"
+                  elif ultima == "VEREDITO: ACHADO GRAVE":
+                      veredito = "ACHADO GRAVE"
+              if veredito == "AUSENTE":
+                  corpo += "\n\n**A revisão não terminou com a linha de veredito; tratada como achado grave.**"
+
+          # Nada com cara de credencial vai para o comentário: um texto plantado no PR poderia
+          # pedir ao revisor que copiasse um token. JWT (eyJ...), tokens do GitHub (ghp_, ghs_,
+          # github_pat_...), chaves da Anthropic (sk-ant-...) e o cabeçalho de autorização do git.
+          padrao_jwt = re.compile(
+              r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
+              r"|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}"
+              r"|(?i:authorization:\s*(?:basic|bearer)\s+)[A-Za-z0-9+/=_.-]{16,}"
+          )
+          if padrao_jwt.search(corpo):
+              corpo = padrao_jwt.sub("[token removido]", corpo)
+              corpo += "\n\n**A resposta do revisor trazia algo com cara de token, que foi removido; tratada como achado grave.**"
+              veredito = "TOKEN NA RESPOSTA"
+
+          rodape = "Revisão automática (R4) · modelo %s · %s turnos · custo US$ %s" % (modelo, turnos, custo)
+          with open(".revisao/comentario.md", "w", encoding="utf-8") as f:
+              f.write(corpo + "\n\n---\n" + rodape + "\n")
+          with open(".revisao/veredito.txt", "w", encoding="utf-8") as f:
+              f.write(veredito + "\n")
+          PY
+          cat .revisao/comentario.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comentar no PR
+        if: env.TEM_SEGREDOS == 'true' && !cancelled() && steps.montar.conclusion == 'success' && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr comment "$PR" --edit-last --body-file .revisao/comentario.md \
+            || gh pr comment "$PR" --body-file .revisao/comentario.md
+
+      - name: Guardar o resultado
+        if: env.TEM_SEGREDOS == 'true' && !cancelled() && steps.revisor.conclusion != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: revisao-${{ env.PR }}-${{ env.MODELO }}
+          # Só o que já passou pelo filtro de credenciais: a resposta bruta (saida.json,
+          # erro.txt) não é guardada, porque o artefato do repositório público é baixável.
+          path: |
+            .revisao/comentario.md
+            .revisao/veredito.txt
+            .revisao/arquivos.txt
+          # A pasta começa com ponto: sem isto, a ação não guarda nada e só avisa.
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Aplicar o veredito
+        if: env.TEM_SEGREDOS == 'true' && !cancelled() && steps.revisor.conclusion != 'skipped'
+        env:
+          REVISOR: ${{ steps.revisor.outcome }}
+        run: |
+          if [ "$REVISOR" != "success" ]; then
+            echo "O passo do revisor não terminou bem ($REVISOR): a revisão não vale."
+            exit 1
+          fi
+          V="$(cat .revisao/veredito.txt 2>/dev/null || echo FALHA)"
+          echo "Veredito: $V"
+          if [ "$V" != "SEM ACHADO GRAVE" ]; then
+            exit 1
+          fi
