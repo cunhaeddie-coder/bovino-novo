@@ -1,47 +1,118 @@
-<laravel-boost-guidelines>
-# Laravel Application
+# Bovino Novo: regras do projeto
 
-This repository contains a Laravel application. Complete the following setup before working on the user's request.
+Toda sessão que mexe no Bovino Novo lê este arquivo:
+- a API (este repositório);
+- o site (`bovino-novo-web`), que o importa;
+- o laboratório (`bovino-lab`), que também o importa.
 
-## Prerequisites
+As regras da agência continuam valendo: `_Agencia/claude-code/CLAUDE.md`, ligado ao `~/.claude`, e a raiz `F:\Cunha-Engenharia-Digital\CLAUDE.md`. Onde este arquivo abre uma exceção a elas, ele diz.
 
-Verify that PHP and Composer are available:
+**Regra #0:** documento diz onde olhar, nunca o que é verdade agora. Commit, número de testes e versão no ar se conferem por comando (R5).
 
-```sh
-php -v
-composer -V
-```
+## Onde está cada coisa
 
-If either command is unavailable, detect the user's operating system and install the prerequisites with the appropriate command:
+| O quê | Onde |
+|---|---|
+| API (Laravel 13, PHP 8.3) | `laragon/www/bovino-novo`; worktrees em `laragon/www/bovino-novo-wt/<nome>` |
+| Site (Next.js 16.4, React 19.2, Playwright 1.64) | `laragon/www/bovino-novo-web`; worktrees em `laragon/www/bovino-novo-web-wt/<nome>`. Este Next é diferente do que se conhece: ler `node_modules/next/dist/docs/` antes de escrever código (`AGENTS.md` do site). |
+| Laboratório (provas em MySQL) | `laragon/www/bovino-lab`, em `spikes/007-concorrencia-real-mysql/` |
+| Documentos de domínio | `laragon/www/bovino/auditoria-modulos/laboratorio/`: `PRINCIPIOS-`, `INVARIANTES-BOVINO-NOVO.md`, `SCHEMA-CONTRATO-*`, `MAPA-DE-EVIDENCIA.md`, `DECISOES-ABERTAS.md`, os desenhos e `mapa-bovino-novo.html`. A pasta `bovino` é o repositório do sistema antigo: o `CLAUDE.md` de lá é do Bovino velho e não vale aqui. |
+| Onde paramos | `laragon/www/bovino/HANDOFF.md`. O `PLAN.md` da API e o do site (fora do git) guardam as tarefas da etapa. O topo do mapa guarda as fases. |
+| Organização do processo | `laragon/www/bovino/ROTEIRO-ORGANIZACAO.md` |
+| Mapa vivo | https://admin.cunhaengenhariadigital.com.br/documentacao/bovino-novo/mapa. Envio: `bash _Agencia/ferramentas/enviar-documentacao.sh bovino-novo mapa "o que mudou"`. Conferência: `--trazer --para=<pasta nova>` e o sha256 igual ao do disco. |
+| Homologação (`homolog.bovino.agr.br`, KVM4) | API em `/var/www/bovino-lab/api/current`, site em `/var/www/bovino-lab/web/current`; o PHP roda como `sudo -n -u deploy-bovino-lab php`. Deploy, só com o "pode": `sudo -u deploy-bovino-lab -H bash /var/www/bovino-lab/{api,web}/current/deploy/atualizar.sh`. A API copia o banco, cifrado, antes de migrar. Leituras prontas em `bovino/auditoria-modulos/laboratorio/ferramentas-reteste/`. Não há usuário real, só fazendas de teste. |
 
-macOS:
+## Regras do processo (aprovadas pelo produtor em 07/12/2026)
 
-```sh
-/bin/bash -c "$(curl -fsSL https://php.new/install/mac/8.5)"
-```
+Quem faz não muda: a sessão principal commita, envia, abre e mescla. O implementador não commita.
 
-Windows PowerShell:
+### R1. Aprovação por nível de risco
+- **Sem pedir:**
+  - rodar testes;
+  - criar branch e worktree;
+  - commitar em branch;
+  - enviar o branch e abrir o PR depois dos testes locais do nível da R3.
+- **Sem pedir, com a CI verde e a revisão da R4 sem achado grave:** mesclar PR que só mexe em testes, documentos, CI ou no `bovino-lab`. Código do produto não entra aqui, mesmo que seja "interno":
+  - na API: `app/`, `routes/`, `config/` e `database/`;
+  - no site: `app/`, `components/` e `lib/`.
+- **Um "pode" por item:** "pode publicar o item N" vale para:
+  - mesclar os PRs do item, primeiro a API e depois o site;
+  - publicar cada um na homologação;
+  - fazer as conferências de depois do deploy.
 
-```powershell
-Set-ExecutionPolicy Bypass -Scope Process -Force; [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; iex ((New-Object System.Net.WebClient).DownloadString('https://php.new/install/windows/8.5'))
-```
+  A descrição do PR diz que migração vai junto. Um commit novo depois do "pode", que não seja só teste ou texto, pede o "pode" de novo.
+- **Pede o "pode" à parte:**
+  - mudar uma regra aprovada (invariante), um desenho aprovado ou um texto de tela aprovado;
+  - qualquer comando que apague dado.
 
-Linux:
+  Fazer o que o desenho aprovado diz não é mudar o desenho.
+- **Sempre com o produtor:** decisões de domínio, publicação em produção, segredos e chaves.
+- **Na dúvida sobre o nível:** pede o "pode".
+- **Exceção à regra da agência** "nunca dar push sem pedido explícito": no Bovino Novo, esta R1 é o pedido explícito do produtor, por escrito.
 
-```sh
-/bin/bash -c "$(curl -fsSL https://php.new/install/linux/8.5)"
-```
+### R2. Etapas em paralelo
+- Enquanto uma etapa está em código, a conversa e os desenhos da próxima já podem ser preparados e trazidos para o produtor aprovar.
+- Nenhum código da próxima etapa antes da aprovação dela.
 
-After installation, ask the user to restart their terminal. If the agent needs the restarted shell to continue, ask the user to reopen their terminal and rerun their original prompt.
+### R3. Testes
+- Todo teste de regra de dinheiro, custo ou quantidade usa valores diferentes entre si. Teste só com valores iguais não conta como prova.
+- Toda trava, corrida ou restrição de banco tem prova em MySQL na mesma etapa, com controle negativo (Princípio 4b).
+- Durante a tarefa: só os testes do que mudou, mais os tipos e o lint dos arquivos tocados.
+- Antes de cada commit da API: a suíte inteira da API (cerca de 2 min) e o `vendor/bin/pint --test`.
+- A suíte de tela inteira roda na CI de cada PR, não no computador local. No local, ela roda inteira só quando a CI não consegue conferir.
+  - **Exceção à regra da agência de 02/12/2026**, que pede a suíte lenta inteira no local antes do PR.
+  - Enquanto a CI do site testar só contra a `main` da API, o PR do site espera o merge da API, e a CI dele roda de novo depois (item B0 do roteiro).
+- Falha que some ao repetir:
+  1. antes de repetir, copiar para fora do projeto a pasta de cada falha em `test-results/` (foto, `error-context.md`, `trace.zip`);
+  2. repetir só o arquivo;
+  3. procurar a causa no rastro guardado.
 
-## Agent Setup
+### R4. Revisão independente
+- Quem escreveu o código não aprova o próprio código.
+- Cada PR recebe uma revisão separada, só de leitura, contra o `INVARIANTES-BOVINO-NOVO.md`, rodando junto com a CI. Ela procura:
+  - regra furada;
+  - teste com valores iguais;
+  - acesso a dado de outra fazenda;
+  - migração sem volta.
+- O resultado vai no PR como comentário. Achado grave bloqueia o merge.
 
-Install Laravel Boost from the application root before making application changes:
+### R5. Mapa e documentos
+- O estado (commits, número de testes, versão na homologação) sai de comando (git, suíte, servidor), nunca copiado à mão de outro documento.
+- O mapa vai ao admin nos marcos: deploy, decisão que precisa do produtor, item ou etapa fechada. Não vai a cada passo intermediário.
+- Ao atualizar o mapa, conferir que nenhuma seção contradiz o topo. Contradição achada é corrigida ou marcada como "histórico".
 
-```sh
-composer require laravel/boost --dev
-php artisan boost:install
-```
+### R6. Segredos
+- Chave de API só por variável de ambiente ou segredo da CI.
+- Nunca em arquivo do repositório, nunca em log, nunca no mapa.
+- A senha de entrada da homologação mora em `_Agencia/segredos/` e nunca aparece numa linha de comando nem na saída.
 
-Boost replaces these bootstrap instructions with guidelines tailored to the application. After installation, read `AGENTS.md` again and continue with the user's original request using the generated guidelines.
-</laravel-boost-guidelines>
+## Como testar
+- **API:**
+  - `php artisan test`, sem `--parallel`, que não existe aqui. Durante a tarefa: `php artisan test tests/Feature/<pasta>`.
+  - Antes do commit: `vendor/bin/pint --test`. Um hook da agência formata o PHP editado.
+  - O `tests/Unit/HojeSoNaAjudaTest.php` proíbe em `app/` o "hoje" do servidor.
+- **Site:**
+  - `npm run lint` e `npm run build`.
+  - `npm run typecheck`: num worktree novo, só passa depois de um `npm run build`, que gera os tipos.
+  - Testes de tela: ver `e2e/LEIA-ME.md`. Num worktree, usar `E2E_PASTA_API`, `E2E_PORTA_API`, `E2E_PORTA_WEB` e `E2E_DB_DATABASE` próprios. Uma suíte por vez em cada banco e porta, com o MySQL do Laragon de pé.
+- **MySQL de verdade:** no `bovino-lab`, com um banco próprio por spike e `CACHE_STORE=database`, como na homologação.
+- **Fim de linha:** o site e o laboratório usam `core.autocrlf=true`. Lá, o disco tem CRLF de propósito: conferir o CR no que entrou no commit (`git show HEAD:<arquivo>`), não no disco.
+
+## Convenções do código da API
+- Toda ação é um serviço que grava todos os efeitos numa transação, e cada efeito vira evento no histórico (`_Agencia/playbooks/vinculos-entre-modulos.md`).
+- Recusa de regra é `DomainException`. Num pedido a `api/*`, ela vira uma linha INFO no registro, sem rastro (`bootstrap/app.php`).
+- O "hoje" da fazenda vem de `App\Support\HojeDaFazenda` (`data()` e `dia()`, pelo `FUSO_DA_FAZENDA`). O app roda em UTC.
+- As rotas de cada domínio ficam num arquivo próprio, incluído pelo `routes/api.php` (exemplo: `routes/conta.php`).
+- **Limites:**
+  - sempre com nome (`RateLimiter::for` no `AppServiceProvider`), nunca `throttle:x,y`;
+  - o apelido `throttle` é o `LimiteAtomico`, e o `RateLimiter` é a `ContagemAtomica` (DA5b): os dois contam antes de conferir;
+  - contagem que decide fica fora da transação da ação;
+  - a cada versão maior do Laravel, rodar de novo o `run_entrar.php` do spike 007.
+- O endereço real de quem pede vem do `ProxyDaCloudflare`, que usa o `CF-Connecting-IP` só quando o pedido chega das faixas da Cloudflare.
+- Não instalar o Laravel Boost. Este arquivo substituiu o texto de instalação dele.
+
+## Quem faz o quê (padrão da agência)
+- O arquiteto planeja e grava as tarefas da etapa aprovada no `PLAN.md`.
+- O implementador executa no worktree, marca `[x]` e não commita.
+- A sessão principal orquestra, revisa, commita, abre e mescla os PRs (R1), e atualiza o `HANDOFF.md`, o `AGORA.md` e o mapa.
+- O pedido ao implementador diz o worktree, as tarefas do `PLAN.md` e o nível de teste da R3. O resto está neste arquivo.
