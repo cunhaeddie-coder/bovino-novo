@@ -1,0 +1,104 @@
+<?php
+
+use App\Models\Animal;
+use App\Models\Fornecedor;
+use App\Models\Insumo;
+use App\Models\Lote;
+use App\Services\CompraInsumoService;
+use App\Services\CompraService;
+use App\Services\PiqueteService;
+use App\Services\VendaService;
+use Tests\Feature\Acesso\Cenario;
+
+/*
+ * Linhas das rotas que só leem (GET), e os construtores dos registros que elas pedem.
+ *
+ * Formato de cada linha (o mesmo nos quatro arquivos de grupo, em `Rotas/`):
+ *   'metodo'   => 'GET' | 'POST' | 'PUT' | 'DELETE'
+ *   'caminho'  => como no route:list ('api/vendas/{venda}'); cada {x} troca pelo id do registro do 'tipo'
+ *   'fazenda'  => onde vai o fazenda_id: 'query' (na consulta) ou 'corpo' (no corpo do pedido)
+ *   'tipo'     => null, um tipo ('venda') ou a lista de tipos, um por {x}, na ordem; cada tipo vem de 'registros'
+ *   'pedido'   => fn (Cenario $c): array, SEM o fazenda_id: a consulta ou o corpo. Rota que grava leva pedido
+ *                 válido e diferente de todas as outras (R3), com a chave de `$c->chave()`
+ *   'pendente' => null, ou SÓ o código do achado de vazamento (DOP3). A linha pendente é pulada; a descrição
+ *                 fica no arquivo privado, nunca aqui nem no registro público.
+ *
+ * 'registros': tipo => fn (Cenario $c): int, que cria o registro na fazenda da dona e devolve o id.
+ */
+
+$linha = fn (string $caminho, ?string $tipo = null): array => [
+    'metodo' => 'GET',
+    'caminho' => $caminho,
+    'fazenda' => 'query',
+    'tipo' => $tipo,
+    'pedido' => fn (Cenario $c): array => [],
+    'pendente' => null,
+];
+
+return [
+    'registros' => [
+        'fornecedor' => fn (Cenario $c): int => Fornecedor::create(['nome' => 'Fazenda Marília', 'fazenda_dona_id' => $c->fazendaDaDona])->id,
+        // A compra de animais nasce com dois animais de valores diferentes (R3); o 'animal' é o primeiro.
+        'compra' => fn (Cenario $c): int => app(CompraService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, $c->registro('fornecedor'), [5000.00, 7500.00], '2026-09-15', 'elenco-compra',
+        )['compra']->id,
+        'animal' => function (Cenario $c): int {
+            $c->registro('compra');
+
+            return (int) Animal::where('fazenda_id', $c->fazendaDaDona)->orderBy('id')->value('id');
+        },
+        'venda' => function (Cenario $c): int {
+            $animal = Animal::create(['fazenda_id' => $c->fazendaDaDona, 'lote_id' => null, 'custo_aquisicao' => 900.00, 'status' => 'ativo'])->id;
+
+            return app(VendaService::class)->registrar($c->donaId, $c->fazendaDaDona, [$animal], 1750.00, '2026-09-20 10:00:00', 'elenco-venda')['venda']->id;
+        },
+        'lote' => fn (Cenario $c): int => Lote::create(['fazenda_id' => $c->fazendaDaDona, 'nome' => 'Lote do elenco'])->id,
+        'insumo' => function (Cenario $c): int {
+            app(CompraInsumoService::class)->registrar($c->donaId, $c->fazendaDaDona, $c->registro('fornecedor'), [
+                ['insumo_novo' => ['nome' => 'Sal mineral do elenco', 'unidade' => 'saco'], 'quantidade' => 30, 'valor_unitario' => 41.50],
+            ], '2026-09-10', 'elenco-insumo');
+
+            return (int) Insumo::where('fazenda_id', $c->fazendaDaDona)->value('id');
+        },
+        'piquete' => fn (Cenario $c): int => (int) app(PiqueteService::class)->criar(
+            $c->donaId, $c->fazendaDaDona, ['nome' => 'Piquete do elenco'], 'elenco-piquete',
+        )['piquete']['id'],
+    ],
+    'linhas' => [
+        $linha('api/animais'),
+        $linha('api/anuncios'),
+        $linha('api/arrendamentos'),
+        $linha('api/compras'),
+        $linha('api/compras-insumo'),
+        $linha('api/configuracoes'),
+        $linha('api/configuracoes/historico'),
+        $linha('api/confirmacoes-prenhez'),
+        $linha('api/eventos-saude'),
+        $linha('api/formas-pagamento'),
+        $linha('api/fornecedores'),
+        $linha('api/funcionarios'),
+        $linha('api/gtas'),
+        $linha('api/incendios'),
+        $linha('api/insumos'),
+        $linha('api/inteligencia-mercado/cotacoes'),
+        $linha('api/lotes'),
+        $linha('api/marcacoes-cio'),
+        $linha('api/negociacoes'),
+        $linha('api/ordens-frete'),
+        $linha('api/pagos-e-recebidos'),
+        $linha('api/painel'),
+        $linha('api/pastagem/avisos'),
+        $linha('api/pastagem/movimentos'),
+        $linha('api/patrimonio-inicial'),
+        $linha('api/piquetes'),
+        $linha('api/producoes-leiteiras'),
+        $linha('api/protocolos-reprodutivos'),
+        $linha('api/vendas'),
+        $linha('api/animais/{animal}', 'animal'),
+        $linha('api/compras/{compra}', 'compra'),
+        $linha('api/insumos/{insumo}', 'insumo'),
+        $linha('api/lotes/{lote}', 'lote'),
+        $linha('api/piquetes/{piquete}', 'piquete'),
+        $linha('api/vendas/{venda}', 'venda'),
+    ],
+];

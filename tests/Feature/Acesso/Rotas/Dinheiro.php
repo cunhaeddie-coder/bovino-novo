@@ -1,0 +1,125 @@
+<?php
+
+use App\Models\Animal;
+use App\Models\Compra;
+use App\Models\CompraInsumo;
+use App\Models\FormaPagamento;
+use App\Models\Fornecedor;
+use App\Models\ObrigacaoFinanceira;
+use App\Services\CompraInsumoService;
+use App\Services\VendaService;
+use Illuminate\Support\Facades\DB;
+use Tests\Feature\Acesso\Cenario;
+
+/*
+ * Linhas das rotas que gravam de compra, venda, correção, Formas de Pagamento, fornecedor e patrimônio inicial
+ * (formato em Leituras.php). Os tipos de registro daqui começam com 'din_' para não colidir com os dos outros grupos;
+ * cada rota que muda o registro tem o seu, para uma não estragar a outra.
+ */
+
+$linha = fn (string $metodo, string $caminho, $tipo, Closure $pedido, ?string $pendente = null, ?bool $corpo = null): array => [
+    'metodo' => $metodo,
+    'caminho' => $caminho,
+    'fazenda' => 'corpo',
+    'tipo' => $tipo,
+    'pedido' => $pedido,
+    'pendente' => $pendente,
+] + ($corpo === null ? [] : ['registro_no_corpo' => $corpo]);
+
+// Uma parcela a pagar, ainda aberta, em conta nova da compra da dona (as compras e vendas à vista já nascem pagas).
+$formaAberta = function (Cenario $c, float $valorDaConta, float $valorDaParcela, string $nome): int {
+    $obrigacao = ObrigacaoFinanceira::create([
+        'fazenda_id' => $c->fazendaDaDona, 'compra_id' => $c->registro('compra'), 'direcao' => 'a_pagar', 'valor' => $valorDaConta,
+    ]);
+
+    return FormaPagamento::create([
+        'obrigacao_financeira_id' => $obrigacao->id, 'nome' => $nome, 'unidade' => 'dinheiro',
+        'valor' => $valorDaParcela, 'data' => '2026-10-01', 'vencimento' => '2026-11-01',
+    ])->id;
+};
+
+// Um animal ativo da dona, com custo próprio, para entrar numa venda.
+$animalLivre = fn (Cenario $c, float $custo): int => Animal::create([
+    'fazenda_id' => $c->fazendaDaDona, 'lote_id' => null, 'custo_aquisicao' => $custo, 'status' => 'ativo',
+])->id;
+
+return [
+    'registros' => [
+        'din_fornecedor_editar' => fn (Cenario $c): int => Fornecedor::create(['nome' => 'Fornecedor para editar', 'fazenda_dona_id' => $c->fazendaDaDona])->id,
+        'din_fornecedor_arquivar' => fn (Cenario $c): int => Fornecedor::create(['nome' => 'Fornecedor para arquivar', 'fazenda_dona_id' => $c->fazendaDaDona])->id,
+        'din_fornecedor_reativar' => function (Cenario $c): int {
+            $fornecedor = Fornecedor::create(['nome' => 'Fornecedor para reativar', 'fazenda_dona_id' => $c->fazendaDaDona]);
+            $fornecedor->forceFill(['arquivado_em' => now()])->save();
+
+            return $fornecedor->id;
+        },
+        'din_fornecedor_excluir' => fn (Cenario $c): int => Fornecedor::create(['nome' => 'Fornecedor para excluir', 'fazenda_dona_id' => $c->fazendaDaDona])->id,
+        'din_forma_liquidar' => fn (Cenario $c): int => $formaAberta($c, 640.00, 640.00, 'Parcela para liquidar'),
+        'din_forma_editar' => fn (Cenario $c): int => $formaAberta($c, 910.00, 310.35, 'Parcela para editar'),
+        'din_compra_insumo' => function (Cenario $c): int {
+            app(CompraInsumoService::class)->registrar($c->donaId, $c->fazendaDaDona, $c->registro('fornecedor'), [
+                ['insumo_novo' => ['nome' => 'Ração para desfazer', 'unidade' => 'saco'], 'quantidade' => 12, 'valor_unitario' => 27.80],
+            ], '2026-09-12', 'elenco-compra-insumo-desfazer');
+
+            return (int) CompraInsumo::where('fazenda_id', $c->fazendaDaDona)->where('chave_idempotencia', 'elenco-compra-insumo-desfazer')->value('id');
+        },
+        'din_venda_corrigir' => fn (Cenario $c): int => app(VendaService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, [$animalLivre($c, 1300.00), $animalLivre($c, 1380.00)], 4480.00, '2026-09-22 09:00:00', 'elenco-venda-corrigir',
+        )['venda']->id,
+        'din_animal_venda' => fn (Cenario $c): int => $animalLivre($c, 1450.00),
+    ],
+    'a_preencher' => [],
+    'linhas' => [
+        $linha('POST', 'api/compras', null, fn (Cenario $c): array => [
+            'fornecedor_id' => $c->registro('fornecedor'),
+            'valores_por_animal' => [4100.00, 6300.00],
+            'data_compra' => '2026-10-02',
+            'chave_idempotencia' => $c->chave('compra'),
+        ], corpo: true),
+        $linha('POST', 'api/compras-insumo', null, fn (Cenario $c): array => [
+            'fornecedor_id' => $c->registro('fornecedor'),
+            'itens' => [['insumo_novo' => ['nome' => 'Vacina da rota', 'unidade' => 'dose'], 'quantidade' => 55, 'valor_unitario' => 6.35]],
+            'data_compra' => '2026-10-03',
+            'chave_idempotencia' => $c->chave('compra-insumo'),
+        ], corpo: true),
+        $linha('POST', 'api/compras-insumo/{compra}/desfazer', 'din_compra_insumo', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-compra-insumo'),
+        ]),
+        $linha('POST', 'api/formas-pagamento/{formaPagamento}/liquidar', 'din_forma_liquidar', fn (Cenario $c): array => []),
+        $linha('POST', 'api/fornecedores', null, fn (Cenario $c): array => [
+            'nome' => 'Fornecedor novo da rota', 'telefone' => '65999990001', 'chave_idempotencia' => $c->chave('fornecedor'),
+        ], corpo: false),
+        $linha('POST', 'api/fornecedores/{fornecedor}/arquivar', 'din_fornecedor_arquivar', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('arquivar'),
+        ]),
+        $linha('POST', 'api/fornecedores/{fornecedor}/excluir', 'din_fornecedor_excluir', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('excluir'),
+        ]),
+        $linha('POST', 'api/fornecedores/{fornecedor}/reativar', 'din_fornecedor_reativar', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('reativar'),
+        ]),
+        $linha('POST', 'api/patrimonio-inicial', null, fn (Cenario $c): array => [
+            'data_referencia' => '2026-10-04',
+            'grupos' => [['quantidade' => 3, 'sexo' => 'femea', 'categoria' => 'adulto', 'valor_por_cabeca' => '3150.00']],
+            'chave_idempotencia' => $c->chave('patrimonio'),
+        ], corpo: false),
+        $linha('POST', 'api/vendas', null, fn (Cenario $c): array => [
+            'animal_ids' => [$c->registro('din_animal_venda')],
+            'valor_bruto' => 2760.00,
+            'data_venda' => '2026-10-05 10:00:00',
+            'chave_idempotencia' => $c->chave('venda'),
+        ], corpo: true),
+        $linha('POST', 'api/vendas/{venda}/corrigir', 'din_venda_corrigir', fn (Cenario $c): array => [
+            // A correção só tira animais da venda: fica o primeiro dos dois.
+            'novos_animal_ids' => [(int) DB::table('venda_animal')->where('venda_id', $c->registro('din_venda_corrigir'))->orderBy('animal_id')->value('animal_id')],
+            'novo_valor_bruto' => 2915.50,
+            'chave_idempotencia' => $c->chave('corrigir'),
+        ]),
+        $linha('PUT', 'api/formas-pagamento/{formaPagamento}', 'din_forma_editar', fn (Cenario $c): array => [
+            'nome' => 'Parcela editada pela rota', 'valor' => 420.15, 'vencimento' => '2026-12-15',
+        ]),
+        $linha('PUT', 'api/fornecedores/{fornecedor}', 'din_fornecedor_editar', fn (Cenario $c): array => [
+            'nome' => 'Fornecedor editado pela rota', 'telefone' => '65999990002', 'chave_idempotencia' => $c->chave('editar'),
+        ]),
+    ],
+];
