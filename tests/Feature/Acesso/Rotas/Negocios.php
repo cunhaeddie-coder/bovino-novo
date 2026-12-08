@@ -150,7 +150,7 @@ return [
         ['metodo' => 'POST', 'caminho' => 'api/negociacoes/{negociacao}/confirmar-vendedor', 'fazenda' => 'corpo', 'tipo' => 'neg_confirmar_vendedor', 'pendente' => null, 'pedido' => fn (Cenario $c): array => []],
         ['metodo' => 'POST', 'caminho' => 'api/negociacoes/{negociacao}/confirmar-comprador', 'fazenda' => 'corpo', 'tipo' => 'neg_confirmar_comprador', 'pendente' => null, 'pedido' => fn (Cenario $c): array => []],
         [
-            'metodo' => 'POST', 'caminho' => 'api/gtas', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => 'VZ-B2e-1',
+            'metodo' => 'POST', 'caminho' => 'api/gtas', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null,
             'pedido' => fn (Cenario $c): array => [
                 'animal_ids' => [$animal($c->fazendaDaDona, 2200.00)],
                 'destino' => 'Frigorífico São Marcos',

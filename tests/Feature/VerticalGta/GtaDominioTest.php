@@ -5,10 +5,12 @@ namespace Tests\Feature\VerticalGta;
 use App\Models\Animal;
 use App\Models\EventoDominio;
 use App\Models\Fazenda;
+use App\Models\Gta;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\GtaService;
+use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -96,5 +98,71 @@ class GtaDominioTest extends TestCase
 
         $this->assertTrue($segundo['reenvio_detectado']);
         $this->assertSame($primeiro['gta']->id, $segundo['gta']->id);
+    }
+
+    private function animalDeOutraFazenda(): int
+    {
+        $outra = Fazenda::create(['nome' => 'Fazenda Vizinha'])->id;
+
+        return Animal::create(['fazenda_id' => $outra, 'lote_id' => null, 'custo_aquisicao' => 0, 'status' => 'ativo'])->id;
+    }
+
+    public function test_a_gta_aceita_so_animais_ativos_da_propria_fazenda_recusa_animal_de_fora(): void
+    {
+        $fora = $this->animalDeOutraFazenda();
+
+        try {
+            $this->gtas->registrar($this->jose, $this->fazenda, [$fora], 'Destino A', 1, 3100.00, '2026-02-01 08:00:00', 'gta-fora');
+            $this->fail('A GTA com animal de outra fazenda devia ser recusada.');
+        } catch (DomainException $e) {
+            $this->assertStringContainsString('animais não são ativos desta fazenda', $e->getMessage());
+        }
+
+        $this->assertSame(0, Gta::count());
+    }
+
+    public function test_a_gta_recusa_animal_da_fazenda_que_ja_saiu(): void
+    {
+        $animal = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 0, 'status' => 'vendido'])->id;
+
+        try {
+            $this->gtas->registrar($this->jose, $this->fazenda, [$animal], 'Destino B', 1, 4200.00, '2026-02-02 08:00:00', 'gta-saiu');
+            $this->fail('A GTA com animal que já saiu devia ser recusada.');
+        } catch (DomainException $e) {
+            $this->assertStringContainsString('animais não são ativos desta fazenda', $e->getMessage());
+        }
+
+        $this->assertSame(0, Gta::count());
+    }
+
+    public function test_a_gta_recusa_lista_com_um_animal_proprio_e_um_de_fora(): void
+    {
+        $proprio = $this->criarAnimais(1)[0];
+        $fora = $this->animalDeOutraFazenda();
+
+        try {
+            $this->gtas->registrar($this->jose, $this->fazenda, [$proprio, $fora], 'Destino C', 2, 5300.00, '2026-02-03 08:00:00', 'gta-mista');
+            $this->fail('A GTA com um animal de fora devia ser recusada inteira.');
+        } catch (DomainException $e) {
+            $this->assertStringContainsString('animais não são ativos desta fazenda', $e->getMessage());
+        }
+
+        $this->assertSame(0, Gta::count());
+    }
+
+    public function test_a_gta_recusa_animal_repetido_e_id_inexistente(): void
+    {
+        $proprio = $this->criarAnimais(1)[0];
+
+        foreach ([[$proprio, $proprio], [$proprio, 987654]] as $n => $lista) {
+            try {
+                $this->gtas->registrar($this->jose, $this->fazenda, $lista, 'Destino D', 2, 6400.00 + $n, '2026-02-04 08:00:00', 'gta-lista-'.$n);
+                $this->fail('A lista inválida devia ser recusada.');
+            } catch (DomainException $e) {
+                $this->assertNotSame('', $e->getMessage());
+            }
+        }
+
+        $this->assertSame(0, Gta::count());
     }
 }
