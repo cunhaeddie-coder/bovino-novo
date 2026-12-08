@@ -4,8 +4,6 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
-    paths-ignore:
-      - '**/*.md'
   workflow_dispatch:
     inputs:
       pr:
@@ -166,7 +164,12 @@ jobs:
             cp .github/revisao/instrucoes.md .revisao/instrucoes.md
             echo "Instruções lidas do próprio PR (a base ainda não tem o arquivo)."
           fi
+          # --restricted: as ferramentas de arquivo ficam presas à pasta do PR (o token de
+          # identidade, em runner.temp, fica fora), sem ferramentas que rodam comandos e sem
+          # as configurações que o PR traga (.claude/). --safe-mode: sem CLAUDE.md, ganchos,
+          # plugins nem servidores MCP do PR; o revisor ainda pode ler esses arquivos como texto.
           claude -p "$(cat .revisao/instrucoes.md)" \
+            --restricted --safe-mode --strict-mcp-config \
             --model "$MODELO" \
             --output-format json \
             --max-turns 40 \
@@ -180,7 +183,7 @@ jobs:
         if: env.TEM_SEGREDOS == 'true' && !cancelled() && steps.revisor.conclusion != 'skipped'
         run: |
           python3 - <<'PY'
-          import json, os
+          import json, os, re
 
           modelo = os.environ["MODELO"]
           try:
@@ -215,6 +218,14 @@ jobs:
                       veredito = "ACHADO GRAVE"
               if veredito == "AUSENTE":
                   corpo += "\n\n**A revisão não terminou com a linha de veredito; tratada como achado grave.**"
+
+          # Um JWT (três partes base64url, a primeira começando por eyJ) nunca vai para o
+          # comentário: um texto plantado no PR poderia pedir ao revisor que copiasse um token.
+          padrao_jwt = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
+          if padrao_jwt.search(corpo):
+              corpo = padrao_jwt.sub("[token removido]", corpo)
+              corpo += "\n\n**A resposta do revisor trazia algo com cara de token, que foi removido; tratada como achado grave.**"
+              veredito = "TOKEN NA RESPOSTA"
 
           rodape = "Revisão automática (R4) · modelo %s · %s turnos · custo US$ %s" % (modelo, turnos, custo)
           with open(".revisao/comentario.md", "w", encoding="utf-8") as f:
