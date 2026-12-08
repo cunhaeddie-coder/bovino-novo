@@ -1,0 +1,246 @@
+<?php
+
+namespace Tests\Feature\Acesso;
+
+use App\Models\Fazenda;
+use App\Models\Usuario;
+use App\Services\IntelligenciaMercadoService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Testing\TestResponse;
+use Laravel\Pennant\Feature;
+use Tests\Feature\Jornadas\Apoio\Efeitos;
+use Tests\Feature\Jornadas\Apoio\MontaElenco;
+use Tests\TestCase;
+
+/**
+ * O teste que percorre todas as rotas com login (DOP3, forma da DA12). Para cada rota com `auth:sanctum`:
+ *  - a pessoa de outra fazenda chama a rota com a fazenda da dona e recebe a recusa de acesso de hoje
+ *    ("Operação recusada: usuário … sem relação com a Fazenda …"), sem nenhum efeito no banco (`Efeitos::de`);
+ *  - se a rota recebe um registro, ela chama de novo com a fazenda dela e o registro da dona e recebe o
+ *    "não encontrado" do registro de outra fazenda, também sem efeito;
+ *  - a dona chama com o mesmo pedido e passa (2xx): prova que a recusa de cima foi de acesso, não de validação.
+ * Uma recusa de validação não conta: esconderia a falta da conferência.
+ *
+ * Rota nova sem linha faz o teste falhar (`test_toda_rota_com_login_tem_linha_ou_motivo`). As linhas ficam em
+ * `Rotas/*.php`, um arquivo por grupo (formato em `Rotas/Leituras.php`). Linha `pendente` (só o código do achado
+ * de vazamento) é pulada; a descrição fica no arquivo privado da pasta `bovino`, nunca no teste.
+ */
+class TodasAsRotasTest extends TestCase
+{
+    use MontaElenco, RefreshDatabase;
+
+    private const ARQUIVOS = ['Leituras', 'Dinheiro', 'Rebanho', 'Campo', 'Negocios'];
+
+    /** Com login, mas sem fazenda no pedido: cada uma com o motivo de ficar fora da tabela de acesso. */
+    private const FORA_DA_TABELA = [
+        'GET api/auth/eu' => 'conta: devolve só a própria sessão',
+        'POST api/auth/logout' => 'conta: encerra só a própria sessão',
+        'GET api/animais/racas' => 'catálogo de raças, igual para todos: não tem dado de fazenda',
+        'GET api/motoristas' => 'catálogo de motoristas aprovados da plataforma: não tem dado de fazenda',
+    ];
+
+    /** Sem login: cada uma com o motivo. Rota pública nova também precisa entrar aqui (e ser lida por alguém). */
+    private const PUBLICAS = [
+        'GET /' => 'página inicial da API',
+        'GET up' => 'verificação de saúde do servidor',
+        'GET sanctum/csrf-cookie' => 'abre o cookie de sessão antes do login',
+        'GET api/auth/csrf' => 'abre o cookie de sessão antes do login',
+        'POST api/auth/registrar' => 'cria a conta: ainda não há quem entrar',
+        'POST api/auth/login' => 'entrada na conta',
+        'GET storage/{path}' => 'arquivos públicos do disco local',
+        'PUT storage/{path}' => 'envio assinado para o disco local',
+    ];
+
+    // DOP3: a recusa ainda não é igual em todo lugar (isso é do item 4). Os dois passos aceitam só as frases de acesso de hoje,
+    // com as variações; mensagem de validação não entra.
+    private const ACESSO = '/^Operação recusada: usuário .*sem relação com (a|nenhuma das) Fazenda|sem relação com a Fazenda do usuário|não encontrad[oa]|não pertence/u';
+
+    private const NAO_ENCONTRADO = self::ACESSO;
+
+    private const EMAIL_DONA = 'dona@elenco-rotas.test';
+
+    private const EMAIL_FORASTEIRO = 'forasteiro@elenco-rotas.test';
+
+    /** @var array<string,string> o token de cada pessoa: o login do site fecha a sessão anterior e tem limite de tentativas */
+    private array $tokens = [];
+
+    private string $quem = self::EMAIL_DONA;
+
+    /** @return array{linhas: list<array<string,mixed>>, registros: array<string,\Closure>, a_preencher: list<string>} */
+    private function arquivosDeLinhas(): array
+    {
+        $linhas = [];
+        $registros = [];
+        $aPreencher = [];
+        foreach (self::ARQUIVOS as $arquivo) {
+            $grupo = require __DIR__."/Rotas/{$arquivo}.php";
+            foreach ($grupo['registros'] as $tipo => $construtor) {
+                $this->assertArrayNotHasKey($tipo, $registros, "tipo de registro '{$tipo}' declarado em dois arquivos de grupo");
+                $registros[$tipo] = $construtor;
+            }
+            foreach ($grupo['a_preencher'] ?? [] as $rota) {
+                $aPreencher[] = $rota;
+            }
+            foreach ($grupo['linhas'] as $linha) {
+                $linhas[] = $linha + ['arquivo' => $arquivo];
+            }
+        }
+
+        return ['linhas' => $linhas, 'registros' => $registros, 'a_preencher' => $aPreencher];
+    }
+
+    /** @return array{com_login: list<string>, publicas: list<string>} "METODO caminho", sem o HEAD */
+    private function rotasDoSistema(): array
+    {
+        $comLogin = [];
+        $publicas = [];
+        foreach (Route::getRoutes() as $rota) {
+            $guardada = in_array('auth:sanctum', $rota->gatherMiddleware(), true);
+            foreach (array_diff($rota->methods(), ['HEAD']) as $metodo) {
+                $chave = $metodo.' '.$rota->uri();
+                if ($guardada) {
+                    $comLogin[] = $chave;
+                } else {
+                    $publicas[] = $chave;
+                }
+            }
+        }
+        sort($comLogin);
+        sort($publicas);
+
+        return ['com_login' => $comLogin, 'publicas' => $publicas];
+    }
+
+    public function test_toda_rota_com_login_tem_linha_ou_motivo(): void
+    {
+        $rotas = $this->rotasDoSistema();
+        $dados = $this->arquivosDeLinhas();
+        $linhas = array_map(fn (array $l) => $l['metodo'].' '.$l['caminho'], $dados['linhas']);
+        $aPreencher = $dados['a_preencher'];
+
+        // Provisório até a OR-B2b a OR-B2e: rota que grava e ainda não tem linha fica em 'a_preencher' do grupo.
+        $this->assertSame([], array_values(array_intersect($aPreencher, $linhas)), "rota com linha ainda listada em 'a_preencher': tire da lista");
+        $this->assertSame(count($aPreencher), count(array_unique($aPreencher)), "rota repetida em 'a_preencher'");
+
+        $this->assertSame(count($linhas), count(array_unique($linhas)), 'a mesma rota tem duas linhas');
+
+        $semLinha = array_values(array_diff($rotas['com_login'], $linhas, $aPreencher, array_keys(self::FORA_DA_TABELA)));
+        $this->assertSame([], $semLinha, 'rota nova com login sem linha no teste de acesso (Rotas/*.php) nem motivo para ficar fora');
+
+        $linhaSemRota = array_values(array_diff([...$linhas, ...$aPreencher], $rotas['com_login']));
+        $this->assertSame([], $linhaSemRota, 'linha de rota que não existe mais');
+
+        $foraSemRota = array_values(array_diff(array_keys(self::FORA_DA_TABELA), $rotas['com_login']));
+        $this->assertSame([], $foraSemRota, 'rota listada como fora da tabela que não existe mais ou perdeu o login');
+
+        $publicasNovas = array_values(array_diff($rotas['publicas'], array_keys(self::PUBLICAS)));
+        $this->assertSame([], $publicasNovas, 'rota pública nova sem motivo na lista de públicas');
+        $this->assertSame([], array_values(array_diff(array_keys(self::PUBLICAS), $rotas['publicas'])), 'rota pública listada que não existe mais');
+    }
+
+    public function test_a_pessoa_de_outra_fazenda_e_recusada_em_toda_rota_e_a_dona_passa(): void
+    {
+        $dados = $this->arquivosDeLinhas();
+        $cenario = $this->montarCenario($dados['registros']);
+
+        $conferidas = 0;
+        $pendentes = [];
+        foreach ($dados['linhas'] as $linha) {
+            if ($linha['pendente'] !== null) {
+                $pendentes[] = $linha['pendente'];
+
+                continue;
+            }
+            $this->conferir($cenario, $linha);
+            $conferidas++;
+        }
+
+        // Sinal positivo: a tabela cobre cada rota com login (ou ela tem motivo para ficar fora), e o laço rodou de verdade.
+        $this->assertGreaterThan(0, $conferidas, 'nenhuma rota conferida');
+        $this->assertSame(
+            count($this->rotasDoSistema()['com_login']),
+            $conferidas + count($pendentes) + count($dados['a_preencher']) + count(self::FORA_DA_TABELA),
+            'conferidas + pendentes + a preencher + fora da tabela devem somar as rotas com login',
+        );
+    }
+
+    /** @param array<string,\Closure> $construtores */
+    private function montarCenario(array $construtores): Cenario
+    {
+        $this->elencoDoProdutor('Pessoa de Fora', self::EMAIL_FORASTEIRO, 'Fazenda de Fora', 'GO', '39053344705');
+        [$forasteiro, $fazendaDeFora] = [$this->donoId, $this->fazendaId];
+        $this->tokens[self::EMAIL_FORASTEIRO] = Usuario::findOrFail($this->donoId)->createToken('elenco')->plainTextToken;
+        $this->elencoDoProdutor('Dona do Elenco', self::EMAIL_DONA, 'Fazenda da Dona', 'MT', '52998224725');
+        $this->tokens[self::EMAIL_DONA] = Usuario::findOrFail($this->donoId)->createToken('elenco')->plainTextToken;
+
+        // A dona tem o plano que libera Inteligência de Mercado: sem ele a própria dona seria recusada (recusa de plano, não de acesso).
+        Feature::for(Fazenda::findOrFail($this->fazendaId))->activate(IntelligenciaMercadoService::FEATURE);
+
+        // O MontaElenco deixa o cookie da sessão e a origem do site nos pedidos seguintes; daqui em diante cada pedido vai só com o token da pessoa.
+        $this->defaultCookies = [];
+        $this->defaultHeaders = [];
+        $this->cookies = [];
+
+        return new Cenario($this->donoId, $this->fazendaId, $forasteiro, $fazendaDeFora, $construtores);
+    }
+
+    /** @param array<string,mixed> $linha */
+    private function conferir(Cenario $c, array $linha): void
+    {
+        $nome = $linha['metodo'].' '.$linha['caminho'].' ('.$linha['arquivo'].')';
+        $tipos = (array) ($linha['tipo'] ?? []);
+        $ids = array_map(fn (string $tipo) => $c->registro($tipo), $tipos);
+        $uri = '/'.$this->preencher($linha['caminho'], $ids);
+        $pedido = ($linha['pedido'])($c);
+
+        // 1) outra fazenda, com a fazenda da dona
+        $this->quem = self::EMAIL_FORASTEIRO;
+        $efeitos = Efeitos::de(fn () => $this->enviar($linha, $uri, $pedido, $c->fazendaDaDona));
+        $this->assertRecusa($efeitos->retorno, self::ACESSO, "{$nome}: a pessoa de outra fazenda, com a fazenda da dona");
+        $efeitos->nadaNovo("{$nome}: recusa de acesso");
+
+        // 2) outra fazenda, com a fazenda dela e o registro da dona
+        if ($ids !== []) {
+            $efeitos = Efeitos::de(fn () => $this->enviar($linha, $uri, $pedido, $c->fazendaDoForasteiro));
+            $this->assertRecusa($efeitos->retorno, self::NAO_ENCONTRADO, "{$nome}: registro da dona, com a fazenda de quem pede");
+            $efeitos->nadaNovo("{$nome}: registro de outra fazenda");
+        }
+
+        // 3) a dona, com o mesmo pedido, passa
+        $this->quem = self::EMAIL_DONA;
+        $resposta = $this->enviar($linha, $uri, $pedido, $c->fazendaDaDona);
+        $this->assertTrue($resposta->isSuccessful(), "{$nome}: a dona deveria passar com o mesmo pedido, veio {$resposta->getStatusCode()}: ".$resposta->getContent());
+    }
+
+    /** @param list<int> $ids */
+    private function preencher(string $caminho, array $ids): string
+    {
+        foreach ($ids as $id) {
+            $caminho = preg_replace('/\{[^}]+\}/', (string) $id, $caminho, 1);
+        }
+        $this->assertStringNotContainsString('{', $caminho, "{$caminho}: faltou o tipo de um registro na linha");
+
+        return $caminho;
+    }
+
+    /** @param array<string,mixed> $linha @param array<string,mixed> $pedido */
+    private function enviar(array $linha, string $uri, array $pedido, int $fazendaId): TestResponse
+    {
+        $dados = ['fazenda_id' => $fazendaId] + $pedido;
+        app('session.store')->flush();
+        app('auth')->forgetGuards();
+        $this->withToken($this->tokens[$this->quem]);
+        if ($linha['fazenda'] === 'query') {
+            return $this->json($linha['metodo'], $uri.'?'.http_build_query($dados));
+        }
+
+        return $this->json($linha['metodo'], $uri, $dados);
+    }
+
+    private function assertRecusa(TestResponse $resposta, string $padrao, string $passo): void
+    {
+        $this->assertSame(422, $resposta->getStatusCode(), "{$passo}: esperava a recusa 422, veio {$resposta->getStatusCode()}");
+        $this->assertMatchesRegularExpression($padrao, (string) $resposta->json('mensagem'), "{$passo}: a frase da recusa não é a de acesso de hoje");
+    }
+}
