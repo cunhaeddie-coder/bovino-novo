@@ -30,7 +30,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/conta', [MinhaContaController::class, 'show']);
     Route::put('/conta/nome', [MinhaContaController::class, 'nome']);
     Route::post('/conta/senha', [MinhaContaController::class, 'senha']);
-    Route::post('/conta/email', [MinhaContaController::class, 'email']);
+    Route::post('/conta/email', [MinhaContaController::class, 'email'])->middleware('throttle:trocar-email');
     Route::post('/conta/email/cancelar', [MinhaContaController::class, 'cancelarEmail']);
     Route::post('/conta/confirmacao', [MinhaContaController::class, 'confirmacao']);
     Route::post('/conta/sair-dos-outros-aparelhos', [MinhaContaController::class, 'sairDosOutrosAparelhos']);

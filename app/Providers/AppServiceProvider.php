@@ -80,6 +80,15 @@ class AppServiceProvider extends ServiceProvider
                 ], 429, $headers));
         });
 
+        // Trocar o e-mail (Minha conta): 5 pedidos por hora por conta, com ou sem sucesso. A resposta diz se o endereço
+        // já tem conta; sem limite, uma conta logada poderia perguntar isso sem fim (pedido do produtor, 09/12/2026).
+        RateLimiter::for('trocar-email', function (Request $request) {
+            return Limit::perHour(5)->by('trocar-email|'.($request->user()?->getAuthIdentifier() ?? $request->ip()))
+                ->response(fn (Request $request, array $headers) => response()->json([
+                    'mensagem' => 'Muitos pedidos de troca de e-mail. Espere 1 hora.',
+                ], 429, $headers));
+        });
+
         // Usar um link (confirmar o e-mail, senha nova; no item 5, consultar e aceitar convite): 20 por minuto por endereço.
         RateLimiter::for('usar-link', function (Request $request) {
             return Limit::perMinute(20)->by('usar-link|'.$request->ip())
