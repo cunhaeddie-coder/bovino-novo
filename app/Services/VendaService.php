@@ -34,6 +34,22 @@ class VendaService
     use DeclaraParcelas;
     use RegistraEventoDominio;
 
+    /**
+     * Um reenvio só vale quando a venda achada pela chave é a da operação que
+     * pediu: os mesmos animais e o mesmo valor. Senão, recusa sem efeito.
+     *
+     * @param  array<int, int>  $animalIds
+     */
+    public function garantirVendaDaOperacao(Venda $venda, array $animalIds, float $valorBruto): void
+    {
+        $idsDaVenda = $venda->animais()->pluck('animais.id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+        $idsPedidos = collect($animalIds)->map(fn ($id) => (int) $id)->sort()->values()->all();
+
+        if ($idsDaVenda !== $idsPedidos || round((float) $venda->valor_bruto, 2) !== round($valorBruto, 2)) {
+            throw new DomainException('A chave de reenvio já pertence a outra venda: nenhum efeito aplicado.');
+        }
+    }
+
     public function buscar(int $usuarioId, int $vendaId): ?Venda
     {
         $venda = Venda::find($vendaId);

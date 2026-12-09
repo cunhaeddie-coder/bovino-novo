@@ -5,6 +5,7 @@ namespace Tests\Feature\VerticalVenda;
 use App\Models\Animal;
 use App\Models\Lancamento;
 use App\Models\Venda;
+use App\Services\VendaService;
 use App\Support\HojeDaFazenda;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Feature\VerticalFormaPagamento\Concerns\PreparaTroca;
@@ -73,17 +74,16 @@ class CorrecaoVendaDaTrocaTest extends TestCase
 
     public function test_venda_direta_com_a_chave_de_parcela_paga_em_dinheiro_continua_corrigivel(): void
     {
-        [$fazenda, , $token] = $this->fazendaComDono('jose@x.com');
+        [$fazenda, $usuario, $token] = $this->fazendaComDono('jose@x.com');
         $p = $this->parcela($fazenda, 'a_pagar', 900, 'Parcela em dinheiro');
         $this->liquidar($token, $p->id, ['meio' => 'dinheiro'])->assertOk();
         $a1 = $this->animal($fazenda, 1000);
         $a2 = $this->animal($fazenda, 1500);
 
-        $criada = $this->como($token)->postJson('/api/vendas', [
-            'fazenda_id' => $fazenda, 'animal_ids' => [$a1->id, $a2->id], 'valor_bruto' => 5000,
-            'data_venda' => HojeDaFazenda::de($fazenda)->agora(), 'chave_idempotencia' => "forma-pagamento-{$p->id}:especie",
-        ])->assertCreated();
-        $vendaId = $criada->json('venda.id');
+        // A rota recusa essa chave desde a AU2/AU3; a venda é de antes, gravada direto pelo serviço.
+        $vendaId = app(VendaService::class)->registrar(
+            $usuario, $fazenda, [$a1->id, $a2->id], 5000, HojeDaFazenda::de($fazenda)->agora(), "forma-pagamento-{$p->id}:especie"
+        )['venda']->id;
 
         $this->corrigir($token, $vendaId, [$a1->id], 3200.00, 'corrige-3')->assertOk();
 
@@ -111,7 +111,7 @@ class CorrecaoVendaDaTrocaTest extends TestCase
 
     public function test_o_caso_20_nas_rotas_de_detalhe_e_lista_e_na_correcao(): void
     {
-        [$fazenda, , $token] = $this->fazendaComDono('jose@x.com');
+        [$fazenda, $usuario, $token] = $this->fazendaComDono('jose@x.com');
 
         // venda que nasceu de pagar com animal (vale mais que a parcela; diferença em dinheiro)
         $animal = $this->animal($fazenda, 1500);
@@ -123,10 +123,9 @@ class CorrecaoVendaDaTrocaTest extends TestCase
         $q = $this->parcela($fazenda, 'a_pagar', 900, 'Parcela da cerca');
         $this->liquidar($token, $q->id, ['meio' => 'dinheiro'])->assertOk();
         $a1 = $this->animal($fazenda, 1100);
-        $direta = $this->como($token)->postJson('/api/vendas', [
-            'fazenda_id' => $fazenda, 'animal_ids' => [$a1->id], 'valor_bruto' => 2208.90,
-            'data_venda' => HojeDaFazenda::de($fazenda)->agora(), 'chave_idempotencia' => "forma-pagamento-{$q->id}:especie",
-        ])->assertCreated()->json('venda.id');
+        $direta = app(VendaService::class)->registrar(
+            $usuario, $fazenda, [$a1->id], 2208.90, HojeDaFazenda::de($fazenda)->agora(), "forma-pagamento-{$q->id}:especie"
+        )['venda']->id;
 
         $r = $this->como($token)->getJson("/api/vendas/{$troca->id}?fazenda_id={$fazenda}")->assertOk();
         $r->assertJsonPath('venda.origem.canal', 'pagamento_em_animal');
