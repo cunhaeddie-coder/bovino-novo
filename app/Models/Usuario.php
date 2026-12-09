@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\Genero;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
@@ -17,7 +18,7 @@ class Usuario extends Authenticatable
 {
     use HasApiTokens;
 
-    protected $fillable = ['nome', 'email', 'celular', 'senha', 'eh_administrador'];
+    protected $fillable = ['nome', 'email', 'celular', 'senha', 'eh_administrador', 'genero'];
 
     protected $hidden = ['senha'];
 
@@ -52,8 +53,16 @@ class Usuario extends Authenticatable
                 throw new LogicException('Usuario com senha exige pelo menos um entre email e celular.');
             }
         };
+        // DA8c (Princípio 4b): o gênero é nulo, `masculino` ou `feminino`; outro valor não chega ao banco.
+        $genero = function (self $usuario) {
+            if ($usuario->genero !== null && ! in_array($usuario->genero, Genero::VALORES, true)) {
+                throw new LogicException('Gênero inválido: use masculino, feminino ou nulo.');
+            }
+        };
         static::creating($regra);
         static::updating($regra);
+        static::creating($genero);
+        static::updating($genero);
     }
 
     public function papeis(): HasMany

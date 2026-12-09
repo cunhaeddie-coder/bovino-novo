@@ -7,6 +7,7 @@ use App\Models\EventoConta;
 use App\Models\Fazenda;
 use App\Models\Papel;
 use App\Models\Usuario;
+use App\Support\Genero;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -85,6 +86,29 @@ class PedidoExclusaoTest extends TestCase
                 && str_contains($texto, 'Ana Ribeiro')
                 && str_contains($texto, 'Vendi a fazenda em outubro.');
         });
+    }
+
+    public function test_o_e_mail_traz_o_papel_pelo_genero_da_conta(): void
+    {
+        $outra = Fazenda::create(['nome' => 'Fazenda do Vale']);
+        Papel::create(['usuario_id' => $this->ana->id, 'fazenda_id' => $outra->id, 'papel' => 'gerente']);
+        Papel::create(['usuario_id' => $this->bia->id, 'fazenda_id' => $this->fazenda->id, 'papel' => 'dono']);
+
+        // Conta feminina.
+        $this->ana->forceFill(['genero' => 'feminino'])->save();
+        $this->pedir(['motivo' => 'Pedido da conta feminina.'])->assertSuccessful();
+        $dona = mb_strtolower(Genero::papel('dono', 'feminino'));
+        Mail::assertSent(PedidoDeExclusao::class, fn (PedidoDeExclusao $mail) => str_contains($mail->render(), "Fazenda Boa Esperança ({$dona})")
+            && str_contains($mail->render(), 'Fazenda do Vale ('.mb_strtolower(Genero::papel('gerente', 'feminino')).')'));
+
+        // Conta sem gênero.
+        $this->app['auth']->forgetGuards();
+        Sanctum::actingAs($this->bia, ['*']);
+        $this->pedir(['motivo' => 'Pedido da conta sem gênero.'])->assertSuccessful();
+        $semGenero = mb_strtolower(Genero::papel('dono', null));
+        Mail::assertSent(PedidoDeExclusao::class, fn (PedidoDeExclusao $mail) => str_contains($mail->render(), "Fazenda Boa Esperança ({$semGenero})")
+            && str_contains($mail->render(), 'Pedido da conta sem gênero.'));
+        $this->assertNotSame($dona, $semGenero, 'o teste só vale se os dois nomes diferem');
     }
 
     public function test_o_segundo_pedido_em_24_horas_devolve_o_mesmo_sem_duplicar(): void

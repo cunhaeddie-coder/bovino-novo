@@ -43,7 +43,7 @@ class ContagemAtomicaTest extends TestCase
     private function criarConta(string $email)
     {
         return $this->withHeader('Origin', 'https://homolog.bovino.agr.br')
-            ->postJson('/api/auth/registrar', ['nome' => 'Fulano', 'email' => $email, 'senha' => 'Capim-Santo-47', 'senha_confirmacao' => 'Capim-Santo-47', 'termos_versao' => config('bovino.termos.versao')]);
+            ->postJson('/api/auth/registrar', ['nome' => 'Fulano', 'genero' => 'masculino', 'email' => $email, 'senha' => 'Capim-Santo-47', 'senha_confirmacao' => 'Capim-Santo-47', 'termos_versao' => config('bovino.termos.versao')]);
     }
 
     public function test_soma_alheia_na_abertura_da_janela_nao_se_perde(): void

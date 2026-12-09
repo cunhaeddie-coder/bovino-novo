@@ -26,7 +26,7 @@ class AutenticacaoHttpTest extends TestCase
         Mail::fake();
 
         $resposta = $this->postJson('/api/auth/registrar', [
-            'nome' => 'José', 'email' => 'jose@fazenda.com', 'senha' => 'Capim-Santo-47', 'senha_confirmacao' => 'Capim-Santo-47',
+            'nome' => 'José', 'genero' => 'masculino', 'email' => 'jose@fazenda.com', 'senha' => 'Capim-Santo-47', 'senha_confirmacao' => 'Capim-Santo-47',
             'termos_versao' => config('bovino.termos.versao'),
         ]);
 

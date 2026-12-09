@@ -40,6 +40,7 @@ class TodasAsRotasTest extends TestCase
         'POST api/auth/logout' => 'conta: encerra só a própria sessão',
         'GET api/conta' => 'conta: lê só a própria conta; um `usuario_id` no corpo é ignorado (MinhaContaTest)',
         'PUT api/conta/nome' => 'conta: troca só o próprio nome; um `usuario_id` no corpo é ignorado (MinhaContaTest)',
+        'PUT api/conta/genero' => 'conta: troca só o próprio gênero; um `usuario_id` no corpo é ignorado (GeneroTest)',
         'POST api/conta/senha' => 'conta: troca só a própria senha, pedindo a atual; um `usuario_id` no corpo é ignorado (MinhaContaTest)',
         'POST api/conta/email' => 'conta: pede a troca do próprio e-mail, pedindo a senha atual (TrocaDeEmailTest)',
         'POST api/conta/email/cancelar' => 'conta: cancela só a própria troca de e-mail pendente (TrocaDeEmailTest)',

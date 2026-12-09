@@ -5,7 +5,8 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 // Etapa 3 / DA2 (07/12/2026), migração 3 — termos, pedido de exclusão e quem criou a fazenda.
-// Só acrescenta: duas tabelas novas e duas colunas anuláveis em fazendas.
+// Só acrescenta: duas tabelas novas, duas colunas anuláveis em fazendas e, pela DA8c (09/12/2026), `usuarios.genero`
+// (nulo = conta que ainda não escolheu). A migração ainda não rodou em banco que guarde estado, por isso a coluna vem aqui.
 return new class extends Migration
 {
     public function up(): void
@@ -39,10 +40,18 @@ return new class extends Migration
 
             $table->unique(['criada_por_id', 'chave_idempotencia']);
         });
+
+        Schema::table('usuarios', function (Blueprint $table) {
+            $table->string('genero', 10)->nullable();
+        });
     }
 
     public function down(): void
     {
+        Schema::table('usuarios', function (Blueprint $table) {
+            $table->dropColumn('genero');
+        });
+
         Schema::dropIfExists('pedidos_exclusao');
         Schema::dropIfExists('aceites_termos');
 

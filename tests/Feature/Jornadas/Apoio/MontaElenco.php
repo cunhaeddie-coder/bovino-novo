@@ -37,13 +37,13 @@ trait MontaElenco
      * O produtor nasce pelo caminho de uso: se cadastra (a conta aceita os termos, DA9), abre o link do e-mail
      * (lido pelo Mail::fake), entra pelo login do site e cria a fazenda com o CPF pela rota (DA10).
      */
-    protected function elencoDoProdutor(string $nome, string $email, string $fazenda, string $estado, string $documentoDoTitular): void
+    protected function elencoDoProdutor(string $nome, string $email, string $fazenda, string $estado, string $documentoDoTitular, string $genero = 'feminino'): void
     {
         $this->prepararSite();
         Mail::fake();
 
         $this->chamar('POST', '/api/auth/registrar', [
-            'nome' => $nome, 'email' => $email, 'senha' => self::SENHA, 'senha_confirmacao' => self::SENHA,
+            'nome' => $nome, 'genero' => $genero, 'email' => $email, 'senha' => self::SENHA, 'senha_confirmacao' => self::SENHA,
             'termos_versao' => config('bovino.termos.versao'),
         ])->assertStatus(202);
 

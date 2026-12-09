@@ -39,6 +39,7 @@ class CadastroTest extends TestCase
     {
         $corpo = array_merge([
             'nome' => 'Dora Nogueira',
+            'genero' => 'feminino',
             'email' => 'dora.nogueira@exemplo.test',
             'senha' => self::SENHA,
             'senha_confirmacao' => self::SENHA,
@@ -69,7 +70,7 @@ class CadastroTest extends TestCase
     {
         $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.9'])->withHeader('User-Agent', 'Navegador-da-Elisa/1.0')
             ->postJson('/api/auth/registrar', [
-                'nome' => 'Elisa Prado', 'email' => 'elisa.prado@exemplo.test', 'senha' => self::SENHA,
+                'nome' => 'Elisa Prado', 'genero' => 'feminino', 'email' => 'elisa.prado@exemplo.test', 'senha' => self::SENHA,
                 'senha_confirmacao' => self::SENHA, 'termos_versao' => $this->versao,
             ])->assertStatus(202);
 
@@ -140,6 +141,63 @@ class CadastroTest extends TestCase
         Mail::assertSent(JaTemConta::class, fn (JaTemConta $m) => $m->hasTo('hugo.maia@exemplo.test'));
         Mail::assertSent(JaTemConta::class, fn (JaTemConta $m) => $m->hasTo('iara.rocha@exemplo.test'));
         Mail::assertNotSent(ConfirmeSeuEmail::class);
+    }
+
+    public function test_sem_genero_ou_com_outro_valor_recusa_no_campo_e_nada_nasce(): void
+    {
+        $semGenero = [
+            'nome' => 'Raul Pinto', 'email' => 'raul.pinto@exemplo.test', 'senha' => self::SENHA,
+            'senha_confirmacao' => self::SENHA, 'termos_versao' => $this->versao,
+        ];
+
+        $this->postJson('/api/auth/registrar', $semGenero)->assertStatus(422)
+            ->assertJsonValidationErrors('genero')->assertJsonPath('errors.genero.0', 'Escolha o gênero.');
+
+        foreach (['outro', '', 'Masculino', 'FEMININO'] as $valor) {
+            cache()->flush();
+            $this->cadastrar(['email' => 'raul.pinto@exemplo.test', 'genero' => $valor])->assertStatus(422)
+                ->assertJsonPath('errors.genero.0', 'Escolha o gênero.');
+        }
+
+        $this->assertSame(0, Usuario::count());
+        $this->assertSame(0, AceiteTermos::count());
+        Mail::assertNothingOutgoing();
+    }
+
+    public function test_o_genero_e_validado_antes_de_olhar_se_o_e_mail_tem_conta(): void
+    {
+        $this->pessoa('Sandra Melo', 'sandra.melo@exemplo.test', 'senha-da-sandra-4');
+
+        $this->cadastrar(['email' => 'sandra.melo@exemplo.test', 'genero' => 'outro'])->assertStatus(422)
+            ->assertJsonPath('errors.genero.0', 'Escolha o gênero.');
+        Mail::assertNothingOutgoing();
+    }
+
+    public function test_masculino_e_feminino_criam_a_conta_com_o_valor(): void
+    {
+        $this->cadastrar(['email' => 'tadeu.cunha@exemplo.test', 'genero' => 'masculino'])->assertStatus(202);
+        $this->cadastrar(['email' => 'ursula.gomes@exemplo.test', 'genero' => 'feminino'])->assertStatus(202);
+
+        $this->assertSame('masculino', Usuario::where('email', 'tadeu.cunha@exemplo.test')->sole()->genero);
+        $this->assertSame('feminino', Usuario::where('email', 'ursula.gomes@exemplo.test')->sole()->genero);
+    }
+
+    public function test_e_mail_que_ja_tem_conta_ignora_o_genero_mandado_e_responde_igual(): void
+    {
+        $vera = $this->pessoa('Vera Lopes', 'vera.lopes@exemplo.test', 'senha-da-vera-2');
+        $vera->forceFill(['genero' => 'feminino'])->save();
+        $wilson = $this->pessoa('Wilson Reis', 'wilson.reis@exemplo.test', 'senha-do-wilson-7', confirmado: false);
+        $xavier = $this->pessoa('Xavier Dantas', 'xavier.dantas@exemplo.test', 'senha-do-xavier-3');
+
+        $respostas = [str_replace('novo.genero@exemplo.test', '<email>', $this->cadastrar(['email' => 'novo.genero@exemplo.test', 'genero' => 'masculino'])->assertStatus(202)->getContent())];
+        foreach ([[$vera, 'masculino', 'feminino'], [$wilson, 'feminino', null], [$xavier, 'masculino', null]] as [$conta, $mandado, $antes]) {
+            $resposta = $this->cadastrar(['email' => $conta->email, 'genero' => $mandado])->assertStatus(202);
+            $respostas[] = str_replace($conta->email, '<email>', $resposta->getContent());
+            $this->assertSame($antes, $conta->fresh()->genero, "{$conta->email}: o gênero da conta não muda");
+        }
+
+        $this->assertCount(1, array_unique($respostas));
+        Mail::assertSent(JaTemConta::class, 3);
     }
 
     public function test_o_e_mail_e_gravado_em_minusculas_e_a_conta_existente_e_achada_em_qualquer_caixa(): void

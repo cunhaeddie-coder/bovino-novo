@@ -38,6 +38,8 @@ Route::middleware('auth:sanctum')->group(function () {
     // A "senha atual errada" conta no serviço (DA5b), fora da transação, e não num `throttle`.
     Route::get('/conta', [MinhaContaController::class, 'show']);
     Route::put('/conta/nome', [MinhaContaController::class, 'nome']);
+    // DA8c: o gênero da própria conta (o papel e as frases do site seguem ele).
+    Route::put('/conta/genero', [MinhaContaController::class, 'genero']);
     Route::post('/conta/senha', [MinhaContaController::class, 'senha']);
     Route::post('/conta/email', [MinhaContaController::class, 'email'])->middleware('throttle:trocar-email');
     Route::post('/conta/email/cancelar', [MinhaContaController::class, 'cancelarEmail']);

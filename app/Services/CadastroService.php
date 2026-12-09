@@ -18,6 +18,7 @@ use Throwable;
  * aceite dos termos e os eventos `conta_criada` e `termos_aceitos` e manda o link; e-mail que já tem conta não cria
  * nada e recebe `JaTemConta`. Não abre sessão. A UNIQUE do e-mail segura dois cadastros ao mesmo tempo: o segundo
  * segue o caminho de "já tem conta". Os campos já chegam validados (o controller) e o e-mail em minúsculas.
+ * O gênero (DA8c) só vale para a conta nova; no caminho "já tem conta", o mandado é ignorado.
  */
 class CadastroService
 {
@@ -27,19 +28,19 @@ class CadastroService
         private readonly TermosService $termos,
     ) {}
 
-    public function cadastrar(string $nome, string $email, string $senha): void
+    public function cadastrar(string $nome, string $genero, string $email, string $senha): void
     {
         // Todo o trabalho sai depois da resposta (como o "Esqueci minha senha"): o tempo de resposta não diz se o e-mail tem conta (P1).
-        defer(function () use ($nome, $email, $senha) {
+        defer(function () use ($nome, $genero, $email, $senha) {
             try {
-                $this->processar($nome, $email, $senha);
+                $this->processar($nome, $genero, $email, $senha);
             } catch (Throwable $erro) {
                 Log::warning('Falha no cadastro: '.$erro->getMessage());
             }
         });
     }
 
-    private function processar(string $nome, string $email, string $senha): void
+    private function processar(string $nome, string $genero, string $email, string $senha): void
     {
         $hash = Hash::make($senha);
 
@@ -48,8 +49,8 @@ class CadastroService
 
         if ($conta === null) {
             try {
-                [$conta, $token] = DB::transaction(function () use ($nome, $email, $hash) {
-                    $nova = Usuario::create(['nome' => trim($nome), 'email' => $email, 'senha' => $hash, 'eh_administrador' => false]);
+                [$conta, $token] = DB::transaction(function () use ($nome, $genero, $email, $hash) {
+                    $nova = Usuario::create(['nome' => trim($nome), 'genero' => $genero, 'email' => $email, 'senha' => $hash, 'eh_administrador' => false]);
                     $this->historico->registrar($nova, $nova, 'conta_criada');
                     $this->termos->gravarAceite($nova);
 

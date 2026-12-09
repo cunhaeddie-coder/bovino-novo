@@ -98,6 +98,26 @@ class TermosTest extends TestCase
         }
     }
 
+    public function test_a_politica_traz_a_linha_do_genero_e_nenhum_bloco_diz_dono(): void
+    {
+        $resposta = $this->getJson('/api/termos')->assertOk();
+
+        $blocos = collect($resposta->json('privacidade.blocos'))->pluck('texto');
+        $this->assertTrue(
+            $blocos->contains('o seu gênero (masculino ou feminino), para escrever as frases do sistema no masculino ou no feminino;'),
+            'a política traz a linha do gênero da DA8c',
+        );
+
+        foreach (['termos', 'privacidade'] as $texto) {
+            foreach ($resposta->json("{$texto}.blocos") as $bloco) {
+                $this->assertDoesNotMatchRegularExpression('/donos?/iu', $bloco['texto'], "o texto de {$texto} não diz mais \"dono\": {$bloco['texto']}");
+            }
+        }
+
+        $termos = collect($resposta->json('termos.blocos'))->pluck('texto');
+        $this->assertTrue($termos->contains(fn (string $t) => str_contains($t, 'O produtor pode convidar outras pessoas para a equipe, como produtor ou como gerente.')));
+    }
+
     public function test_o_endereco_do_suporte_entra_no_lugar_da_marca(): void
     {
         config(['bovino.email.suporte' => 'ajuda@bovino.test']);

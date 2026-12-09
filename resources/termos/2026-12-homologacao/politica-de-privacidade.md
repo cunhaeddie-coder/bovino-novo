@@ -10,9 +10,10 @@ Quem trata os seus dados no Bovino é a Cunha Engenharia Digital, que faz e mant
 
 Guardamos só o que o sistema precisa para funcionar e para proteger a sua conta:
 - o seu nome e o seu e-mail, para identificar você, deixar você entrar e escrever a você sobre a sua conta;
+- o seu gênero (masculino ou feminino), para escrever as frases do sistema no masculino ou no feminino;
 - o seu celular, só se você informar, para o contato que você pedir;
 - a sua senha, que fica guardada de um jeito que ninguém consegue ler, nem a nossa equipe;
-- o CPF ou o CNPJ do titular da fazenda, que o dono informa ao criar a fazenda, para saber de quem ela é e evitar o mesmo documento em contas diferentes;
+- o CPF ou o CNPJ do titular da fazenda, que o produtor informa ao criar a fazenda, para saber de quem ela é e evitar o mesmo documento em contas diferentes;
 - o que você registra da fazenda, como animais, compras, vendas e demais lançamentos, para você usar o sistema;
 - o endereço de internet (IP) e o navegador de cada aparelho em que você entra, para a lista de aparelhos da Minha conta e para a segurança;
 - o endereço de internet e o navegador de cada aceite dos termos, para provar o que foi aceito, por quem e quando;
@@ -36,7 +37,7 @@ Essas empresas só podem usar os dados para prestar esse serviço.
 
 Nenhum dado seu é enviado a outra empresa ou pessoa, como um frigorífico, um parceiro ou outro sistema, sem a sua autorização clara. A autorização é dada por você, para uma finalidade e um destinatário definidos, e fica registrada. Não existe autorização escondida nem marcada de antemão.
 
-As pessoas da equipe da fazenda veem os dados da fazenda de acordo com o papel que o dono deu a elas. Isso não é compartilhar com terceiro.
+As pessoas da equipe da fazenda veem os dados da fazenda de acordo com o papel que o produtor deu a elas. Isso não é compartilhar com terceiro.
 
 ## Por quanto tempo guardamos e a exclusão
 

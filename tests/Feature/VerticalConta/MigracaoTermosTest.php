@@ -89,6 +89,29 @@ class MigracaoTermosTest extends TestCase
         $this->assertNotNull($this->indice('fazendas', 'fazendas_criada_por_id_chave_idempotencia_unique'));
     }
 
+    public function test_usuarios_genero_sobe_nula_para_a_conta_de_antes_desce_sem_perder_a_conta_e_sobe_de_novo(): void
+    {
+        $migracao = $this->migracao();
+        $ana = $this->usuario();
+
+        $this->assertTrue(Schema::hasColumn('usuarios', 'genero'));
+        $this->assertNull(DB::table('usuarios')->where('id', $ana->id)->value('genero'));
+        $this->assertNull($this->indice('usuarios', 'usuarios_genero_index'), 'a coluna não tem índice');
+
+        $ana->forceFill(['genero' => 'feminino'])->save();
+        $this->assertSame('feminino', DB::table('usuarios')->where('id', $ana->id)->value('genero'));
+
+        $migracao->down();
+        $this->assertFalse(Schema::hasColumn('usuarios', 'genero'));
+        $this->assertSame('Ana', DB::table('usuarios')->where('id', $ana->id)->value('nome'));
+        $this->assertSame('ana@exemplo.com', DB::table('usuarios')->where('id', $ana->id)->value('email'));
+
+        $migracao->up();
+        $this->assertTrue(Schema::hasColumn('usuarios', 'genero'));
+        $this->assertNull(DB::table('usuarios')->where('id', $ana->id)->value('genero'), 'o gênero escolhido se perde ao descer');
+        $this->assertSame('Ana', DB::table('usuarios')->where('id', $ana->id)->value('nome'));
+    }
+
     public function test_banco_recusa_o_mesmo_aceite_da_mesma_versao(): void
     {
         $usuario = $this->usuario();

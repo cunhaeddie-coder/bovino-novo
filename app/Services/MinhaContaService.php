@@ -13,6 +13,7 @@ use App\Models\Usuario;
 use App\Rules\SenhaNova;
 use App\Support\Aparelho;
 use App\Support\EnderecoDeEmail;
+use App\Support\Genero;
 use App\Support\HorarioDaFazenda;
 use App\Support\LinkDoSite;
 use DomainException;
@@ -47,6 +48,7 @@ class MinhaContaService
             'usuario' => [
                 'id' => $conta->id,
                 'nome' => $conta->nome,
+                'genero' => $conta->genero,
                 'email' => $conta->email,
                 'email_confirmado' => $conta->email_confirmado_em !== null,
             ],
@@ -84,6 +86,26 @@ class MinhaContaService
             $antes = $conta->nome;
             $conta->forceFill(['nome' => $nome])->save();
             $this->historico->registrar($conta, $conta, 'nome_trocado', ['antes' => $antes, 'depois' => $nome]);
+        });
+
+        return $conta;
+    }
+
+    /** DA8c: o gênero da própria conta. O mesmo valor de antes não grava nada. */
+    public function trocarGenero(Usuario $conta, ?string $genero): Usuario
+    {
+        if ($genero === null || ! in_array($genero, Genero::VALORES, true)) {
+            throw new DomainException('Escolha o gênero.');
+        }
+
+        if ($genero === $conta->genero) {
+            return $conta;
+        }
+
+        DB::transaction(function () use ($conta, $genero) {
+            $antes = $conta->genero;
+            $conta->forceFill(['genero' => $genero])->save();
+            $this->historico->registrar($conta, $conta, 'genero_trocado', ['antes' => $antes, 'depois' => $genero]);
         });
 
         return $conta;
@@ -186,7 +208,7 @@ class MinhaContaService
         if ($novo) {
             $fazendas = $conta->papeis()->with('fazenda')->orderBy('id')->get()
                 ->filter(fn ($papel) => $papel->fazenda !== null)
-                ->map(fn ($papel) => $papel->fazenda->nome.' ('.$papel->papel.')')->values()->all();
+                ->map(fn ($papel) => $papel->fazenda->nome.' ('.mb_strtolower(Genero::papel($papel->papel, $conta->genero)).')')->values()->all();
             $this->enviar(config('bovino.email.suporte') ?: null, new PedidoDeExclusao($conta, $pedido, $fazendas));
         }
 
@@ -260,6 +282,7 @@ class MinhaContaService
             'email_confirmado' => 'E-mail confirmado',
             'termos_aceitos' => 'Termos aceitos (versão '.($dados['versao'] ?? '').')',
             'nome_trocado' => 'Nome trocado de '.($dados['antes'] ?? '').' para '.($dados['depois'] ?? ''),
+            'genero_trocado' => 'Gênero trocado para '.Genero::rotulo($dados['depois'] ?? null),
             'senha_trocada' => 'Senha trocada',
             'senha_redefinida' => 'Senha nova criada pelo "Esqueci minha senha"',
             'senha_redefinida_pela_agencia' => 'Senha redefinida pela equipe Bovino',

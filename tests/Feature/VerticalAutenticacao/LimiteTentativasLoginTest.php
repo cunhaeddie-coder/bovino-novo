@@ -100,7 +100,7 @@ class LimiteTentativasLoginTest extends TestCase
     private function cadastrar(string $email, string $ip)
     {
         return $this->withServerVariables(['REMOTE_ADDR' => $ip])->postJson('/api/auth/registrar', [
-            'nome' => 'Ana', 'email' => $email, 'senha' => 'Capim-Santo-47', 'senha_confirmacao' => 'Capim-Santo-47',
+            'nome' => 'Ana', 'genero' => 'feminino', 'email' => $email, 'senha' => 'Capim-Santo-47', 'senha_confirmacao' => 'Capim-Santo-47',
             'termos_versao' => config('bovino.termos.versao'),
         ]);
     }

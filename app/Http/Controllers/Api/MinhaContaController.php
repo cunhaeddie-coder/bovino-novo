@@ -33,6 +33,14 @@ class MinhaContaController extends Controller
         return response()->json(['usuario' => ['id' => $conta->id, 'nome' => $conta->nome]]);
     }
 
+    public function genero(Request $request): JsonResponse
+    {
+        $genero = $request->input('genero');
+        $conta = $this->conta->trocarGenero($request->user(), is_string($genero) ? $genero : null);
+
+        return response()->json(['usuario' => ['id' => $conta->id, 'genero' => $conta->genero]]);
+    }
+
     public function senha(Request $request): JsonResponse
     {
         $emailEnviado = $this->conta->trocarSenha(

@@ -30,13 +30,13 @@ Quem faz algo na conta responde por isso. Se achar que alguém descobriu a sua s
 
 ## A fazenda, os papéis e o convite
 
-Quem cria a fazenda passa a ser o dono dela. O dono pode convidar outras pessoas para a equipe, como dono ou como gerente. Cada papel enxerga e faz o que o sistema permite para ele.
+Quem cria a fazenda passa a ser o produtor dela. O produtor pode convidar outras pessoas para a equipe, como produtor ou como gerente. Cada papel enxerga e faz o que o sistema permite para ele.
 
 Quem convida responde pelo convite. Convide só quem você conhece, pelo e-mail certo, e tire da equipe quem não deve mais ter acesso. O convite é para um e-mail só, e vale por tempo limitado.
 
-Ao criar a fazenda, o dono informa o CPF ou o CNPJ de quem é o titular dela. Informe só um documento que você pode usar. Se o documento já estiver ligado a outra conta, o sistema não o aceita e você pode falar com o suporte.
+Ao criar a fazenda, o produtor informa o CPF ou o CNPJ de quem é o titular dela. Informe só um documento que você pode usar. Se o documento já estiver ligado a outra conta, o sistema não o aceita e você pode falar com o suporte.
 
-A Carteira do titular é vista só pelo dono da fazenda.
+A Carteira do titular é vista só pelo produtor da fazenda.
 
 ## Os dados da fazenda
 
