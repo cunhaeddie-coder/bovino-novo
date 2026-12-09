@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\SessaoComPrazoAbsoluto;
 use App\Services\AuthService;
+use App\Services\TermosService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
@@ -14,21 +15,7 @@ use Illuminate\Support\Facades\Auth;
  */
 class AuthController extends Controller
 {
-    public function __construct(private readonly AuthService $auth) {}
-
-    public function registrar(Request $request)
-    {
-        $dados = $request->validate([
-            'nome' => ['required', 'string'],
-            'email' => ['nullable', 'string'],
-            'celular' => ['nullable', 'string'],
-            'senha' => ['required', 'string'],
-        ]);
-
-        $usuario = $this->auth->registrar($dados['nome'], $dados['email'] ?? null, $dados['celular'] ?? null, $dados['senha']);
-
-        return response()->json(['usuario' => $usuario], 201);
-    }
+    public function __construct(private readonly AuthService $auth, private readonly TermosService $termos) {}
 
     public function login(Request $request)
     {
@@ -73,6 +60,10 @@ class AuthController extends Controller
 
     public function eu(Request $request)
     {
-        return response()->json(['usuario' => $request->user()->load('papeis.fazenda')]);
+        return response()->json([
+            'usuario' => $request->user()->load('papeis.fazenda'),
+            // DA8: o site manda a pessoa para o aceite quando a versão atual ainda não foi aceita.
+            'termos_pendentes' => $this->termos->pendente($request->user()),
+        ]);
     }
 }

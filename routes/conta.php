@@ -1,8 +1,10 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\CadastroController;
 use App\Http\Controllers\Api\MinhaContaController;
 use App\Http\Controllers\Api\RecuperacaoController;
+use App\Http\Controllers\Api\TermosController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -12,8 +14,12 @@ use Illuminate\Support\Facades\Route;
 
 // SCHEMA-CONTRATO-AUTENTICACAO.md §5 — primeira rota HTTP real do projeto.
 Route::get('/auth/csrf', [AuthController::class, 'csrf']);
-Route::post('/auth/registrar', [AuthController::class, 'registrar'])->middleware(['throttle:criar-conta']);
+// DA9: o cadastro não abre sessão (a conta nova não entra sozinha); como as outras rotas sem login, mantém a sessão anônima e o CSRF.
+Route::post('/auth/registrar', [CadastroController::class, 'registrar'])->middleware('throttle:criar-conta');
 Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:entrar');
+
+// DA8 (item 3): o texto dos termos se lê sem login (a tela de cadastro o mostra antes de existir conta).
+Route::get('/termos', [TermosController::class, 'show']);
 
 // DA7 (item 2): confirmar o e-mail e recuperar a senha. Nenhuma abre sessão.
 Route::post('/auth/confirmar-email', [RecuperacaoController::class, 'confirmarEmail'])->middleware('throttle:usar-link');
@@ -25,6 +31,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/auth/logout', [AuthController::class, 'logout']);
     Route::get('/auth/eu', [AuthController::class, 'eu']);
 
+    // DA8 (item 3): aceitar a versão dos termos. Livre do porteiro dos termos, como todo este grupo.
+    Route::post('/termos/aceitar', [TermosController::class, 'aceitar']);
+
     // DA6 (item 2): Minha conta. Todas sobre a própria conta; nenhuma recebe id de pessoa.
     // A "senha atual errada" conta no serviço (DA5b), fora da transação, e não num `throttle`.
     Route::get('/conta', [MinhaContaController::class, 'show']);
@@ -33,5 +42,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/conta/email', [MinhaContaController::class, 'email'])->middleware('throttle:trocar-email');
     Route::post('/conta/email/cancelar', [MinhaContaController::class, 'cancelarEmail']);
     Route::post('/conta/confirmacao', [MinhaContaController::class, 'confirmacao']);
+    // DA6 (item 3): pedido de exclusão dos dados; nada se apaga, a agência responde pelo e-mail.
+    Route::post('/conta/pedido-exclusao', [MinhaContaController::class, 'pedidoExclusao']);
     Route::post('/conta/sair-dos-outros-aparelhos', [MinhaContaController::class, 'sairDosOutrosAparelhos']);
 });

@@ -100,7 +100,8 @@ class LimiteTentativasLoginTest extends TestCase
     private function cadastrar(string $email, string $ip)
     {
         return $this->withServerVariables(['REMOTE_ADDR' => $ip])->postJson('/api/auth/registrar', [
-            'nome' => 'Ana', 'email' => $email, 'senha' => 'senha123',
+            'nome' => 'Ana', 'email' => $email, 'senha' => 'Capim-Santo-47', 'senha_confirmacao' => 'Capim-Santo-47',
+            'termos_versao' => config('bovino.termos.versao'),
         ]);
     }
 
@@ -108,11 +109,11 @@ class LimiteTentativasLoginTest extends TestCase
     public function test_sexta_conta_na_mesma_hora_pelo_mesmo_endereco_recebe_429(): void
     {
         for ($i = 1; $i <= 5; $i++) {
-            $this->cadastrar("nova{$i}@fazenda.com", '198.51.100.7')->assertStatus(201);
+            $this->cadastrar("nova{$i}@fazenda.com", '198.51.100.7')->assertStatus(202);
         }
 
         $this->cadastrar('nova6@fazenda.com', '198.51.100.7')->assertStatus(429);
-        $this->cadastrar('nova7@fazenda.com', '198.51.100.8')->assertStatus(201);
+        $this->cadastrar('nova7@fazenda.com', '198.51.100.8')->assertStatus(202);
     }
 
     /** DA5: criar conta, 3 por hora por e-mail (de qualquer endereço). */
@@ -134,6 +135,6 @@ class LimiteTentativasLoginTest extends TestCase
 
         $this->travel(61)->minutes();
 
-        $this->cadastrar('nova6@fazenda.com', '198.51.100.7')->assertStatus(201);
+        $this->cadastrar('nova6@fazenda.com', '198.51.100.7')->assertStatus(202);
     }
 }

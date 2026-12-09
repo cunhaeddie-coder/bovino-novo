@@ -52,7 +52,7 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
         $this->assertSame(1, DB::table('usuarios')->count());
         $this->assertSame(1, DB::table('fazendas')->count());
         $this->assertSame(1, DB::table('papeis')->where('papel', 'dono')->count());
-        $this->assertSame(0, DB::table('eventos_dominio')->count(), 'cadastrar, criar a fazenda e entrar não geram evento');
+        $this->assertSame(['fazenda_criada'], DB::table('eventos_dominio')->pluck('tipo')->all(), 'criar a fazenda pela rota gera só o evento fazenda_criada; cadastrar e entrar não geram evento');
 
         // ---- 2a.2 dois fornecedores (E1) ---------------------------------------------------
         Efeitos::de(fn () => $this->acao('/api/fornecedores', [

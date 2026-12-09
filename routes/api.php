@@ -24,13 +24,15 @@ use App\Http\Controllers\Api\PatrimonioInicialController;
 use App\Http\Controllers\Api\ProducaoLeiteiraController;
 use App\Http\Controllers\Api\ProtocoloReprodutivoController;
 use App\Http\Controllers\Api\VendaController;
+use App\Http\Middleware\ExigeTermosAceitos;
 use App\Http\Middleware\RecusaChaveDeReenvioReservada;
 use Illuminate\Support\Facades\Route;
 
 // Conta e entrada (DA16): sem login e com login, no próprio arquivo.
 require __DIR__.'/conta.php';
 
-Route::middleware(['auth:sanctum', RecusaChaveDeReenvioReservada::class])->group(function () {
+// ExigeTermosAceitos: o porteiro dos termos (DA8), logo depois do login.
+Route::middleware(['auth:sanctum', ExigeTermosAceitos::class, RecusaChaveDeReenvioReservada::class])->group(function () {
     // Fatia vertical de frontend (Decisão #10 reaberta 15/09/2026) — expõe
     // exatamente os 4 verticais já aprovados em EXCECAO-MATRIZ-FASE3.md.
     // Leitura de apoio (nunca escreve, isolamento por Fazenda igual a todo
@@ -139,4 +141,5 @@ Route::middleware(['auth:sanctum', RecusaChaveDeReenvioReservada::class])->group
     require __DIR__.'/configuracoes.php';
     require __DIR__.'/piquetes.php';
     require __DIR__.'/pastagem.php';
+    require __DIR__.'/fazendas.php';
 });

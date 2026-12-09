@@ -2,21 +2,18 @@
 
 namespace Tests\Feature\Jornadas\Apoio;
 
-use App\Models\Fazenda;
+use App\Mail\ConfirmeSeuEmail;
 use App\Models\Usuario;
-use App\Services\AuthService;
-use App\Services\TitularService;
 use Illuminate\Cookie\CookieValuePrefix;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Assert;
 
 /**
- * Monta o elenco das jornadas do banco vazio só pelos caminhos de uso (DA14): o usuário nasce
- * pelo AuthService (o mesmo de POST /api/auth/registrar), a fazenda pelo comando
- * `fazenda:criar`, o titular pelo TitularService (não há rota; é o passo da Carteira) e daí em
- * diante só rotas HTTP, com a sessão em cookie que o login do site abre. Nenhuma linha é
- * inserida direto no banco. Dados fictícios.
+ * Monta o elenco das jornadas do banco vazio só pelos caminhos de uso (DA14): cadastro, link do
+ * e-mail, login e criação da fazenda com o CPF (todos por rota HTTP, com a sessão em cookie que o
+ * login do site abre). Nenhuma linha é inserida direto no banco. Dados fictícios.
  */
 trait MontaElenco
 {
@@ -36,19 +33,34 @@ trait MontaElenco
         config(['sanctum.stateful' => ['homolog.bovino.agr.br'], 'cors.allowed_origins' => [self::SITE]]);
     }
 
-    /** O produtor se cadastra (pela rota), a fazenda nasce pelo comando e ele entra pelo login do site. */
+    /**
+     * O produtor nasce pelo caminho de uso: se cadastra (a conta aceita os termos, DA9), abre o link do e-mail
+     * (lido pelo Mail::fake), entra pelo login do site e cria a fazenda com o CPF pela rota (DA10).
+     */
     protected function elencoDoProdutor(string $nome, string $email, string $fazenda, string $estado, string $documentoDoTitular): void
     {
         $this->prepararSite();
-        $this->chamar('POST', '/api/auth/registrar', ['nome' => $nome, 'email' => $email, 'senha' => self::SENHA])->assertCreated();
+        Mail::fake();
 
-        Assert::assertSame(0, Artisan::call('fazenda:criar', ['identificador' => $email, 'nome' => $fazenda, '--estado' => $estado]));
-        $this->fazendaId = Fazenda::where('nome', $fazenda)->value('id');
+        $this->chamar('POST', '/api/auth/registrar', [
+            'nome' => $nome, 'email' => $email, 'senha' => self::SENHA, 'senha_confirmacao' => self::SENHA,
+            'termos_versao' => config('bovino.termos.versao'),
+        ])->assertStatus(202);
+
+        $enviados = Mail::sent(ConfirmeSeuEmail::class, fn (ConfirmeSeuEmail $mail) => $mail->hasTo($email));
+        Assert::assertCount(1, $enviados, "o cadastro de {$email} deve mandar 1 e-mail de confirmação");
+        $link = (string) $enviados->first()->link;
+        Assert::assertStringContainsString('#t=', $link);
+        $this->chamar('POST', '/api/auth/confirmar-email', ['token' => substr($link, strpos($link, '#t=') + 3)])->assertOk();
+
         $this->donoId = Usuario::where('email', $email)->value('id');
-
-        app(TitularService::class)->vincular($this->donoId, $this->fazendaId, $documentoDoTitular, 'cpf');
-
         $this->entrar($email);
+
+        $criada = $this->chamar('POST', '/api/fazendas', [
+            'nome' => $fazenda, 'estado' => $estado, 'documento' => $documentoDoTitular,
+            'chave_idempotencia' => 'elenco-'.sha1($email),
+        ])->assertCreated();
+        $this->fazendaId = (int) $criada->json('fazenda.id');
     }
 
     protected function entrar(string $email): void

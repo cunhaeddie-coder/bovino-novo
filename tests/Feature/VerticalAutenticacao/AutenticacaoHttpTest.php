@@ -6,6 +6,7 @@ use App\Models\Fazenda;
 use App\Models\Papel;
 use App\Services\AuthService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
 use Laravel\Sanctum\PersonalAccessToken;
 use Tests\TestCase;
 
@@ -20,15 +21,19 @@ class AutenticacaoHttpTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_registrar_via_http_retorna_201_com_usuario(): void
+    public function test_registrar_via_http_retorna_202_sem_usuario_nem_senha(): void
     {
+        Mail::fake();
+
         $resposta = $this->postJson('/api/auth/registrar', [
-            'nome' => 'José', 'email' => 'jose@fazenda.com', 'senha' => 'senha123',
+            'nome' => 'José', 'email' => 'jose@fazenda.com', 'senha' => 'Capim-Santo-47', 'senha_confirmacao' => 'Capim-Santo-47',
+            'termos_versao' => config('bovino.termos.versao'),
         ]);
 
-        $resposta->assertStatus(201);
-        $resposta->assertJsonPath('usuario.nome', 'José');
-        $resposta->assertJsonMissingPath('usuario.senha');
+        $resposta->assertStatus(202);
+        $resposta->assertJsonMissingPath('usuario');
+        $resposta->assertJsonMissingPath('token');
+        $this->assertStringNotContainsString('Capim-Santo-47', $resposta->getContent());
     }
 
     public function test_login_via_http_retorna_usuario_sem_token(): void

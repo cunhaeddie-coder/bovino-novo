@@ -45,6 +45,9 @@ class TodasAsRotasTest extends TestCase
         'POST api/conta/email/cancelar' => 'conta: cancela só a própria troca de e-mail pendente (TrocaDeEmailTest)',
         'POST api/conta/confirmacao' => 'conta: manda o link de confirmação ao próprio e-mail (ConfirmarEmailTest)',
         'POST api/conta/sair-dos-outros-aparelhos' => 'conta: encerra só as outras sessões e chaves da própria conta (MinhaContaSessoesTest)',
+        'POST api/termos/aceitar' => 'conta: grava o aceite dos termos da própria conta; a versão é a atual ou recusa (TermosTest). O teste chama com o token, sem a origem do site, e o porteiro não o alcança',
+        'POST api/conta/pedido-exclusao' => 'conta: grava o pedido de exclusão da própria conta; um `usuario_id` no corpo é ignorado (PedidoExclusaoTest)',
+        'POST api/fazendas' => 'cria a fazenda de quem pede: não recebe fazenda; o documento de outra conta é recusado no `TitularNoCadastroTest` (DA10)',
         'GET api/animais/racas' => 'catálogo de raças, igual para todos: não tem dado de fazenda',
         'GET api/motoristas' => 'catálogo de motoristas aprovados da plataforma: não tem dado de fazenda',
     ];
@@ -57,6 +60,7 @@ class TodasAsRotasTest extends TestCase
         'GET api/auth/csrf' => 'abre o cookie de sessão antes do login',
         'POST api/auth/registrar' => 'cria a conta: ainda não há quem entrar',
         'POST api/auth/login' => 'entrada na conta',
+        'GET api/termos' => 'o texto dos termos e da política: a tela de cadastro o mostra antes de existir conta (DA8); não tem dado de ninguém',
         'POST api/auth/confirmar-email' => 'confirma o e-mail pelo link do e-mail (DA7): quem tem o link ainda não tem sessão; não abre sessão',
         'POST api/auth/reenviar-confirmacao' => 'pede de novo o link de confirmação sem login (DA7): a resposta é a mesma com ou sem conta',
         'POST api/auth/esqueci-senha' => 'pede o link de senha nova sem login (DA7): a resposta é a mesma com ou sem conta',

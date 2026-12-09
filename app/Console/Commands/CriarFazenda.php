@@ -2,14 +2,13 @@
 
 namespace App\Console\Commands;
 
-use App\Models\Fazenda;
-use App\Models\Papel;
 use App\Models\Usuario;
+use App\Services\FazendaService;
 use App\Support\HorarioDaFazenda;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 // Ferramenta de operação da homologação (Inversão, 26/10/2026), não o
 // Onboarding: POST /api/auth/registrar só cria o Usuario, e nenhum vertical
@@ -20,6 +19,7 @@ use Illuminate\Support\Facades\DB;
     {identificador : E-mail ou celular de um usuário já cadastrado}
     {nome : Nome da Fazenda}
     {--estado= : UF da Fazenda, 2 letras (opcional)}
+    {--documento= : CPF ou CNPJ do titular (opcional; passa pela mesma tabela do titular da API)}
     {--horario= : No Amazonas, o horário da Fazenda: manaus ou oeste}')]
 #[Description('Cria uma Fazenda e liga o usuário a ela como dono (operação da homologação)')]
 class CriarFazenda extends Command
@@ -45,14 +45,6 @@ class CriarFazenda extends Command
             return self::FAILURE;
         }
 
-        try {
-            $fuso = HorarioDaFazenda::doEstado($estado, $fusoDoAmazonas);
-        } catch (\DomainException $e) {
-            $this->error($e->getMessage());
-
-            return self::FAILURE;
-        }
-
         // Mesma regra do login (AuthService): com @ é e-mail, sem @ é celular.
         $usuario = str_contains($identificador, '@')
             ? Usuario::where('email', $identificador)->first()
@@ -64,12 +56,16 @@ class CriarFazenda extends Command
             return self::FAILURE;
         }
 
-        $fazenda = DB::transaction(function () use ($usuario, $nome, $estado, $fuso) {
-            $fazenda = Fazenda::create(['nome' => $nome, 'estado' => $estado, 'fuso' => $fuso]);
-            Papel::create(['usuario_id' => $usuario->id, 'fazenda_id' => $fazenda->id, 'papel' => 'dono']);
+        // Ferramenta da agência: passa pelo mesmo serviço da API, sem exigir o e-mail confirmado.
+        try {
+            $fazenda = app(FazendaService::class)->criar(
+                $usuario, $nome, $estado, $this->option('documento'), 'comando:'.Str::uuid(), false, $fusoDoAmazonas
+            )['fazenda'];
+        } catch (\DomainException $e) {
+            $this->error($e->getMessage());
 
-            return $fazenda;
-        });
+            return self::FAILURE;
+        }
 
         $this->info("Fazenda #{$fazenda->id} \"{$fazenda->nome}\" criada; {$usuario->nome} é dono.");
 

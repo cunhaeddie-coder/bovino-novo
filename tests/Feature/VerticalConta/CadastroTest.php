@@ -1,0 +1,237 @@
+<?php
+
+namespace Tests\Feature\VerticalConta;
+
+use App\Mail\ConfirmeSeuEmail;
+use App\Mail\JaTemConta;
+use App\Models\AceiteTermos;
+use App\Models\EventoConta;
+use App\Models\LinkDaConta;
+use App\Models\Usuario;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
+use Tests\Feature\VerticalConta\Apoio\AjudaDaConta;
+use Tests\TestCase;
+
+/**
+ * Cadastro (DA9, item 3): POST /api/auth/registrar. A mesma resposta com ou sem conta (P1), o aceite dos termos,
+ * o link de confirmação, nenhuma sessão aberta e os dois limites (5 por hora por endereço, 3 por hora por e-mail).
+ */
+class CadastroTest extends TestCase
+{
+    use AjudaDaConta, RefreshDatabase;
+
+    private const SENHA = 'Capim-Santo-47';
+
+    private string $versao;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Mail::fake();
+        config(['sanctum.stateful' => ['homolog.bovino.agr.br']]);
+        $this->versao = (string) config('bovino.termos.versao');
+    }
+
+    private function cadastrar(array $troca = [], bool $comoSite = false)
+    {
+        $corpo = array_merge([
+            'nome' => 'Dora Nogueira',
+            'email' => 'dora.nogueira@exemplo.test',
+            'senha' => self::SENHA,
+            'senha_confirmacao' => self::SENHA,
+            'termos_versao' => $this->versao,
+        ], $troca);
+
+        return ($comoSite ? $this->comoSite() : $this)->postJson('/api/auth/registrar', $corpo);
+    }
+
+    private function mensagemDe(string $email): string
+    {
+        return "Enviamos um link para {$email}. Abra o e-mail para confirmar a conta.";
+    }
+
+    public function test_e_mail_novo_responde_202_e_cria_a_conta_sem_confirmacao(): void
+    {
+        $this->cadastrar()->assertStatus(202)->assertExactJson(['mensagem' => $this->mensagemDe('dora.nogueira@exemplo.test')]);
+
+        $dora = Usuario::where('email', 'dora.nogueira@exemplo.test')->sole();
+        $this->assertSame('Dora Nogueira', $dora->nome);
+        $this->assertNull($dora->email_confirmado_em);
+        $this->assertFalse((bool) $dora->eh_administrador);
+        $this->assertNotSame(self::SENHA, $dora->senha);
+        $this->assertTrue(password_verify(self::SENHA, $dora->senha));
+    }
+
+    public function test_e_mail_novo_grava_o_aceite_os_dois_eventos_e_o_link(): void
+    {
+        $this->cadastrar(['nome' => 'Elisa Prado', 'email' => 'elisa.prado@exemplo.test'])->assertStatus(202);
+
+        $elisa = Usuario::where('email', 'elisa.prado@exemplo.test')->sole();
+
+        $aceite = AceiteTermos::where('usuario_id', $elisa->id)->sole();
+        $this->assertSame($this->versao, $aceite->versao);
+        $this->assertSame(64, strlen($aceite->hash_termos));
+        $this->assertSame(64, strlen($aceite->hash_privacidade));
+
+        $tipos = EventoConta::where('usuario_id', $elisa->id)->orderBy('id')->pluck('tipo')->all();
+        $this->assertSame(['conta_criada', 'termos_aceitos'], $tipos);
+
+        $link = LinkDaConta::where('usuario_id', $elisa->id)->sole();
+        $this->assertSame('confirmar_email', $link->finalidade);
+        $this->assertSame('elisa.prado@exemplo.test', $link->email_destino);
+        $this->assertNull($link->usado_em);
+
+        Mail::assertSent(ConfirmeSeuEmail::class, 1);
+        $this->assertNotSame('', $this->tokenDoEmail(ConfirmeSeuEmail::class, 'elisa.prado@exemplo.test'));
+        Mail::assertNotSent(JaTemConta::class);
+    }
+
+    public function test_a_resposta_e_igual_para_e_mail_novo_com_conta_confirmada_e_nao_confirmada(): void
+    {
+        $this->pessoa('Fabio Lins', 'fabio.lins@exemplo.test', 'senha-do-fabio-2');
+        $this->pessoa('Gina Alves', 'gina.alves@exemplo.test', 'senha-da-gina-6', confirmado: false);
+
+        $respostas = [];
+        foreach (['novo.cadastro@exemplo.test', 'fabio.lins@exemplo.test', 'gina.alves@exemplo.test'] as $email) {
+            $resposta = $this->cadastrar(['email' => $email]);
+            $resposta->assertStatus(202)->assertExactJson(['mensagem' => $this->mensagemDe($email)]);
+            // O corpo muda só no endereço: trocado pelo marcador, as três respostas são a mesma.
+            $respostas[] = str_replace($email, '<email>', $resposta->getContent());
+        }
+
+        $this->assertCount(1, array_unique($respostas));
+    }
+
+    public function test_e_mail_com_conta_nao_cria_nada_e_manda_ja_tem_conta(): void
+    {
+        $this->pessoa('Hugo Maia', 'hugo.maia@exemplo.test', 'senha-do-hugo-5');
+        $this->pessoa('Iara Rocha', 'iara.rocha@exemplo.test', 'senha-da-iara-8', confirmado: false);
+        $antes = [
+            'usuarios' => DB::table('usuarios')->count(),
+            'aceites' => DB::table('aceites_termos')->count(),
+            'links' => DB::table('links_da_conta')->count(),
+            'eventos' => DB::table('eventos_conta')->count(),
+        ];
+
+        $this->cadastrar(['nome' => 'Outro Nome', 'email' => 'hugo.maia@exemplo.test'])->assertStatus(202);
+        $this->cadastrar(['nome' => 'Outro Nome', 'email' => 'iara.rocha@exemplo.test'])->assertStatus(202);
+
+        $this->assertSame($antes, [
+            'usuarios' => DB::table('usuarios')->count(),
+            'aceites' => DB::table('aceites_termos')->count(),
+            'links' => DB::table('links_da_conta')->count(),
+            'eventos' => DB::table('eventos_conta')->count(),
+        ]);
+        // A conta que já existia não muda (nem a senha, nem o nome).
+        $hugo = Usuario::where('email', 'hugo.maia@exemplo.test')->sole();
+        $this->assertSame('Hugo Maia', $hugo->nome);
+        $this->assertTrue(password_verify('senha-do-hugo-5', $hugo->senha));
+
+        Mail::assertSent(JaTemConta::class, 2);
+        Mail::assertSent(JaTemConta::class, fn (JaTemConta $m) => $m->hasTo('hugo.maia@exemplo.test'));
+        Mail::assertSent(JaTemConta::class, fn (JaTemConta $m) => $m->hasTo('iara.rocha@exemplo.test'));
+        Mail::assertNotSent(ConfirmeSeuEmail::class);
+    }
+
+    public function test_o_e_mail_e_gravado_em_minusculas_e_a_conta_existente_e_achada_em_qualquer_caixa(): void
+    {
+        $this->cadastrar(['email' => 'JULIA.Teixeira@Exemplo.TEST'])->assertStatus(202);
+
+        $this->assertSame(1, Usuario::where('email', 'julia.teixeira@exemplo.test')->count());
+        Mail::assertSent(ConfirmeSeuEmail::class, fn (ConfirmeSeuEmail $m) => $m->hasTo('julia.teixeira@exemplo.test'));
+
+        // O mesmo e-mail em outra caixa é a mesma conta: nada novo nasce, sai JaTemConta.
+        $this->cadastrar(['email' => 'julia.TEIXEIRA@exemplo.test'])->assertStatus(202);
+        $this->assertSame(1, Usuario::where('email', 'julia.teixeira@exemplo.test')->count());
+        Mail::assertSent(JaTemConta::class, fn (JaTemConta $m) => $m->hasTo('julia.teixeira@exemplo.test'));
+    }
+
+    public function test_nenhuma_sessao_e_aberta_e_a_conta_nao_entra_sem_confirmar_o_link(): void
+    {
+        $this->cadastrar(['email' => 'lucas.freitas@exemplo.test'], comoSite: true)->assertStatus(202);
+
+        $lucas = Usuario::where('email', 'lucas.freitas@exemplo.test')->sole();
+        $this->assertSame(0, DB::table('sessions')->where('user_id', $lucas->id)->count());
+        $this->assertGuest('web');
+        $this->comoSite()->getJson('/api/auth/eu')->assertStatus(401);
+    }
+
+    public function test_o_cadastro_recusa_os_campos_invalidos_por_campo_e_nada_nasce(): void
+    {
+        $casos = [
+            'nome vazio' => [['nome' => ''], 'nome'],
+            'e-mail vazio' => [['email' => ''], 'email'],
+            'e-mail sem formato' => [['email' => 'sem-arroba.exemplo.test'], 'email'],
+            'senha vazia' => [['senha' => '', 'senha_confirmacao' => ''], 'senha'],
+            'senha curta' => [['senha' => 'curta1', 'senha_confirmacao' => 'curta1'], 'senha'],
+            'confirmação diferente' => [['senha_confirmacao' => 'Outra-Senha-91'], 'senha_confirmacao'],
+            'sem a versão dos termos' => [['termos_versao' => ''], 'termos_versao'],
+            'versão de outros termos' => [['termos_versao' => '2020-01-antiga'], 'termos_versao'],
+        ];
+
+        $i = 0;
+        foreach ($casos as $nome => [$troca, $campo]) {
+            // O limite por endereço (5) contaria os casos recusados: zera a contagem a cada caso.
+            cache()->flush();
+            $email = sprintf('caso%02d.valida@exemplo.test', ++$i);
+            $this->cadastrar(array_merge(['email' => $email], $troca))
+                ->assertStatus(422)->assertJsonValidationErrors($campo);
+            $this->assertSame(0, Usuario::count(), "{$nome}: não podia criar conta.");
+        }
+
+        $this->assertSame(0, AceiteTermos::count());
+        Mail::assertNothingOutgoing();
+    }
+
+    public function test_termos_de_outra_versao_sao_recusados_no_campo_dos_termos(): void
+    {
+        $this->cadastrar(['termos_versao' => '2020-01-antiga'])->assertStatus(422)
+            ->assertJsonValidationErrors('termos_versao');
+        $this->assertSame(0, Usuario::count());
+    }
+
+    public function test_senha_vazada_e_recusada_no_campo_da_senha(): void
+    {
+        config(['bovino.senha.conferir_vazamento' => true]);
+        $sha = strtoupper(sha1('Cavalo-Azul-77'));
+        Http::fake(['api.pwnedpasswords.com/range/*' => Http::response(substr($sha, 5).':4321', 200)]);
+
+        $this->cadastrar(['senha' => 'Cavalo-Azul-77', 'senha_confirmacao' => 'Cavalo-Azul-77'])
+            ->assertStatus(422)->assertJsonValidationErrors('senha');
+
+        $this->assertSame(0, Usuario::count());
+        Mail::assertNothingOutgoing();
+    }
+
+    public function test_o_limite_de_tres_por_hora_por_e_mail_conta_tambem_quem_ja_tem_conta(): void
+    {
+        $this->pessoa('Marta Bastos', 'marta.bastos@exemplo.test', 'senha-da-marta-1');
+
+        foreach (range(1, 3) as $n) {
+            $this->cadastrar(['email' => 'marta.bastos@exemplo.test'])->assertStatus(202);
+        }
+        Mail::fake();
+
+        $this->cadastrar(['email' => 'marta.bastos@exemplo.test'])
+            ->assertStatus(429)->assertJsonPath('mensagem', 'Muitos cadastros em pouco tempo. Tente de novo mais tarde.');
+        Mail::assertNothingOutgoing();
+
+        // O limite por e-mail é de cada e-mail: outro endereço de e-mail ainda passa.
+        $this->cadastrar(['email' => 'nilo.pires@exemplo.test'])->assertStatus(202);
+    }
+
+    public function test_o_limite_de_cinco_por_hora_por_endereco_vale_para_e_mails_diferentes(): void
+    {
+        foreach (['oto', 'paula', 'quico', 'rita', 'sara'] as $nome) {
+            $this->cadastrar(['nome' => ucfirst($nome).' Silva', 'email' => "{$nome}.silva@exemplo.test"])->assertStatus(202);
+        }
+        $this->assertSame(5, Usuario::count());
+
+        $this->cadastrar(['nome' => 'Tito Silva', 'email' => 'tito.silva@exemplo.test'])
+            ->assertStatus(429)->assertJsonPath('mensagem', 'Muitos cadastros em pouco tempo. Tente de novo mais tarde.');
+        $this->assertSame(0, Usuario::where('email', 'tito.silva@exemplo.test')->count());
+    }
+}
