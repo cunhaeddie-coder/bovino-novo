@@ -51,7 +51,12 @@ class TermosService
             throw new DomainException(self::MENSAGEM_VERSAO);
         }
 
-        return DB::transaction(fn () => $this->gravarAceite($conta));
+        return DB::transaction(function () use ($conta) {
+            // A linha da conta põe os aceites da mesma conta em fila: sem ela, 3 ou mais aceites ao mesmo tempo davam deadlock (1213) no lockForUpdate do catch da UNIQUE.
+            Usuario::lockForUpdate()->findOrFail($conta->id);
+
+            return $this->gravarAceite($conta);
+        });
     }
 
     /**
