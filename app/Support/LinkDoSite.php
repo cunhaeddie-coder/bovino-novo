@@ -11,8 +11,14 @@ class LinkDoSite
 {
     public static function para(string $caminho, string $token): string
     {
+        return self::pagina($caminho).'#t='.$token;
+    }
+
+    /** O endereço de uma página do site, sem token (o botão "Esqueci minha senha" do aviso de senha trocada). */
+    public static function pagina(string $caminho): string
+    {
         $base = rtrim((string) (config('app.frontend_url') ?: env('FRONTEND_URL', config('bovino.frontend_url'))), '/');
 
-        return $base.'/'.ltrim($caminho, '/').'#t='.$token;
+        return $base.'/'.ltrim($caminho, '/');
     }
 }

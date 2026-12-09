@@ -9,21 +9,33 @@ use Illuminate\Validation\Rules\Password;
 // DA5 (etapa 3): toda senha que a pessoa escolhe. Mínimo de 8 caracteres e,
 // se ligado em config('bovino.senha.conferir_vazamento'), recusa senha que
 // aparece em vazamentos (só a faixa de 5 letras do hash sai do servidor; com
-// o serviço fora do ar, a senha passa).
+// o serviço fora do ar, a senha passa). As recusas já vêm no texto da tela (DA6).
 class SenhaNova implements ValidationRule
 {
-    public function validate(string $attribute, mixed $value, Closure $fail): void
+    /** A primeira recusa da senha, no texto que a tela mostra, ou null se a senha serve. */
+    public static function erro(string $senha): ?string
     {
-        $regra = Password::min((int) config('bovino.senha.minimo', 8));
-        if (config('bovino.senha.conferir_vazamento')) {
-            $regra = $regra->uncompromised();
+        $minimo = (int) config('bovino.senha.minimo', 8);
+
+        if (mb_strlen($senha) < $minimo) {
+            return "A senha precisa ter pelo menos {$minimo} caracteres.";
         }
 
-        $validador = validator([$attribute => $value], [$attribute => $regra]);
-        if ($validador->fails()) {
-            foreach ($validador->errors()->get($attribute) as $mensagem) {
-                $fail($mensagem);
+        if (config('bovino.senha.conferir_vazamento')) {
+            $vazada = validator(['senha' => $senha], ['senha' => Password::min($minimo)->uncompromised()])->fails();
+            if ($vazada) {
+                return 'Esta senha apareceu num vazamento conhecido na internet. Escolha outra.';
             }
+        }
+
+        return null;
+    }
+
+    public function validate(string $attribute, mixed $value, Closure $fail): void
+    {
+        $erro = self::erro((string) $value);
+        if ($erro !== null) {
+            $fail($erro);
         }
     }
 }

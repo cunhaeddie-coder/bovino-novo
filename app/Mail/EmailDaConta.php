@@ -2,6 +2,8 @@
 
 namespace App\Mail;
 
+use App\Models\Usuario;
+use App\Support\HorarioDaFazenda;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Address;
 use Illuminate\Mail\Mailables\Content;
@@ -45,5 +47,39 @@ class EmailDaConta extends Mailable
                 'motivo' => $this->motivo,
             ],
         );
+    }
+
+    /** "Ana" de "Ana Ribeiro": o e-mail trata a pessoa pelo primeiro nome. */
+    protected static function primeiroNome(Usuario $usuario): string
+    {
+        return explode(' ', trim($usuario->nome))[0];
+    }
+
+    /** "02/12/2026, às 14:05", no horário de Brasília (a conta não tem fazenda, logo não tem horário próprio). */
+    protected static function quando(\DateTimeInterface $instante): string
+    {
+        $data = HorarioDaFazenda::emBrasilia($instante);
+
+        return $data->format('d/m/Y').', às '.$data->format('H:i');
+    }
+
+    /** "an***@exemplo.com": o e-mail da pessoa aparece mascarado quando o aviso vai para outro endereço. */
+    protected static function mascarar(string $email): string
+    {
+        [$local, $dominio] = array_pad(explode('@', $email, 2), 2, '');
+
+        return mb_substr($local, 0, mb_strlen($local) > 2 ? 2 : 1).'***@'.$dominio;
+    }
+
+    /** "1 hora", "24 horas". */
+    protected static function horas(int $horas): string
+    {
+        return $horas.($horas === 1 ? ' hora' : ' horas');
+    }
+
+    /** O endereço do suporte (P5), ou nada enquanto não estiver configurado. */
+    protected static function suporte(): ?string
+    {
+        return config('bovino.email.suporte') ?: null;
     }
 }

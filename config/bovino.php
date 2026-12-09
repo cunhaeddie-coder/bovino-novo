@@ -30,6 +30,12 @@ return [
         'trava_minutos' => (int) env('BOVINO_ENTRAR_TRAVA_MINUTOS', 15),
     ],
 
+    'conta' => [
+        // Senha atual errada na Minha conta (DA5): 5 tentativas a cada 15 minutos, por conta.
+        'senha_atual_tentativas' => (int) env('BOVINO_CONTA_SENHA_ATUAL_TENTATIVAS', 5),
+        'senha_atual_minutos' => (int) env('BOVINO_CONTA_SENHA_ATUAL_MINUTOS', 15),
+    ],
+
     'senha' => [
         'minimo' => 8,
         // Consulta o serviço de senhas vazadas. Desligado no phpunit.xml e nos testes de tela.

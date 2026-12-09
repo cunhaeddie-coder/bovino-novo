@@ -4,7 +4,6 @@ Bovino
 @yield('conteudo')
 
 @yield('motivo')
-@if (config('bovino.email.suporte'))
 
-Dúvidas? Escreva para {!! config('bovino.email.suporte') !!}.
-@endif
+
+Este é um e-mail automático do Bovino. Respostas não são lidas.@if (config('bovino.email.suporte')) Dúvidas: {!! config('bovino.email.suporte') !!}.@endif
