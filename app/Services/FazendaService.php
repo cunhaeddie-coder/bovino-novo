@@ -173,7 +173,7 @@ class FazendaService
             RateLimiter::decrement($chave);
 
             throw new HttpResponseException(response()->json([
-                'mensagem' => 'Muitas fazendas criadas hoje. Tente de novo amanhã.',
+                'mensagem' => 'Você já criou '.(int) config('bovino.fazenda.criar_por_dia').' fazendas hoje. Tente amanhã.',
             ], 429, ['Retry-After' => max(1, RateLimiter::availableIn($chave))]));
         }
     }

@@ -20,6 +20,12 @@ class FazendaController extends Controller
             'fuso' => ['nullable', 'string'],
             'documento' => ['required', 'string'],
             'chave_idempotencia' => ['required', 'string', 'max:80'],
+        ], [
+            'nome.*' => 'Informe um nome de 2 a 80 letras.',
+            'documento.*' => 'CPF ou CNPJ inválido.',
+            'estado.*' => 'Escolha o estado.',
+            'fuso.*' => 'Escolha o horário da fazenda.',
+            'chave_idempotencia.*' => 'Pedido inválido. Recarregue a página e tente de novo.',
         ]);
 
         if (blank($dados['estado'] ?? null)) {

@@ -103,14 +103,14 @@ class CriarFazendaTest extends TestCase
     {
         Sanctum::actingAs($this->pessoa('ana@exemplo.test'), ['*']);
 
-        $this->postJson('/api/fazendas', $this->corpo(['nome' => '']))->assertStatus(422);
-        $this->postJson('/api/fazendas', $this->corpo(['nome' => 'A']))->assertStatus(422);
-        $this->postJson('/api/fazendas', $this->corpo(['nome' => str_repeat('x', 81)]))->assertStatus(422);
+        $this->postJson('/api/fazendas', $this->corpo(['nome' => '']))->assertStatus(422)->assertJsonValidationErrors(['nome' => 'Informe um nome de 2 a 80 letras.']);
+        $this->postJson('/api/fazendas', $this->corpo(['nome' => 'A']))->assertStatus(422)->assertJsonValidationErrors(['nome' => 'Informe um nome de 2 a 80 letras.']);
+        $this->postJson('/api/fazendas', $this->corpo(['nome' => str_repeat('x', 81)]))->assertStatus(422)->assertJsonValidationErrors(['nome' => 'Informe um nome de 2 a 80 letras.']);
         $this->postJson('/api/fazendas', array_diff_key($this->corpo(), ['estado' => 1]))
             ->assertStatus(422)->assertJsonPath('mensagem', 'Escolha o estado.');
         $this->postJson('/api/fazendas', $this->corpo(['estado' => 'XX']))
             ->assertStatus(422)->assertJsonPath('mensagem', 'Escolha o estado.');
-        $this->postJson('/api/fazendas', array_diff_key($this->corpo(), ['documento' => 1]))->assertStatus(422);
+        $this->postJson('/api/fazendas', array_diff_key($this->corpo(), ['documento' => 1]))->assertStatus(422)->assertJsonValidationErrors(['documento' => 'CPF ou CNPJ inválido.']);
         $this->postJson('/api/fazendas', $this->corpo(['documento' => '11144477736']))
             ->assertStatus(422)->assertJsonPath('mensagem', 'CPF ou CNPJ inválido.');
         $this->postJson('/api/fazendas', $this->corpo(['documento' => '11222333000182']))
@@ -155,7 +155,7 @@ class CriarFazendaTest extends TestCase
         foreach (range(1, 5) as $n) {
             $this->postJson('/api/fazendas', $this->corpo(['nome' => "Fazenda Numero {$n}", 'chave_idempotencia' => "chave-limite-{$n}"]))->assertCreated();
         }
-        $this->postJson('/api/fazendas', $this->corpo(['nome' => 'Fazenda Numero 6', 'chave_idempotencia' => 'chave-limite-6']))->assertStatus(429);
+        $this->postJson('/api/fazendas', $this->corpo(['nome' => 'Fazenda Numero 6', 'chave_idempotencia' => 'chave-limite-6']))->assertStatus(429)->assertJsonPath('mensagem', 'Você já criou 5 fazendas hoje. Tente amanhã.');
 
         $this->assertSame(5, Fazenda::count());
 
