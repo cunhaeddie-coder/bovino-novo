@@ -53,5 +53,39 @@ class AppServiceProvider extends ServiceProvider
                 Limit::perHour(3)->by('criar-conta-email|'.sha1($email))->response($resposta),
             ];
         });
+
+        // DA5 (item 2): "Esqueci minha senha", 3 a cada 15 minutos por e-mail e 10 por hora por endereço.
+        RateLimiter::for('esqueci-senha', function (Request $request) {
+            $email = mb_strtolower(trim((string) $request->input('email')));
+
+            return [
+                Limit::perMinutes(15, 3)->by('esqueci-email|'.sha1($email))
+                    ->response(fn (Request $request, array $headers) => response()->json([
+                        'mensagem' => 'Muitos pedidos para este e-mail. Espere 15 minutos.',
+                    ], 429, $headers)),
+                Limit::perHour(10)->by('esqueci-ip|'.$request->ip())
+                    ->response(fn (Request $request, array $headers) => response()->json([
+                        'mensagem' => 'Muitos pedidos deste endereço. Tente de novo mais tarde.',
+                    ], 429, $headers)),
+            ];
+        });
+
+        // Reenviar a confirmação do e-mail sem login: 3 a cada 15 minutos por e-mail.
+        RateLimiter::for('reenviar-confirmacao', function (Request $request) {
+            $email = mb_strtolower(trim((string) $request->input('email')));
+
+            return Limit::perMinutes(15, 3)->by('reenviar-confirmacao|'.sha1($email))
+                ->response(fn (Request $request, array $headers) => response()->json([
+                    'mensagem' => 'Muitos pedidos para este e-mail. Espere 15 minutos.',
+                ], 429, $headers));
+        });
+
+        // Usar um link (confirmar o e-mail, senha nova; no item 5, consultar e aceitar convite): 20 por minuto por endereço.
+        RateLimiter::for('usar-link', function (Request $request) {
+            return Limit::perMinute(20)->by('usar-link|'.$request->ip())
+                ->response(fn (Request $request, array $headers) => response()->json([
+                    'mensagem' => 'Muitas tentativas com links. Tente de novo em '.$headers['Retry-After'].' segundos.',
+                ], 429, $headers));
+        });
     }
 }

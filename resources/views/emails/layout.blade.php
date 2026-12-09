@@ -10,9 +10,8 @@
     <p style="font-size:12px;line-height:1.5;color:#5a6a5c;margin:18px 0 0">
         @yield('motivo')
     </p>
-    @if (config('bovino.email.suporte'))
-        <p style="font-size:12px;color:#5a6a5c;margin:6px 0 0">Dúvidas? Escreva para {{ config('bovino.email.suporte') }}.</p>
-    @endif
+    {{-- O rodapé da DA11 do site. Sem o endereço do suporte (P5, antes do item 3), sai só a primeira parte. --}}
+    <p style="font-size:12px;color:#5a6a5c;margin:6px 0 0">Este é um e-mail automático do Bovino. Respostas não são lidas.@if (config('bovino.email.suporte')) Dúvidas: {{ config('bovino.email.suporte') }}.@endif</p>
 </div>
 </body>
 </html>

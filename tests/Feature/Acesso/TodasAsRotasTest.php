@@ -38,6 +38,13 @@ class TodasAsRotasTest extends TestCase
     private const FORA_DA_TABELA = [
         'GET api/auth/eu' => 'conta: devolve só a própria sessão',
         'POST api/auth/logout' => 'conta: encerra só a própria sessão',
+        'GET api/conta' => 'conta: lê só a própria conta; um `usuario_id` no corpo é ignorado (MinhaContaTest)',
+        'PUT api/conta/nome' => 'conta: troca só o próprio nome; um `usuario_id` no corpo é ignorado (MinhaContaTest)',
+        'POST api/conta/senha' => 'conta: troca só a própria senha, pedindo a atual; um `usuario_id` no corpo é ignorado (MinhaContaTest)',
+        'POST api/conta/email' => 'conta: pede a troca do próprio e-mail, pedindo a senha atual (TrocaDeEmailTest)',
+        'POST api/conta/email/cancelar' => 'conta: cancela só a própria troca de e-mail pendente (TrocaDeEmailTest)',
+        'POST api/conta/confirmacao' => 'conta: manda o link de confirmação ao próprio e-mail (ConfirmarEmailTest)',
+        'POST api/conta/sair-dos-outros-aparelhos' => 'conta: encerra só as outras sessões e chaves da própria conta (MinhaContaSessoesTest)',
         'GET api/animais/racas' => 'catálogo de raças, igual para todos: não tem dado de fazenda',
         'GET api/motoristas' => 'catálogo de motoristas aprovados da plataforma: não tem dado de fazenda',
     ];
@@ -50,6 +57,10 @@ class TodasAsRotasTest extends TestCase
         'GET api/auth/csrf' => 'abre o cookie de sessão antes do login',
         'POST api/auth/registrar' => 'cria a conta: ainda não há quem entrar',
         'POST api/auth/login' => 'entrada na conta',
+        'POST api/auth/confirmar-email' => 'confirma o e-mail pelo link do e-mail (DA7): quem tem o link ainda não tem sessão; não abre sessão',
+        'POST api/auth/reenviar-confirmacao' => 'pede de novo o link de confirmação sem login (DA7): a resposta é a mesma com ou sem conta',
+        'POST api/auth/esqueci-senha' => 'pede o link de senha nova sem login (DA7): a resposta é a mesma com ou sem conta',
+        'POST api/auth/redefinir-senha' => 'cria a senha nova pelo link de uma hora (DA7): quem perdeu a senha não tem sessão; não abre sessão',
         'GET storage/{path}' => 'arquivos públicos do disco local',
         'PUT storage/{path}' => 'envio assinado para o disco local',
     ];

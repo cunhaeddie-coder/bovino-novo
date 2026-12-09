@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\Fazenda;
 use DomainException;
+use Illuminate\Support\Carbon;
 use LogicException;
 
 /**
@@ -15,6 +16,15 @@ use LogicException;
 final class HorarioDaFazenda
 {
     public const BRASILIA = 'America/Sao_Paulo';
+
+    /**
+     * O instante em horário de Brasília, para o que não tem fazenda (os e-mails da conta: "em 02/12/2026, às 14:05").
+     * Fica aqui porque só este arquivo e o `HojeDaFazenda` conhecem um horário pelo nome (HojeSoNaAjudaTest).
+     */
+    public static function emBrasilia(\DateTimeInterface $instante): Carbon
+    {
+        return Carbon::instance($instante)->setTimezone(self::BRASILIA);
+    }
 
     public const AMAZONAS = ['America/Manaus', 'America/Eirunepe'];
 
