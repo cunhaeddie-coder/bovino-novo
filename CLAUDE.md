@@ -107,7 +107,7 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
   - Antes do commit: `vendor/bin/pint --test`. Um hook da agência formata o PHP editado.
   - O `tests/Unit/HojeSoNaAjudaTest.php` proíbe em `app/` o "hoje" do servidor.
 - **Site:**
-  - `npm run lint` e `npm run build`.
+  - `npm run lint`, `npm run unidade` e `npm run build`. A CI roda os três, e o `unidade` traz regras do código que o lint não pega (a DSr1: nome de horário só em `lib/horario.ts`). Ele ficou de fora do PR #45 e quebrou a CI (09/12/2026).
   - `npm run typecheck`: num worktree novo, só passa depois de um `npm run build`, que gera os tipos.
   - Testes de tela: ver `e2e/LEIA-ME.md`. Num worktree, usar `E2E_PASTA_API`, `E2E_PORTA_API`, `E2E_PORTA_WEB` e `E2E_DB_DATABASE` próprios. Uma suíte por vez em cada banco e porta, com o MySQL do Laragon de pé.
   - Na CI, a suíte de tela roda em dois trabalhos ao mesmo tempo, `e2e (computador)` e `e2e (celular)`, no MySQL 8.0.46.

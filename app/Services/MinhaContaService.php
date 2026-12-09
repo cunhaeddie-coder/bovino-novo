@@ -3,13 +3,18 @@
 namespace App\Services;
 
 use App\Mail\ConfirmeEmailNovo;
+use App\Mail\PedidoDeExclusao;
 use App\Mail\SenhaAlterada;
+use App\Models\AceiteTermos;
 use App\Models\EventoConta;
 use App\Models\LinkDaConta;
+use App\Models\PedidoExclusao;
 use App\Models\Usuario;
 use App\Rules\SenhaNova;
 use App\Support\Aparelho;
 use App\Support\EnderecoDeEmail;
+use App\Support\Genero;
+use App\Support\HorarioDaFazenda;
 use App\Support\LinkDoSite;
 use DomainException;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -43,6 +48,7 @@ class MinhaContaService
             'usuario' => [
                 'id' => $conta->id,
                 'nome' => $conta->nome,
+                'genero' => $conta->genero,
                 'email' => $conta->email,
                 'email_confirmado' => $conta->email_confirmado_em !== null,
             ],
@@ -61,8 +67,7 @@ class MinhaContaService
                     'quando' => $evento->created_at->toIso8601String(),
                     'pela_agencia' => $evento->tipo === 'senha_redefinida_pela_agencia',
                 ])->all(),
-            // O aceite dos termos entra com o item 3.
-            'termos' => null,
+            'termos' => $this->aceiteDosTermos($conta),
         ];
     }
 
@@ -81,6 +86,26 @@ class MinhaContaService
             $antes = $conta->nome;
             $conta->forceFill(['nome' => $nome])->save();
             $this->historico->registrar($conta, $conta, 'nome_trocado', ['antes' => $antes, 'depois' => $nome]);
+        });
+
+        return $conta;
+    }
+
+    /** DA8c: o gênero da própria conta. O mesmo valor de antes não grava nada. */
+    public function trocarGenero(Usuario $conta, ?string $genero): Usuario
+    {
+        if ($genero === null || ! in_array($genero, Genero::VALORES, true)) {
+            throw new DomainException('Escolha o gênero.');
+        }
+
+        if ($genero === $conta->genero) {
+            return $conta;
+        }
+
+        DB::transaction(function () use ($conta, $genero) {
+            $antes = $conta->genero;
+            $conta->forceFill(['genero' => $genero])->save();
+            $this->historico->registrar($conta, $conta, 'genero_trocado', ['antes' => $antes, 'depois' => $genero]);
         });
 
         return $conta;
@@ -155,6 +180,46 @@ class MinhaContaService
     }
 
     /**
+     * DA6 (item 3): grava o pedido de exclusão e o fato no histórico, e avisa a agência. Um segundo pedido em 24 horas
+     * devolve o primeiro, sem gravar nem mandar nada de novo. Nada da conta nem da fazenda se apaga (INV-025).
+     *
+     * @return array{pedido_em: string, mensagem: string}
+     */
+    public function pedirExclusao(Usuario $conta, ?string $motivo): array
+    {
+        $motivo = $motivo === null || trim($motivo) === '' ? null : trim($motivo);
+
+        [$pedido, $novo] = DB::transaction(function () use ($conta, $motivo) {
+            // A linha da conta serializa dois pedidos ao mesmo tempo: só um nasce.
+            Usuario::lockForUpdate()->findOrFail($conta->id);
+
+            $recente = PedidoExclusao::where('usuario_id', $conta->id)->where('created_at', '>', now()->subHours(24))
+                ->orderBy('id')->first();
+            if ($recente !== null) {
+                return [$recente, false];
+            }
+
+            $pedido = PedidoExclusao::create(['usuario_id' => $conta->id, 'motivo' => $motivo, 'situacao' => 'recebido']);
+            $this->historico->registrar($conta, $conta, 'exclusao_de_dados_pedida', ['pedido' => $pedido->id]);
+
+            return [$pedido, true];
+        });
+
+        if ($novo) {
+            $fazendas = $conta->papeis()->with('fazenda')->orderBy('id')->get()
+                ->filter(fn ($papel) => $papel->fazenda !== null)
+                ->map(fn ($papel) => $papel->fazenda->nome.' ('.mb_strtolower(Genero::papel($papel->papel, $conta->genero)).')')->values()->all();
+            $this->enviar(config('bovino.email.suporte') ?: null, new PedidoDeExclusao($conta, $pedido, $fazendas));
+        }
+
+        return [
+            'pedido_em' => $pedido->created_at->toIso8601String(),
+            'mensagem' => 'Pedido enviado em '.HorarioDaFazenda::emBrasilia($pedido->created_at)->format('d/m/Y')
+                .'. A equipe Bovino vai responder no seu e-mail.',
+        ];
+    }
+
+    /**
      * DA5b: reserva a tentativa ANTES de conferir, compara o valor devolvido e devolve a reserva com a senha certa.
      * Sempre fora da transação da ação: dentro dela, o 422 desfaria a contagem.
      */
@@ -175,6 +240,14 @@ class MinhaContaService
         }
 
         RateLimiter::decrement($chave);
+    }
+
+    /** @return array{versao: string, aceito_em: string}|null o aceite mais novo da conta */
+    private function aceiteDosTermos(Usuario $conta): ?array
+    {
+        $aceite = AceiteTermos::where('usuario_id', $conta->id)->orderByDesc('id')->first();
+
+        return $aceite === null ? null : ['versao' => $aceite->versao, 'aceito_em' => $aceite->aceito_em->toIso8601String()];
     }
 
     private function trocaPendente(Usuario $conta): ?LinkDaConta
@@ -209,6 +282,7 @@ class MinhaContaService
             'email_confirmado' => 'E-mail confirmado',
             'termos_aceitos' => 'Termos aceitos (versão '.($dados['versao'] ?? '').')',
             'nome_trocado' => 'Nome trocado de '.($dados['antes'] ?? '').' para '.($dados['depois'] ?? ''),
+            'genero_trocado' => 'Gênero trocado para '.Genero::rotulo($dados['depois'] ?? null),
             'senha_trocada' => 'Senha trocada',
             'senha_redefinida' => 'Senha nova criada pelo "Esqueci minha senha"',
             'senha_redefinida_pela_agencia' => 'Senha redefinida pela equipe Bovino',

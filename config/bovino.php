@@ -36,6 +36,11 @@ return [
         'senha_atual_minutos' => (int) env('BOVINO_CONTA_SENHA_ATUAL_MINUTOS', 15),
     ],
 
+    'fazenda' => [
+        // Criar fazenda (DA5): 5 por dia por conta. Só conta a que nasce, não o reenvio nem a recusa.
+        'criar_por_dia' => (int) env('BOVINO_FAZENDA_CRIAR_POR_DIA', 5),
+    ],
+
     'senha' => [
         'minimo' => 8,
         // Consulta o serviço de senhas vazadas. Desligado no phpunit.xml e nos testes de tela.
@@ -44,6 +49,8 @@ return [
 
     'termos' => [
         'versao' => env('BOVINO_TERMOS_VERSAO', '2026-12-homologacao'),
+        // Dia em que esta versão foi publicada (a tela mostra "Versão X, de DD/MM/AAAA").
+        'publicado_em' => env('BOVINO_TERMOS_PUBLICADO_EM', '2026-12-02'),
     ],
 
     'cloudflare' => [

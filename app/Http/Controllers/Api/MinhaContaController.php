@@ -7,6 +7,7 @@ use App\Services\ConfirmacaoDeEmailService;
 use App\Services\MinhaContaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
 use Laravel\Sanctum\PersonalAccessToken;
 
 /**
@@ -30,6 +31,14 @@ class MinhaContaController extends Controller
         $conta = $this->conta->trocarNome($request->user(), $this->texto($request, 'nome'));
 
         return response()->json(['usuario' => ['id' => $conta->id, 'nome' => $conta->nome]]);
+    }
+
+    public function genero(Request $request): JsonResponse
+    {
+        $genero = $request->input('genero');
+        $conta = $this->conta->trocarGenero($request->user(), is_string($genero) ? $genero : null);
+
+        return response()->json(['usuario' => ['id' => $conta->id, 'genero' => $conta->genero]]);
     }
 
     public function senha(Request $request): JsonResponse
@@ -72,6 +81,16 @@ class MinhaContaController extends Controller
         $quantos = $this->conta->sairDosOutrosAparelhos($request->user(), $this->sessaoAtual($request), $this->chaveAtual($request));
 
         return response()->json(['sessoes_encerradas' => $quantos]);
+    }
+
+    public function pedidoExclusao(Request $request): JsonResponse
+    {
+        $motivo = $request->input('motivo');
+        Validator::make(['motivo' => $motivo], ['motivo' => ['nullable', 'string', 'max:2000']], [
+            'motivo.*' => 'O motivo pode ter até 2000 letras.',
+        ])->validate();
+
+        return response()->json($this->conta->pedirExclusao($request->user(), is_string($motivo) ? $motivo : null));
     }
 
     /** O id da sessão desta requisição (o valor do cookie): só serve para NÃO apagá-la; nunca sai na resposta. */

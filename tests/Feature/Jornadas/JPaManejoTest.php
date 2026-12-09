@@ -75,7 +75,7 @@ class JPaManejoTest extends TestCase
             $this->assertSame(0, DB::table($tabela)->count(), "{$tabela} deve começar vazia");
         }
         $this->elencoDoProdutor('Rogério Albuquerque', 'rogerio@pontedepedra.test', 'Fazenda Ponte de Pedra', 'MS', '11144477735');
-        $this->assertSame(0, DB::table('eventos_dominio')->count());
+        $this->assertSame(['fazenda_criada'], DB::table('eventos_dominio')->pluck('tipo')->all(), 'só a fazenda criada pela rota gerou evento');
 
         // ---- pa.1 a configuração: nada vem preenchido; um assunto por vez ----------------------
         $config = $this->ler('/api/configuracoes')->assertOk()->json();

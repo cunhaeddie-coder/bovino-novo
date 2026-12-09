@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Fazenda extends Model
 {
-    protected $fillable = ['nome', 'estado', 'fuso', 'titular_id', 'descricao', 'logo_url', 'website', 'raca_principal', 'slug', 'ativo'];
+    protected $fillable = ['nome', 'estado', 'fuso', 'titular_id', 'criada_por_id', 'chave_idempotencia', 'descricao', 'logo_url', 'website', 'raca_principal', 'slug', 'ativo'];
 
     protected $casts = [
         'ativo' => 'boolean',
