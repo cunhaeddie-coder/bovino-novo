@@ -130,15 +130,21 @@ class FazendaService
             return Titular::create(['documento' => $documento, 'tipo_documento' => strlen($documento) === 11 ? 'cpf' : 'cnpj']);
         }
 
+        // A trava da linha do titular põe em fila duas contas que disputam o mesmo titular; as leituras de depois também travam (sharedLock),
+        // porque a leitura comum, na transação já aberta, vê a foto de antes da outra conta gravar (REPEATABLE READ) e acharia o titular livre.
+        Titular::lockForUpdate()->findOrFail($titular->id);
+
+        $fazendaIds = Fazenda::where('titular_id', $titular->id)->sharedLock()->pluck('id');
+
         // No item 3, "dono ativo" é ter o papel `dono` (a T42 troca para papel ativo de fazenda não apagada).
-        $ehDono = Papel::where('usuario_id', $usuario->id)->where('papel', 'dono')
-            ->whereIn('fazenda_id', Fazenda::where('titular_id', $titular->id)->select('id'))->exists();
+        $ehDono = $fazendaIds->isNotEmpty() && Papel::where('usuario_id', $usuario->id)->where('papel', 'dono')
+            ->whereIn('fazenda_id', $fazendaIds)->sharedLock()->exists();
         if ($ehDono) {
             return $titular;
         }
 
-        $temFazenda = Fazenda::where('titular_id', $titular->id)->exists();
-        $temConferencia = Kyc::where('titular_id', $titular->id)->exists() || Conta::where('titular_id', $titular->id)->exists();
+        $temFazenda = $fazendaIds->isNotEmpty();
+        $temConferencia = Kyc::where('titular_id', $titular->id)->sharedLock()->exists() || Conta::where('titular_id', $titular->id)->sharedLock()->exists();
 
         if ($temFazenda || $temConferencia) {
             throw new DomainException('Este CPF ou CNPJ já é titular de uma fazenda de outra conta. Para usar este documento, fale com o suporte: '.config('bovino.email.suporte').'.');
