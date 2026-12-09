@@ -57,7 +57,7 @@ A Lei Geral de Proteção de Dados, a LGPD, dá a você direitos sobre os seus d
 - informação sobre com quem os dados foram compartilhados;
 - a retirada de uma autorização que você tenha dado.
 
-Para pedir qualquer um deles, use o Fale com o suporte, na Minha conta. Você pode corrigir o seu nome, o seu e-mail e a sua senha direto na Minha conta, quando quiser.
+Para pedir qualquer um deles, escreva ao suporte pelo e-mail {email_suporte}. Você pode corrigir o seu nome, o seu e-mail e a sua senha direto na Minha conta, quando quiser.
 
 ## Cookies e rastreamento
 
@@ -87,4 +87,4 @@ Esta política pode mudar. Quando sair uma versão nova, o sistema avisa e pede 
 
 ## Fale com o suporte
 
-Para dúvidas sobre os seus dados ou para usar os seus direitos, use o Fale com o suporte, na Minha conta.
+Para dúvidas sobre os seus dados ou para usar os seus direitos, escreva ao suporte pelo e-mail {email_suporte}.

@@ -8,6 +8,7 @@ use App\Models\Papel;
 use App\Models\Usuario;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Laravel\Sanctum\Sanctum;
 use Tests\Feature\VerticalConta\Apoio\AjudaDaConta;
@@ -94,6 +95,47 @@ class TermosTest extends TestCase
                 $this->assertNotSame('', trim($bloco['texto']));
                 $this->assertStringNotContainsString('<', $bloco['texto'], 'a API não manda HTML');
             }
+        }
+    }
+
+    public function test_o_endereco_do_suporte_entra_no_lugar_da_marca(): void
+    {
+        config(['bovino.email.suporte' => 'ajuda@bovino.test']);
+
+        $resposta = $this->getJson('/api/termos')->assertOk();
+
+        foreach (['termos', 'privacidade'] as $texto) {
+            $todos = collect($resposta->json("{$texto}.blocos"))->pluck('texto')->implode(' ');
+            $this->assertStringContainsString('escreva ao suporte pelo e-mail ajuda@bovino.test.', $todos);
+            $this->assertStringNotContainsString('{email_suporte}', $todos);
+        }
+    }
+
+    public function test_sem_endereco_configurado_traz_o_aviso_e_registra_o_log(): void
+    {
+        config(['bovino.email.suporte' => null]);
+        Log::spy();
+
+        $resposta = $this->getJson('/api/termos')->assertOk();
+
+        $todos = collect($resposta->json('termos.blocos'))->pluck('texto')->implode(' ');
+        $this->assertStringContainsString('(endereço do suporte ainda não configurado)', $todos);
+        $this->assertStringNotContainsString('{email_suporte}', $todos);
+        Log::shouldHaveReceived('warning')->atLeast()->once();
+    }
+
+    public function test_o_hash_do_aceite_e_o_do_arquivo_com_qualquer_endereco(): void
+    {
+        $esperado = [$this->hashDoArquivo('termos-de-uso.md'), $this->hashDoArquivo('politica-de-privacidade.md')];
+
+        foreach (['primeiro@bovino.test', 'segundo@outro.test'] as $email) {
+            config(['bovino.email.suporte' => $email]);
+            DB::table('aceites_termos')->delete();
+            $this->comoSite($this->entrar())->postJson('/api/termos/aceitar', ['versao' => $this->versao()])->assertOk();
+
+            $aceite = DB::table('aceites_termos')->where('usuario_id', $this->ana->id)->sole();
+            $this->assertSame($esperado[0], $aceite->hash_termos);
+            $this->assertSame($esperado[1], $aceite->hash_privacidade);
         }
     }
 

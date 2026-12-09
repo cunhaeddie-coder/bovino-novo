@@ -68,4 +68,4 @@ Guardamos qual versão você aceitou, quando, e o endereço e o navegador usados
 
 ## Fale com o suporte
 
-Para tirar dúvidas, pedir ajuda ou tratar de qualquer ponto destes termos, use o Fale com o suporte, na Minha conta.
+Para tirar dúvidas, pedir ajuda ou tratar de qualquer ponto destes termos, escreva ao suporte pelo e-mail {email_suporte}.

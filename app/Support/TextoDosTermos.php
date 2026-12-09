@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 /**
@@ -30,6 +31,25 @@ class TextoDosTermos
         return $hash !== false ? $hash : throw new RuntimeException("Texto dos termos não encontrado: {$versao}/{$arquivo}.");
     }
 
+    /**
+     * A marca `{email_suporte}` vira o endereço configurado só ao mostrar; o hash do aceite é o do arquivo
+     * (com a marca), então trocar o endereço não pede aceite novo.
+     */
+    private static function trocarMarcas(string $conteudo): string
+    {
+        if (! str_contains($conteudo, '{email_suporte}')) {
+            return $conteudo;
+        }
+
+        $email = config('bovino.email.suporte');
+        if (! is_string($email) || trim($email) === '') {
+            Log::warning('O endereço do suporte (BOVINO_EMAIL_SUPORTE) não está configurado: os termos mostram o aviso no lugar.');
+            $email = '(endereço do suporte ainda não configurado)';
+        }
+
+        return str_replace('{email_suporte}', trim($email), $conteudo);
+    }
+
     /** @return array{titulo: string, blocos: list<array{tipo: string, texto: string}>} */
     public static function ler(string $versao, string $arquivo): array
     {
@@ -38,6 +58,8 @@ class TextoDosTermos
         if ($conteudo === false) {
             throw new RuntimeException("Texto dos termos não encontrado: {$versao}/{$arquivo}.");
         }
+
+        $conteudo = self::trocarMarcas($conteudo);
 
         $titulo = '';
         $blocos = [];
