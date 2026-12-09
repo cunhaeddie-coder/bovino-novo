@@ -29,7 +29,18 @@ class CadastroService
 
     public function cadastrar(string $nome, string $email, string $senha): void
     {
-        // O hash sai antes de saber se o e-mail existe: os dois caminhos gastam o mesmo tempo.
+        // Todo o trabalho sai depois da resposta (como o "Esqueci minha senha"): o tempo de resposta não diz se o e-mail tem conta (P1).
+        defer(function () use ($nome, $email, $senha) {
+            try {
+                $this->processar($nome, $email, $senha);
+            } catch (Throwable $erro) {
+                Log::warning('Falha no cadastro: '.$erro->getMessage());
+            }
+        });
+    }
+
+    private function processar(string $nome, string $email, string $senha): void
+    {
         $hash = Hash::make($senha);
 
         $conta = Usuario::where('email', $email)->first();

@@ -67,7 +67,11 @@ class CadastroTest extends TestCase
 
     public function test_e_mail_novo_grava_o_aceite_os_dois_eventos_e_o_link(): void
     {
-        $this->cadastrar(['nome' => 'Elisa Prado', 'email' => 'elisa.prado@exemplo.test'])->assertStatus(202);
+        $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.9'])->withHeader('User-Agent', 'Navegador-da-Elisa/1.0')
+            ->postJson('/api/auth/registrar', [
+                'nome' => 'Elisa Prado', 'email' => 'elisa.prado@exemplo.test', 'senha' => self::SENHA,
+                'senha_confirmacao' => self::SENHA, 'termos_versao' => $this->versao,
+            ])->assertStatus(202);
 
         $elisa = Usuario::where('email', 'elisa.prado@exemplo.test')->sole();
 
@@ -75,6 +79,8 @@ class CadastroTest extends TestCase
         $this->assertSame($this->versao, $aceite->versao);
         $this->assertSame(64, strlen($aceite->hash_termos));
         $this->assertSame(64, strlen($aceite->hash_privacidade));
+        $this->assertSame('203.0.113.9', $aceite->ip, 'o aceite, gravado depois da resposta, guarda o endereço do pedido');
+        $this->assertSame('Navegador-da-Elisa/1.0', $aceite->user_agent);
 
         $tipos = EventoConta::where('usuario_id', $elisa->id)->orderBy('id')->pluck('tipo')->all();
         $this->assertSame(['conta_criada', 'termos_aceitos'], $tipos);

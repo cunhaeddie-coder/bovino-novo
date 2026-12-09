@@ -80,7 +80,8 @@ class TermosService
             ]));
         } catch (QueryException $erro) {
             if ($erro->getCode() === '23000') {
-                return AceiteTermos::where('usuario_id', $conta->id)->where('versao', $versao)->firstOrFail();
+                // Com trava: a leitura sem trava, numa transação já aberta, lê a foto de antes do outro aceite gravar (MySQL, REPEATABLE READ).
+                return AceiteTermos::where('usuario_id', $conta->id)->where('versao', $versao)->lockForUpdate()->firstOrFail();
             }
             throw $erro;
         }
