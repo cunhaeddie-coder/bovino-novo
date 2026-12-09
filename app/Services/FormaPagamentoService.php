@@ -317,7 +317,7 @@ class FormaPagamentoService
      */
     private function entregarAnimal(int $usuarioId, FormaPagamento $forma, int $fazendaId, int $animalId, float $valorDaTroca, string $data, array $parcelas): Venda
     {
-        return app(VendaService::class)->registrar(
+        $resultado = app(VendaService::class)->registrar(
             $usuarioId,
             $fazendaId,
             [$animalId],
@@ -325,7 +325,13 @@ class FormaPagamentoService
             $data,
             "forma-pagamento-{$forma->id}:especie",
             $parcelas
-        )['venda'];
+        );
+
+        if ($resultado['reenvio_detectado']) {
+            app(VendaService::class)->garantirVendaDaOperacao($resultado['venda'], [$animalId], $valorDaTroca);
+        }
+
+        return $resultado['venda'];
     }
 
     /**
@@ -336,7 +342,7 @@ class FormaPagamentoService
      */
     private function receberAnimal(int $usuarioId, FormaPagamento $forma, int $fazendaId, Fornecedor $fornecedor, float $valorDaTroca, string $data, array $parcelas): array
     {
-        return app(CompraService::class)->registrar(
+        $resultado = app(CompraService::class)->registrar(
             $usuarioId,
             $fazendaId,
             $fornecedor->id,
@@ -345,6 +351,12 @@ class FormaPagamentoService
             "forma-pagamento-{$forma->id}:recebimento",
             $parcelas
         );
+
+        if ($resultado['reenvio_detectado'] && round((float) $resultado['compra']->valor_total, 2) !== round($valorDaTroca, 2)) {
+            throw new DomainException('A chave de reenvio já pertence a outra compra: nenhum efeito aplicado.');
+        }
+
+        return $resultado;
     }
 
     /**

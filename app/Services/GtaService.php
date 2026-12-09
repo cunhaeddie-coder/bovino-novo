@@ -132,6 +132,12 @@ class GtaService
                 $gta->chave_idempotencia.':venda'
             );
 
+            if ($resultadoVenda['reenvio_detectado']) {
+                app(VendaService::class)->garantirVendaDaOperacao(
+                    $resultadoVenda['venda'], $gta->animal_ids, (float) $gta->valor_bruto
+                );
+            }
+
             $gta->update([
                 'venda_id' => $resultadoVenda['venda']->id,
                 'status' => 'concluida',
