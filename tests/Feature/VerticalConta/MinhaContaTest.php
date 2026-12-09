@@ -8,11 +8,13 @@ use App\Models\Fazenda;
 use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\HistoricoDaConta;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
 use Laravel\Sanctum\Sanctum;
 use Tests\Feature\VerticalConta\Apoio\AjudaDaConta;
 use Tests\TestCase;
@@ -302,6 +304,9 @@ class MinhaContaTest extends TestCase
 
     public function test_senha_atual_certa_devolve_a_reserva_do_limite(): void
     {
+        // Este teste é do limite da senha atual: o da troca de e-mail (5 por hora, LimiteDaTrocaDeEmailTest) sai do caminho.
+        RateLimiter::for('trocar-email', fn () => Limit::none());
+
         for ($i = 1; $i <= 4; $i++) {
             $this->postJson('/api/conta/email', ['email_novo' => 'ana.nova@exemplo.test', 'senha_atual' => "errada-numero-{$i}"])->assertStatus(422);
         }
