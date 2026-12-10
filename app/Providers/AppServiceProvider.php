@@ -89,6 +89,13 @@ class AppServiceProvider extends ServiceProvider
                 ], 429, $headers));
         });
 
+        // DA5d: a conferência de senha vazada chama um serviço de fora. 10 conferências a cada 15 minutos por endereço,
+        // recusadas ou não, nas três telas de senha nova (cadastro, Minha conta e "Esqueci minha senha"). Quem conta é a
+        // `SenhaNova` (a mesma `ContagemAtomica` da DA5b), e não um middleware: o cadastro confere antes do `criar-conta`.
+        RateLimiter::for('conferir-senha', function (Request $request) {
+            return Limit::perMinutes(15, 10)->by('conferir-senha|'.$request->ip());
+        });
+
         // Usar um link (confirmar o e-mail, senha nova; no item 5, consultar e aceitar convite): 20 por minuto por endereço.
         RateLimiter::for('usar-link', function (Request $request) {
             return Limit::perMinute(20)->by('usar-link|'.$request->ip())

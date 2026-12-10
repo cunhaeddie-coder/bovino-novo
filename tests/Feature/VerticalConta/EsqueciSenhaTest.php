@@ -146,7 +146,7 @@ class EsqueciSenhaTest extends TestCase
         config(['bovino.senha.conferir_vazamento' => true]);
         $hash = strtoupper(sha1('Girassol-Raro-93'));
         Http::fake(['api.pwnedpasswords.com/range/*' => Http::response(substr($hash, 5).":4321\r\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:2", 200)]);
-        $this->redefinir($token, 'Girassol-Raro-93')->assertStatus(422)->assertJsonPath('mensagem', 'Esta senha apareceu num vazamento conhecido na internet. Escolha outra.');
+        $this->redefinir($token, 'Girassol-Raro-93')->assertStatus(422)->assertJsonPath('mensagem', 'Essa senha é muito comum e fácil de adivinhar. Crie uma senha mais forte.');
 
         $this->assertNull(LinkDaConta::sole()->usado_em, 'a recusa não gasta o link');
         $this->assertTrue(Hash::check('senha-antiga-1', $this->ana->fresh()->senha));
