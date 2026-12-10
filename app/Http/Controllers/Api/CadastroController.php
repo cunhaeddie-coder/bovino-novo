@@ -52,15 +52,16 @@ class CadastroController extends Controller
             'termos_versao.*' => TermosService::MENSAGEM_VERSAO,
         ])->validate();
 
-        // DA5c: só o formulário completo conta nos limites. A ordem é garantida aqui, e não pela lista de prioridade
-        // dos middlewares (que o Laravel reordena): as conferências baratas acima, depois a contagem (o mesmo
-        // `LimiteAtomico` da DA5b, com o limite nomeado `criar-conta`) e, só então, a do serviço de fora.
-        return app(LimiteAtomico::class)->handle($request, function () use ($campo, $email) {
-            $vazada = SenhaNova::erro($campo('senha'));
-            if ($vazada !== null) {
-                throw ValidationException::withMessages(['senha' => $vazada]);
-            }
+        // DA5c e DA5d: a ordem é garantida aqui, e não pela lista de prioridade dos middlewares (que o Laravel
+        // reordena): as conferências baratas acima, a de senha vazada (limite próprio `conferir-senha`, dentro da
+        // `SenhaNova`), depois a contagem do `criar-conta` (o mesmo `LimiteAtomico` da DA5b) e, só então, o serviço.
+        // A senha recusada não gasta o `criar-conta`.
+        $vazada = SenhaNova::erro($campo('senha'));
+        if ($vazada !== null) {
+            throw ValidationException::withMessages(['senha' => $vazada]);
+        }
 
+        return app(LimiteAtomico::class)->handle($request, function () use ($campo, $email) {
             $this->cadastro->cadastrar($campo('nome'), $campo('genero'), (string) $email, $campo('senha'));
 
             return response()->json([

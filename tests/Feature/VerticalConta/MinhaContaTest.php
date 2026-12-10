@@ -231,7 +231,7 @@ class MinhaContaTest extends TestCase
 
         $this->trocarSenha(['senha_nova' => 'Girassol-Raro-93', 'senha_nova_confirmacao' => 'Girassol-Raro-93'])
             ->assertStatus(422)
-            ->assertJsonPath('mensagem', 'Esta senha apareceu num vazamento conhecido na internet. Escolha outra.');
+            ->assertJsonPath('mensagem', 'Essa senha é muito comum e fácil de adivinhar. Crie uma senha mais forte.');
 
         $this->assertTrue(Hash::check(self::ATUAL, $this->ana->fresh()->senha));
     }

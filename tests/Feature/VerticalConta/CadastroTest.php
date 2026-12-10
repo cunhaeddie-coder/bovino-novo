@@ -343,7 +343,9 @@ class CadastroTest extends TestCase
         $this->cadastrar(['email' => $email])->assertStatus(429);
     }
 
-    public function test_senha_vazada_conta_no_limite_porque_a_conferencia_vem_depois_de_contar(): void
+    // DA5d (muda o sentido do teste da DA5c): a senha recusada pela conferência de vazamento vem antes da contagem
+    // e não gasta o `criar-conta`. O limite próprio dela, `conferir-senha`, está em `ConferirSenhaTest`.
+    public function test_senha_vazada_nao_conta_no_limite_do_cadastro(): void
     {
         config(['bovino.senha.conferir_vazamento' => true]);
         $sha = strtoupper(sha1('Cavalo-Azul-77'));
@@ -355,7 +357,7 @@ class CadastroTest extends TestCase
                 ->assertStatus(422)->assertJsonValidationErrors('senha');
         }
 
-        $this->cadastrar(['email' => $email])->assertStatus(429);
-        $this->assertSame(0, Usuario::count());
+        $this->cadastrar(['email' => $email])->assertStatus(202);
+        $this->assertSame(1, Usuario::count());
     }
 }
