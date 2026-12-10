@@ -4,7 +4,7 @@ namespace App\Services;
 
 use App\Models\Animal;
 use App\Models\MarcacaoCio;
-use App\Models\Usuario;
+use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -32,8 +32,7 @@ class MarcacaoCioService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($marcacao->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $marcacao->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 

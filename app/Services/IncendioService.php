@@ -3,8 +3,8 @@
 namespace App\Services;
 
 use App\Models\Incendio;
+use App\Models\Papel;
 use App\Models\Piquete;
-use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -30,8 +30,7 @@ class IncendioService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($incendio->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $incendio->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 

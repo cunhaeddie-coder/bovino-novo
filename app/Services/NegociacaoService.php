@@ -9,7 +9,7 @@ use App\Models\Fazenda;
 use App\Models\Fornecedor;
 use App\Models\Kyc;
 use App\Models\Negociacao;
-use App\Models\Usuario;
+use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\DivisaoIgual;
 use App\Support\HojeDaFazenda;
@@ -43,9 +43,8 @@ class NegociacaoService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        $temRelacao = $usuario->temRelacaoComFazenda($negociacao->fazenda_compradora_id)
-            || $usuario->temRelacaoComFazenda($negociacao->anuncio->fazenda_id);
+        $temRelacao = app(Acesso::class)->temPapel($usuarioId, $negociacao->fazenda_compradora_id, Papel::QUEM_OPERA)
+            || app(Acesso::class)->temPapel($usuarioId, $negociacao->anuncio->fazenda_id, Papel::QUEM_OPERA);
 
         return $temRelacao ? $negociacao : null;
     }
@@ -183,12 +182,11 @@ class NegociacaoService
             throw new DomainException("Negociação #{$negociacaoId} não encontrada.");
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
         $fazendaVendedoraId = $negociacao->anuncio->fazenda_id;
-        if ($usuario->temRelacaoComFazenda($fazendaVendedoraId)) {
+        if (app(Acesso::class)->temPapel($usuarioId, $fazendaVendedoraId, Papel::QUEM_OPERA)) {
             $fazendaQueCancela = $fazendaVendedoraId;
             $quem = 'vendedor';
-        } elseif ($usuario->temRelacaoComFazenda($negociacao->fazenda_compradora_id)) {
+        } elseif (app(Acesso::class)->temPapel($usuarioId, $negociacao->fazenda_compradora_id, Papel::QUEM_OPERA)) {
             $fazendaQueCancela = $negociacao->fazenda_compradora_id;
             $quem = 'comprador';
         } else {

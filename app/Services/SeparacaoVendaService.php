@@ -2,8 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\Papel;
 use App\Models\SeparacaoVenda;
-use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
 use DomainException;
@@ -30,8 +30,7 @@ class SeparacaoVendaService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($separacao->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $separacao->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 

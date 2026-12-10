@@ -3,8 +3,8 @@
 namespace App\Services;
 
 use App\Models\Animal;
+use App\Models\Papel;
 use App\Models\Pesagem;
-use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -29,8 +29,7 @@ class PesagemService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($pesagem->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $pesagem->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 

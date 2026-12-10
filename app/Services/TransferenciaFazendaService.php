@@ -4,9 +4,9 @@ namespace App\Services;
 
 use App\Models\Animal;
 use App\Models\Fazenda;
+use App\Models\Papel;
 use App\Models\TransferenciaAnimal;
 use App\Models\TransferenciaFazenda;
-use App\Models\Usuario;
 use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -29,9 +29,8 @@ class TransferenciaFazendaService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($transferencia->fazenda_origem_id)
-            && ! $usuario->temRelacaoComFazenda($transferencia->fazenda_destino_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $transferencia->fazenda_origem_id, Papel::QUEM_OPERA)
+            && ! app(Acesso::class)->temPapel($usuarioId, $transferencia->fazenda_destino_id, Papel::QUEM_OPERA)) {
             return null;
         }
 

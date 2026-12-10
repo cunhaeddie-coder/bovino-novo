@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Papel;
 use App\Models\Sugestao;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
@@ -27,8 +28,7 @@ class SugestaoService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($sugestao->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $sugestao->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 

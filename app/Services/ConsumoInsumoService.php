@@ -4,7 +4,7 @@ namespace App\Services;
 
 use App\Models\ConsumoInsumo;
 use App\Models\Insumo;
-use App\Models\Usuario;
+use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\UnidadeDoInsumo;
 use DomainException;
@@ -30,8 +30,7 @@ class ConsumoInsumoService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($consumo->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $consumo->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 

@@ -4,7 +4,7 @@ namespace App\Services;
 
 use App\Models\Animal;
 use App\Models\Morte;
-use App\Models\Usuario;
+use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
 use Carbon\Carbon;
 use DomainException;
@@ -31,8 +31,7 @@ class MorteService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($morte->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $morte->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 

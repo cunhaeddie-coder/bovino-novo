@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Models\Gta;
-use App\Models\Usuario;
+use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
 use DomainException;
@@ -29,8 +29,7 @@ class GtaService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($gta->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $gta->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\ConversaSuporte;
+use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use DomainException;
@@ -25,8 +26,7 @@ class ConversaSuporteService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($conversa->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $conversa->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 

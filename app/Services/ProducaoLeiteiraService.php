@@ -3,8 +3,8 @@
 namespace App\Services;
 
 use App\Models\Animal;
+use App\Models\Papel;
 use App\Models\ProducaoLeiteira;
-use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -32,8 +32,7 @@ class ProducaoLeiteiraService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($producao->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $producao->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 
