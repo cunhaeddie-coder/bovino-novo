@@ -3,16 +3,18 @@
 namespace App\Models;
 
 use App\Support\HorarioDaFazenda;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Fazenda extends Model
 {
-    protected $fillable = ['nome', 'estado', 'fuso', 'titular_id', 'criada_por_id', 'chave_idempotencia', 'descricao', 'logo_url', 'website', 'raca_principal', 'slug', 'ativo'];
+    protected $fillable = ['nome', 'estado', 'fuso', 'titular_id', 'criada_por_id', 'chave_idempotencia', 'descricao', 'logo_url', 'website', 'raca_principal', 'slug', 'ativo', 'apagada_em', 'apagada_por_id'];
 
     protected $casts = [
         'ativo' => 'boolean',
+        'apagada_em' => 'datetime',
     ];
 
     /** DAr13/INV-071: ninguém grava um estado sem o horário certo (a última barreira). */
@@ -23,6 +25,12 @@ class Fazenda extends Model
 
     // SCHEMA-CONTRATO-TITULAR.md §3 - titular_id pode ser sobrescrito
     // (trocar de Titular substitui o anterior, sem historico nesta rodada).
+    /** DA11: a fazenda apagada fica no banco, mas não é de ninguém (DA15). */
+    public function scopeNaoApagadas(Builder $consulta): void
+    {
+        $consulta->whereNull('apagada_em');
+    }
+
     public function titular(): BelongsTo
     {
         return $this->belongsTo(Titular::class);

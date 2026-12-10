@@ -20,6 +20,7 @@ use Tests\Feature\Acesso\Cenario;
  *   'tipo'     => null, um tipo ('venda') ou a lista de tipos, um por {x}, na ordem; cada tipo vem de 'registros'
  *   'pedido'   => fn (Cenario $c): array, SEM o fazenda_id: a consulta ou o corpo. Rota que grava leva pedido
  *                 válido e diferente de todas as outras (R3), com a chave de `$c->chave()`
+ *   'acesso'   => 'operar' (dono e gerente passam) | 'dono' (só o dono; o gerente recebe a recusa igual). Obrigatório em toda linha
  *   'pendente' => null, ou SÓ o código do achado de vazamento (DOP3). A linha pendente é pulada; a descrição
  *                 fica no arquivo privado, nunca aqui nem no registro público.
  *
@@ -33,6 +34,7 @@ $linha = fn (string $caminho, ?string $tipo = null): array => [
     'tipo' => $tipo,
     'pedido' => fn (Cenario $c): array => [],
     'pendente' => null,
+    'acesso' => 'operar',
 ];
 
 return [

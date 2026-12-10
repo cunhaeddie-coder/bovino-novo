@@ -82,7 +82,7 @@ class PesagemFronteirasTest extends TestCase
     public function test_funcionario_com_relacao_com_a_fazenda_tambem_registra_pesagem(): void
     {
         $eddie = Usuario::create(['nome' => 'Eddie'])->id;
-        Papel::create(['usuario_id' => $eddie, 'fazenda_id' => $this->fazenda, 'papel' => 'vaqueiro']);
+        Papel::create(['usuario_id' => $eddie, 'fazenda_id' => $this->fazenda, 'papel' => 'gerente']);
 
         $registro = $this->pesagens->registrar($eddie, $this->fazenda, $this->vaca, 280.0, '2026-01-01 08:00:00', 'pesagem-vaqueiro');
 

@@ -3,6 +3,7 @@
 namespace Tests\Feature\Acesso;
 
 use App\Models\Fazenda;
+use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\IntelligenciaMercadoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -15,16 +16,19 @@ use Tests\TestCase;
 
 /**
  * O teste que percorre todas as rotas com login (DOP3, forma da DA12). Para cada rota com `auth:sanctum`:
- *  - a pessoa de outra fazenda chama a rota com a fazenda da dona e recebe a recusa de acesso de hoje
- *    ("Operação recusada: usuário … sem relação com a Fazenda …"), sem nenhum efeito no banco (`Efeitos::de`);
+ *  - a pessoa de outra fazenda chama a rota com a fazenda da dona e recebe a recusa igual da DA12, o corpo exato
+ *    `{"mensagem":"Fazenda não encontrada.","codigo":"fazenda_nao_encontrada"}` (lido do JSON), sem número, sem nenhum efeito no banco
+ *    (`Efeitos::de`);
  *  - se a rota recebe um registro da dona (no caminho, pelo 'tipo', ou no corpo, com 'registro_no_corpo' => true),
  *    a pessoa de fora chama de novo com o mesmo pedido (com os registros da dona), mas com a fazenda dela, e recebe a
- *    recusa de acesso ou o "não encontrado" do registro de outra fazenda, também sem efeito;
- *  - a dona chama com o mesmo pedido e passa (2xx): prova que a recusa de cima foi de acesso, não de validação.
+ *    recusa igual ou o "não encontrado" do próprio registro (INV-029), sem as frases de acesso de antes, também sem efeito;
+ *  - cada linha diz o 'acesso': 'operar' (dono e gerente) ou 'dono'. Na linha 'operar' quem passa é o gerente da fazenda da
+ *    dona; na linha 'dono' o gerente chama primeiro e recebe a recusa igual, sem efeito, e depois a dona passa (2xx).
+ *    Passar com o mesmo pedido prova que a recusa de cima foi de acesso, não de validação.
  * Uma recusa de validação não conta: esconderia a falta da conferência.
  *
  * Rota nova sem linha faz o teste falhar (`test_toda_rota_com_login_tem_linha_ou_motivo`), e linha de 'corpo' sem 'tipo'
- * que não diga 'registro_no_corpo' (true ou false) também. As linhas ficam em
+ * que não diga 'registro_no_corpo' (true ou false) também, e a linha sem o 'acesso' (operar ou dono). As linhas ficam em
  * `Rotas/*.php`, um arquivo por grupo (formato em `Rotas/Leituras.php`). Linha `pendente` (só o código do achado
  * de vazamento) é pulada; a descrição fica no arquivo privado da pasta `bovino`, nunca no teste.
  */
@@ -70,22 +74,33 @@ class TodasAsRotasTest extends TestCase
         'PUT storage/{path}' => 'envio assinado para o disco local',
     ];
 
-    // DOP3: a recusa ainda não é igual em todo lugar (isso é do item 4). Os dois passos aceitam só as frases de acesso de hoje,
-    // com as variações; mensagem de validação não entra.
-    private const ACESSO = '/^Operação recusada: usuário .*sem relação com (a|nenhuma das) Fazenda|sem relação com a Fazenda do usuário|não encontrad[oa]|não pertence/u';
+    // DA12: a recusa de acesso é uma só, com o `codigo` e sem número, para a fazenda que não existe, a de outra pessoa, a apagada,
+    // a de quem foi tirado e o gerente numa ação de dono.
+    private const RECUSA_IGUAL = ['mensagem' => 'Fazenda não encontrada.', 'codigo' => 'fazenda_nao_encontrada'];
 
-    // Passo 2: além das frases de acesso, duas rotas recusam o animal da dona com a frase da própria regra ("só animais ativos da fazenda").
-    // É recusa de fazenda (o registro de outra fazenda não entra), mas com outro texto: uniformizar é do item 4.
-    private const NAO_ENCONTRADO = '/^Operação recusada: usuário .*sem relação com (a|nenhuma das) Fazenda|sem relação com a Fazenda do usuário|não encontrad[oa]|não pertence|animais não são ativos desta fazenda|aceita animais ativos da própria Fazenda/u';
+    // As frases de acesso de antes da DA12: nenhuma recusa pode voltar a dizê-las.
+    private const FRASES_DE_ANTES = '/Operação recusada: .*sem relação|sem relação com a Fazenda do usuário/u';
+
+    // Passo 2: o registro da dona com a fazenda de quem pede continua com a recusa do próprio registro (DA12, INV-029). Duas recusas de
+    // posse (lote e anúncio) ficam com outra redação, que não muda: a mesma frase serve ao animal da própria fazenda que já saiu do
+    // rebanho, e não diz se o animal existe.
+    private const NAO_ENCONTRADO = '/não encontrad[oa]|não pertence|animais não são ativos desta fazenda|aceita animais ativos da própria Fazenda/u';
 
     private const EMAIL_DONA = 'dona@elenco-rotas.test';
 
     private const EMAIL_FORASTEIRO = 'forasteiro@elenco-rotas.test';
 
+    private const EMAIL_GERENTE = 'gerente@elenco-rotas.test';
+
     /** @var array<string,string> o token de cada pessoa: o login do site fecha a sessão anterior e tem limite de tentativas */
     private array $tokens = [];
 
     private string $quem = self::EMAIL_DONA;
+
+    /** Quantas linhas o gerente passou e quantas ele foi recusado (o sinal positivo do teste). */
+    private int $gerentePassou = 0;
+
+    private int $gerenteRecusado = 0;
 
     /** @return array{linhas: list<array<string,mixed>>, registros: array<string,\Closure>, a_preencher: list<string>} */
     private function arquivosDeLinhas(): array
@@ -151,6 +166,12 @@ class TodasAsRotasTest extends TestCase
         ));
         $this->assertSame([], $semDeclarar, "linha de 'corpo' sem 'tipo' precisa dizer 'registro_no_corpo' => true (o pedido leva registro da dona) ou false");
 
+        $semAcesso = array_values(array_map(
+            fn (array $l) => $l['metodo'].' '.$l['caminho'],
+            array_filter($dados['linhas'], fn (array $l) => ! in_array($l['acesso'] ?? null, ['operar', 'dono'], true)),
+        ));
+        $this->assertSame([], $semAcesso, "linha sem o 'acesso' ('operar' ou 'dono'): diga quem passa na rota (DA12)");
+
         $semLinha = array_values(array_diff($rotas['com_login'], $linhas, $aPreencher, array_keys(self::FORA_DA_TABELA)));
         $this->assertSame([], $semLinha, 'rota nova com login sem linha no teste de acesso (Rotas/*.php) nem motivo para ficar fora');
 
@@ -165,7 +186,7 @@ class TodasAsRotasTest extends TestCase
         $this->assertSame([], array_values(array_diff(array_keys(self::PUBLICAS), $rotas['publicas'])), 'rota pública listada que não existe mais');
     }
 
-    public function test_a_pessoa_de_outra_fazenda_e_recusada_em_toda_rota_e_a_dona_passa(): void
+    public function test_a_pessoa_de_outra_fazenda_e_recusada_em_toda_rota_e_o_gerente_passa_nas_de_operar(): void
     {
         $dados = $this->arquivosDeLinhas();
         $cenario = $this->montarCenario($dados['registros']);
@@ -189,6 +210,14 @@ class TodasAsRotasTest extends TestCase
             $conferidas + count($pendentes) + count($dados['a_preencher']) + count(self::FORA_DA_TABELA),
             'conferidas + pendentes + a preencher + fora da tabela devem somar as rotas com login',
         );
+        // Sinal positivo do gerente: cada linha conferida ou passou com ele (operar) ou o recusou (dono). A de `dono` pode ser zero até a T52.
+        $this->assertGreaterThan(0, $this->gerentePassou, 'o gerente não passou em nenhuma linha de operar');
+        $this->assertSame($conferidas, $this->gerentePassou + $this->gerenteRecusado, 'as linhas em que o gerente passou e as em que foi recusado devem somar as conferidas');
+        $this->assertSame(
+            count(array_filter($dados['linhas'], fn (array $l) => $l['pendente'] === null && $l['acesso'] === 'dono')),
+            $this->gerenteRecusado,
+            'o gerente é recusado em toda linha de dono',
+        );
     }
 
     /** @param array<string,\Closure> $construtores */
@@ -197,8 +226,13 @@ class TodasAsRotasTest extends TestCase
         $this->elencoDoProdutor('Pessoa de Fora', self::EMAIL_FORASTEIRO, 'Fazenda de Fora', 'GO', '39053344705');
         [$forasteiro, $fazendaDeFora] = [$this->donoId, $this->fazendaId];
         $this->tokens[self::EMAIL_FORASTEIRO] = Usuario::findOrFail($this->donoId)->createToken('elenco')->plainTextToken;
+        $this->elencoDoProdutor('Gerente da Dona', self::EMAIL_GERENTE, 'Fazenda do Gerente', 'SP', '11144477735');
+        $gerente = $this->donoId;
+        $this->tokens[self::EMAIL_GERENTE] = Usuario::findOrFail($gerente)->createToken('elenco')->plainTextToken;
         $this->elencoDoProdutor('Dona do Elenco', self::EMAIL_DONA, 'Fazenda da Dona', 'MT', '52998224725');
         $this->tokens[self::EMAIL_DONA] = Usuario::findOrFail($this->donoId)->createToken('elenco')->plainTextToken;
+        // O gerente da fazenda da dona, com o papel criado direto (como no `AcessoTest`).
+        Papel::create(['usuario_id' => $gerente, 'fazenda_id' => $this->fazendaId, 'papel' => 'gerente']);
 
         // A dona tem o plano que libera Inteligência de Mercado: sem ele a própria dona seria recusada (recusa de plano, não de acesso).
         Feature::for(Fazenda::findOrFail($this->fazendaId))->activate(IntelligenciaMercadoService::FEATURE);
@@ -208,7 +242,7 @@ class TodasAsRotasTest extends TestCase
         $this->defaultHeaders = [];
         $this->cookies = [];
 
-        return new Cenario($this->donoId, $this->fazendaId, $forasteiro, $fazendaDeFora, $construtores);
+        return new Cenario($this->donoId, $this->fazendaId, $forasteiro, $fazendaDeFora, $gerente, $construtores);
     }
 
     /** @param array<string,mixed> $linha */
@@ -220,10 +254,10 @@ class TodasAsRotasTest extends TestCase
         $uri = '/'.$this->preencher($linha['caminho'], $ids);
         $pedido = ($linha['pedido'])($c);
 
-        // 1) outra fazenda, com a fazenda da dona
+        // 1) outra fazenda, com a fazenda da dona: a recusa igual, sem número
         $this->quem = self::EMAIL_FORASTEIRO;
         $efeitos = Efeitos::de(fn () => $this->enviar($linha, $uri, $pedido, $c->fazendaDaDona));
-        $this->assertRecusa($efeitos->retorno, self::ACESSO, "{$nome}: a pessoa de outra fazenda, com a fazenda da dona");
+        $this->assertRecusaIgual($efeitos->retorno, "{$nome}: a pessoa de outra fazenda, com a fazenda da dona");
         $efeitos->nadaNovo("{$nome}: recusa de acesso");
 
         // 2) outra fazenda, com a fazenda dela e o registro da dona (no caminho, ou no corpo do pedido)
@@ -233,10 +267,24 @@ class TodasAsRotasTest extends TestCase
             $efeitos->nadaNovo("{$nome}: registro de outra fazenda");
         }
 
-        // 3) a dona, com o mesmo pedido, passa
-        $this->quem = self::EMAIL_DONA;
+        if ($linha['acesso'] === 'dono') {
+            // O gerente da fazenda da dona, numa ação de dono, recebe a mesma recusa e nada muda (DA12); depois a dona passa.
+            $this->quem = self::EMAIL_GERENTE;
+            $efeitos = Efeitos::de(fn () => $this->enviar($linha, $uri, $pedido, $c->fazendaDaDona));
+            $this->assertRecusaIgual($efeitos->retorno, "{$nome}: o gerente numa ação de dono");
+            $efeitos->nadaNovo("{$nome}: o gerente numa ação de dono");
+            $this->gerenteRecusado++;
+
+            $this->quem = self::EMAIL_DONA;
+        } else {
+            // Numa rota de operar quem passa é o gerente, não a dona (F6): rota de operar que não passa com ele é achado.
+            $this->quem = self::EMAIL_GERENTE;
+            $this->gerentePassou++;
+        }
+
+        // 3) quem pode, com o mesmo pedido, passa: prova que as recusas de cima foram de acesso, não de validação.
         $resposta = $this->enviar($linha, $uri, $pedido, $c->fazendaDaDona);
-        $this->assertTrue($resposta->isSuccessful(), "{$nome}: a dona deveria passar com o mesmo pedido, veio {$resposta->getStatusCode()}: ".$resposta->getContent());
+        $this->assertTrue($resposta->isSuccessful(), "{$nome}: ".($linha['acesso'] === 'dono' ? 'a dona' : 'o gerente')." deveria passar com o mesmo pedido, veio {$resposta->getStatusCode()}: ".$resposta->getContent());
     }
 
     /** @param list<int> $ids */
@@ -264,9 +312,17 @@ class TodasAsRotasTest extends TestCase
         return $this->json($linha['metodo'], $uri, $dados);
     }
 
+    private function assertRecusaIgual(TestResponse $resposta, string $passo): void
+    {
+        $this->assertSame(422, $resposta->getStatusCode(), "{$passo}: esperava a recusa 422, veio {$resposta->getStatusCode()}");
+        $this->assertSame(self::RECUSA_IGUAL, $resposta->json(), "{$passo}: o corpo da recusa tem de ser o igual da DA12, com o codigo");
+    }
+
     private function assertRecusa(TestResponse $resposta, string $padrao, string $passo): void
     {
         $this->assertSame(422, $resposta->getStatusCode(), "{$passo}: esperava a recusa 422, veio {$resposta->getStatusCode()}");
-        $this->assertMatchesRegularExpression($padrao, (string) $resposta->json('mensagem'), "{$passo}: a frase da recusa não é a de acesso de hoje");
+        $mensagem = (string) $resposta->json('mensagem');
+        $this->assertMatchesRegularExpression($padrao, $mensagem, "{$passo}: a frase da recusa não é a de um registro que não é da fazenda");
+        $this->assertDoesNotMatchRegularExpression(self::FRASES_DE_ANTES, $mensagem, "{$passo}: voltou a frase de acesso de antes da DA12");
     }
 }

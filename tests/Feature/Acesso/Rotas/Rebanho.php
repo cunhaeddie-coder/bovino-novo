@@ -25,6 +25,7 @@ $linha = fn (string $caminho, ?string $tipo, Closure $pedido, string $metodo = '
     'tipo' => $tipo,
     'pedido' => $pedido,
     'pendente' => null,
+    'acesso' => 'operar',
 ] + ($corpo === null ? [] : ['registro_no_corpo' => $corpo]);
 
 return [

@@ -6,8 +6,8 @@ use Closure;
 use PHPUnit\Framework\Assert;
 
 /**
- * O elenco do teste de todas as rotas (DOP3): a dona (fazenda e um registro de cada tipo) e a pessoa de
- * outra fazenda. Os arquivos de grupo em `Rotas/` recebem este objeto nos construtores de registro e nos
+ * O elenco do teste de todas as rotas (DOP3): a dona (fazenda e um registro de cada tipo), o gerente da fazenda dela (DA12)
+ * e a pessoa de outra fazenda. Os arquivos de grupo em `Rotas/` recebem este objeto nos construtores de registro e nos
  * pedidos. Cada registro nasce uma vez só, na primeira vez que alguma linha o pede.
  */
 final class Cenario
@@ -25,6 +25,7 @@ final class Cenario
         public readonly int $fazendaDaDona,
         public readonly int $forasteiroId,
         public readonly int $fazendaDoForasteiro,
+        public readonly int $gerenteId,
         private readonly array $construtores,
     ) {}
 
