@@ -24,6 +24,7 @@ $linha = fn (string $metodo, string $caminho, $tipo, Closure $pedido, ?string $p
     'tipo' => $tipo,
     'pedido' => $pedido,
     'pendente' => $pendente,
+    'acesso' => 'operar',
 ] + ($corpo === null ? [] : ['registro_no_corpo' => $corpo]);
 
 // Uma parcela a pagar, ainda aberta, em conta nova da compra da dona (as compras e vendas à vista já nascem pagas).

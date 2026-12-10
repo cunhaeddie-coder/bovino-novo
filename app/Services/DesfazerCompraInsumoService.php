@@ -8,7 +8,6 @@ use App\Models\CompraInsumoItem;
 use App\Models\FormaPagamento;
 use App\Models\Insumo;
 use App\Models\ObrigacaoFinanceira;
-use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
 use App\Support\UnidadeDoInsumo;
@@ -32,10 +31,7 @@ class DesfazerCompraInsumoService
     /** @return array{reenvio_detectado: bool, desfeita: CompraInsumoDesfeita, compra: CompraInsumo} */
     public function desfazer(int $usuarioId, int $fazendaId, int $compraInsumoId, string $chaveIdempotencia): array
     {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -113,14 +109,14 @@ class DesfazerCompraInsumoService
                     'valor' => $valor,
                 ]);
 
-                $this->criarFormaPagamentoAVista($obrigacao, $valor, $compra->data_compra->format('Y-m-d'));
+                $this->criarFormaPagamentoAVista($obrigacao, $valor, $compra->data_compra->format('Y-m-d'), $usuarioId);
 
                 $this->registrarEvento('compra_insumo_desfeita', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'compra_insumo_desfeita', 'compra_insumo_id' => $compra->id,
                     'compra_insumo_desfeita_id' => $desfeita->id, 'fazenda_id' => $fazendaId,
                     'valor' => $valor,
                     'itens' => $itens->map(fn ($i) => ['insumo_id' => $i->insumo_id, 'quantidade' => (float) $i->quantidade])->all(),
-                ]);
+                ], $usuarioId);
 
                 return ['reenvio_detectado' => false, 'desfeita' => $desfeita, 'compra' => $compra];
             });
@@ -154,7 +150,7 @@ class DesfazerCompraInsumoService
     }
 
     // Mesmo caminho da compra: à vista nasce já paga e emite forma_pagamento_liquidada.
-    private function criarFormaPagamentoAVista(ObrigacaoFinanceira $obrigacao, float $valor, string $data): FormaPagamento
+    private function criarFormaPagamentoAVista(ObrigacaoFinanceira $obrigacao, float $valor, string $data, int $usuarioId): FormaPagamento
     {
         $forma = FormaPagamento::create([
             'obrigacao_financeira_id' => $obrigacao->id,
@@ -170,7 +166,7 @@ class DesfazerCompraInsumoService
         $this->registrarEvento('forma_pagamento_liquidada', $obrigacao->fazenda_id, "forma-pagamento-{$forma->id}", [
             'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $forma->id,
             'obrigacao_financeira_id' => $obrigacao->id, 'fazenda_id' => $obrigacao->fazenda_id,
-        ]);
+        ], $usuarioId);
 
         return $forma;
     }

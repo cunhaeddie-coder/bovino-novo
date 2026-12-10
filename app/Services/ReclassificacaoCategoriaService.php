@@ -3,8 +3,8 @@
 namespace App\Services;
 
 use App\Models\Animal;
+use App\Models\Papel;
 use App\Models\ReclassificacaoCategoria;
-use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -33,8 +33,7 @@ class ReclassificacaoCategoriaService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($reclassificacao->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $reclassificacao->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 
@@ -43,7 +42,7 @@ class ReclassificacaoCategoriaService
 
     public function registrar(int $usuarioId, int $fazendaId, array $animalIds, string $categoriaNova, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -62,7 +61,7 @@ class ReclassificacaoCategoriaService
         }
 
         try {
-            return DB::transaction(function () use ($fazendaId, $animalIds, $categoriaNova, $chaveIdempotencia) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $categoriaNova, $chaveIdempotencia) {
                 $existentesAtivos = Animal::where('fazenda_id', $fazendaId)
                     ->whereIn('id', $animalIds)
                     ->where('status', 'ativo')
@@ -91,7 +90,7 @@ class ReclassificacaoCategoriaService
                 $this->registrarEvento('reclassificacao_categoria_registrada', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'reclassificacao_categoria_registrada', 'reclassificacao_id' => $reclassificacao->id,
                     'animal_ids' => array_values($animalIds), 'categoria_nova' => $categoriaNova,
-                ]);
+                ], $usuarioId);
 
                 return ['reenvio_detectado' => false, 'reclassificacao' => $reclassificacao];
             });
@@ -100,14 +99,6 @@ class ReclassificacaoCategoriaService
                 return ['reenvio_detectado' => true, 'reclassificacao' => ReclassificacaoCategoria::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->firstOrFail()];
             }
             throw $e;
-        }
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
         }
     }
 

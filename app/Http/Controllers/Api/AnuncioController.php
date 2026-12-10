@@ -4,9 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Anuncio;
-use App\Models\Usuario;
+use App\Services\Acesso;
 use App\Services\AnuncioService;
-use DomainException;
 use Illuminate\Http\Request;
 
 /**
@@ -24,10 +23,7 @@ class AnuncioController extends Controller
         $dados = $request->validate(['fazenda_id' => ['nullable', 'integer']]);
 
         if (! empty($dados['fazenda_id'])) {
-            $usuario = Usuario::findOrFail($request->user()->id);
-            if (! $usuario->temRelacaoComFazenda((int) $dados['fazenda_id'])) {
-                throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$dados['fazenda_id']}.");
-            }
+            app(Acesso::class)->garantirOperar($request->user()->id, (int) $dados['fazenda_id']);
 
             $anuncios = Anuncio::where('fazenda_id', $dados['fazenda_id'])
                 ->with('animais')

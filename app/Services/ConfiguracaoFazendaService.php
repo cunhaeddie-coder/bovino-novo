@@ -6,7 +6,6 @@ use App\Models\ConfiguracaoFazenda;
 use App\Models\ConfiguracaoFazendaHistorico;
 use App\Models\Piquete;
 use App\Models\TipoPastagem;
-use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use Carbon\Carbon;
 use DomainException;
@@ -32,7 +31,7 @@ class ConfiguracaoFazendaService
     /** @return array{pastagem: array<string, mixed>, tipos_pastagem: array<int, array<string, mixed>>, faltam: array<int, string>} */
     public function ler(int $usuarioId, int $fazendaId): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         $tipos = TipoPastagem::where('fazenda_id', $fazendaId)->orderBy('nome')->orderBy('id')->get()
             ->map(fn (TipoPastagem $t) => $this->apresentarTipo($t))->values()->all();
@@ -43,7 +42,7 @@ class ConfiguracaoFazendaService
     /** @return array<int, array<string, mixed>> */
     public function historico(int $usuarioId, int $fazendaId): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         $linhas = ConfiguracaoFazendaHistorico::with('usuario:id,nome')
             ->where('fazenda_id', $fazendaId)->orderByDesc('id')->get();
@@ -72,7 +71,7 @@ class ConfiguracaoFazendaService
      */
     public function gravarPastagem(int $usuarioId, int $fazendaId, array $campos, string $chave): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chave);
 
         if ($this->historicoDaChave($fazendaId, $chave)) {
@@ -106,7 +105,7 @@ class ConfiguracaoFazendaService
                 $this->registrarEvento('configuracao_fazenda_alterada', $fazendaId, $chave, [
                     'tipo' => 'configuracao_fazenda_alterada', 'fazenda_id' => $fazendaId,
                     'assunto' => $assunto, 'alteracoes' => $alteracoes,
-                ]);
+                ], $usuarioId);
             });
         } catch (QueryException $e) {
             if ($this->violacaoDeUnicidade($e) && $this->historicoDaChave($fazendaId, $chave)) {
@@ -121,7 +120,7 @@ class ConfiguracaoFazendaService
     /** @return array{reenvio_detectado: bool, tipo: array<string, mixed>} */
     public function criarTipo(int $usuarioId, int $fazendaId, string $nome, string $chave): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chave);
 
         if ($h = $this->historicoDaChave($fazendaId, $chave)) {
@@ -138,7 +137,7 @@ class ConfiguracaoFazendaService
                 $this->gravarHistoricoDoTipo($usuarioId, $fazendaId, $chave, ['tipo_pastagem_id' => $tipo->id, 'nome' => [null, $nome]]);
                 $this->registrarEvento('tipo_pastagem_criado', $fazendaId, $chave, [
                     'tipo' => 'tipo_pastagem_criado', 'fazenda_id' => $fazendaId, 'tipo_pastagem_id' => $tipo->id, 'nome' => $nome,
-                ]);
+                ], $usuarioId);
 
                 return $tipo;
             });
@@ -158,7 +157,7 @@ class ConfiguracaoFazendaService
     /** @return array{reenvio_detectado: bool, tipo: array<string, mixed>} */
     public function renomearTipo(int $usuarioId, int $fazendaId, int $tipoId, string $nome, string $chave): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chave);
 
         if ($this->historicoDaChave($fazendaId, $chave)) {
@@ -178,7 +177,7 @@ class ConfiguracaoFazendaService
             $this->gravarHistoricoDoTipo($usuarioId, $fazendaId, $chave, ['tipo_pastagem_id' => $tipo->id, 'nome' => [$antes, $nome]]);
             $this->registrarEvento('tipo_pastagem_renomeado', $fazendaId, $chave, [
                 'tipo' => 'tipo_pastagem_renomeado', 'fazenda_id' => $fazendaId, 'tipo_pastagem_id' => $tipo->id, 'antes' => $antes, 'depois' => $nome,
-            ]);
+            ], $usuarioId);
         });
     }
 
@@ -196,7 +195,7 @@ class ConfiguracaoFazendaService
 
     private function mudarArquivamento(int $usuarioId, int $fazendaId, int $tipoId, string $chave, bool $arquivar): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chave);
 
         if ($this->historicoDaChave($fazendaId, $chave)) {
@@ -216,7 +215,7 @@ class ConfiguracaoFazendaService
             $evento = $arquivar ? 'tipo_pastagem_arquivado' : 'tipo_pastagem_reativado';
             $this->registrarEvento($evento, $fazendaId, $chave, [
                 'tipo' => $evento, 'fazenda_id' => $fazendaId, 'tipo_pastagem_id' => $tipo->id,
-            ]);
+            ], $usuarioId);
         });
     }
 
@@ -473,14 +472,6 @@ class ConfiguracaoFazendaService
     {
         if (trim($chave) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
-        }
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
         }
     }
 

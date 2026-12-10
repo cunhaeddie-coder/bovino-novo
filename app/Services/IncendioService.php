@@ -3,11 +3,12 @@
 namespace App\Services;
 
 use App\Models\Incendio;
+use App\Models\Papel;
 use App\Models\Piquete;
-use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use DomainException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 
 /**
  * O núcleo do Vertical 20 (Incêndio), nascido de VERTICAL-INCENDIO.md,
@@ -29,8 +30,7 @@ class IncendioService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($incendio->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $incendio->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 
@@ -39,7 +39,7 @@ class IncendioService
 
     public function registrar(int $usuarioId, int $fazendaId, int $piqueteId, string $dataIncendio, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -54,17 +54,21 @@ class IncendioService
         }
 
         try {
-            $incendio = Incendio::create([
-                'fazenda_id' => $fazendaId,
-                'piquete_id' => $piqueteId,
-                'data_incendio' => $dataIncendio,
-                'chave_idempotencia' => $chaveIdempotencia,
-            ]);
+            $incendio = DB::transaction(function () use ($usuarioId, $fazendaId, $piqueteId, $dataIncendio, $chaveIdempotencia) {
+                $incendio = Incendio::create([
+                    'fazenda_id' => $fazendaId,
+                    'piquete_id' => $piqueteId,
+                    'data_incendio' => $dataIncendio,
+                    'chave_idempotencia' => $chaveIdempotencia,
+                ]);
 
-            $this->registrarEvento('incendio_registrado', $fazendaId, $chaveIdempotencia, [
-                'tipo' => 'incendio_registrado', 'incendio_id' => $incendio->id,
-                'piquete_id' => $piqueteId, 'data_incendio' => $dataIncendio,
-            ]);
+                $this->registrarEvento('incendio_registrado', $fazendaId, $chaveIdempotencia, [
+                    'tipo' => 'incendio_registrado', 'incendio_id' => $incendio->id,
+                    'piquete_id' => $piqueteId, 'data_incendio' => $dataIncendio,
+                ], $usuarioId);
+
+                return $incendio;
+            });
 
             return ['reenvio_detectado' => false, 'incendio' => $incendio];
         } catch (QueryException $e) {
@@ -72,14 +76,6 @@ class IncendioService
                 return ['reenvio_detectado' => true, 'incendio' => Incendio::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->firstOrFail()];
             }
             throw $e;
-        }
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
         }
     }
 

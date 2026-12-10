@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\Fazenda;
 use App\Models\Titular;
-use App\Models\Usuario;
 use DomainException;
 use Illuminate\Database\QueryException;
 
@@ -17,7 +16,7 @@ class TitularService
 {
     public function vincular(int $usuarioId, int $fazendaId, string $documento, string $tipoDocumento): Fazenda
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (! in_array($tipoDocumento, ['cpf', 'cnpj'], true)) {
             throw new DomainException("tipo_documento precisa ser 'cpf' ou 'cnpj' (recebido: {$tipoDocumento}).");
@@ -55,13 +54,5 @@ class TitularService
     private function violacaoDeUnicidade(QueryException $e): bool
     {
         return $e->getCode() === '23000';
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 }

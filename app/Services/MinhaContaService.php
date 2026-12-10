@@ -7,6 +7,7 @@ use App\Mail\PedidoDeExclusao;
 use App\Mail\SenhaAlterada;
 use App\Models\AceiteTermos;
 use App\Models\EventoConta;
+use App\Models\Fazenda;
 use App\Models\LinkDaConta;
 use App\Models\PedidoExclusao;
 use App\Models\Usuario;
@@ -56,7 +57,7 @@ class MinhaContaService
                 'email' => $pendente->email_destino,
                 'expira_em' => $pendente->expira_em->toIso8601String(),
             ],
-            'fazendas' => $conta->papeis()->with('fazenda')->orderBy('id')->get()
+            'fazendas' => $conta->papeis()->ativos()->whereIn('fazenda_id', Fazenda::naoApagadas()->select('id'))->with('fazenda')->orderBy('id')->get()
                 ->filter(fn ($papel) => $papel->fazenda !== null)
                 ->map(fn ($papel) => ['id' => $papel->fazenda->id, 'nome' => $papel->fazenda->nome, 'papel' => $papel->papel])
                 ->values()->all(),

@@ -6,11 +6,9 @@ use App\Models\FolhaPagamento;
 use App\Models\FormaPagamento;
 use App\Models\Funcionario;
 use App\Models\ObrigacaoFinanceira;
-use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
 use Carbon\Carbon;
-use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
@@ -29,7 +27,7 @@ class FolhaPagamentoService
 
     public function gerarMes(int $usuarioId, int $fazendaId, string $mesReferencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         $funcionariosAtivos = Funcionario::where('fazenda_id', $fazendaId)->where('status', 'ativo')->get();
 
@@ -40,7 +38,7 @@ class FolhaPagamentoService
 
         foreach ($funcionariosAtivos as $funcionario) {
             try {
-                $resultado = DB::transaction(function () use ($funcionario, $fazendaId, $mesReferencia, $hoje) {
+                $resultado = DB::transaction(function () use ($usuarioId, $funcionario, $fazendaId, $mesReferencia, $hoje) {
                     $folha = FolhaPagamento::create([
                         'fazenda_id' => $fazendaId,
                         'funcionario_id' => $funcionario->id,
@@ -71,7 +69,7 @@ class FolhaPagamentoService
                     $this->registrarEvento('folha_pagamento_gerada', $fazendaId, "folha:{$funcionario->id}:{$mesReferencia}", [
                         'tipo' => 'folha_pagamento_gerada', 'funcionario_id' => $funcionario->id,
                         'folha_pagamento_id' => $folha->id, 'mes_referencia' => $mesReferencia,
-                    ]);
+                    ], $usuarioId);
 
                     return $folha;
                 });
@@ -88,14 +86,6 @@ class FolhaPagamentoService
         }
 
         return ['geradas' => $geradas, 'puladas' => $puladas];
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 
     private function violacaoDeUnicidade(QueryException $e): bool

@@ -9,7 +9,7 @@ class EventoDominio extends Model
 {
     protected $table = 'eventos_dominio';
 
-    protected $fillable = ['tipo', 'fazenda_id', 'chave_idempotencia', 'payload', 'status_consequencia'];
+    protected $fillable = ['tipo', 'fazenda_id', 'chave_idempotencia', 'payload', 'status_consequencia', 'usuario_id'];
 
     protected $casts = [
         'payload' => 'array',

@@ -31,7 +31,7 @@ class FuncaoReprodutivaService
 
     private function alterar(int $usuarioId, int $fazendaId, int $animalId, ?string $funcao, string $chave): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chave);
 
         if ($this->historicoDaChave($fazendaId, $chave)) {
@@ -58,7 +58,7 @@ class FuncaoReprodutivaService
                 $this->registrarEvento($tipo, $fazendaId, $chave, [
                     'tipo' => $tipo, 'animal_id' => $animal->id, 'historico_id' => $historico->id,
                     'antes' => $antes, 'funcao' => $funcao,
-                ]);
+                ], $usuarioId);
 
                 return ['reenvio_detectado' => false];
             });

@@ -3,13 +3,12 @@
 namespace App\Services;
 
 use App\Models\ComissaoPlataforma;
-use App\Models\EventoDominio;
 use App\Models\FormaPagamento;
 use App\Models\Motorista;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\OrdemFrete;
 use App\Models\PropostaFrete;
-use App\Models\Usuario;
+use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -23,9 +22,11 @@ use Illuminate\Support\Facades\DB;
  */
 class OrdemFreteService
 {
+    use RegistraEventoDominio;
+
     public function solicitar(int $usuarioId, int $fazendaId, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -53,7 +54,7 @@ class OrdemFreteService
 
     public function contratarDireto(int $usuarioId, int $fazendaId, int $motoristaId, float $valorFrete, string $chaveIdempotencia, string $vencimento): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -69,7 +70,7 @@ class OrdemFreteService
 
         $hoje = HojeDaFazenda::de($fazendaId);
 
-        return DB::transaction(function () use ($fazendaId, $motoristaId, $valorFrete, $chaveIdempotencia, $vencimento, $hoje) {
+        return DB::transaction(function () use ($usuarioId, $fazendaId, $motoristaId, $valorFrete, $chaveIdempotencia, $vencimento, $hoje) {
             // INV-042 — lockForUpdate contra uma reprovação concorrente do
             // mesmo Motorista (mesma defesa já provada desde o Ataque A).
             $motorista = Motorista::where('id', $motoristaId)->lockForUpdate()->first();
@@ -93,7 +94,7 @@ class OrdemFreteService
                 throw $e;
             }
 
-            $this->registrarEfeitosDeAceite($ordem, $vencimento, $hoje);
+            $this->registrarEfeitosDeAceite($usuarioId, $ordem, $vencimento, $hoje);
 
             return ['reenvio_detectado' => false, 'ordem_frete' => $ordem->fresh()];
         });
@@ -102,11 +103,7 @@ class OrdemFreteService
     public function cancelar(int $usuarioId, int $ordemFreteId): array
     {
         $ordem = OrdemFrete::find($ordemFreteId);
-        if (! $ordem) {
-            throw new DomainException("Ordem de Frete #{$ordemFreteId} não encontrada.");
-        }
-
-        $this->garantirRelacaoComFazenda($usuarioId, $ordem->fazenda_id);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $ordem?->fazenda_id);
 
         return DB::transaction(function () use ($ordemFreteId) {
             // INV-044 — lockForUpdate contra um aceite concorrente da mesma
@@ -128,11 +125,7 @@ class OrdemFreteService
     public function concluir(int $usuarioId, int $ordemFreteId): array
     {
         $ordem = OrdemFrete::find($ordemFreteId);
-        if (! $ordem) {
-            throw new DomainException("Ordem de Frete #{$ordemFreteId} não encontrada.");
-        }
-
-        $this->garantirRelacaoComFazenda($usuarioId, $ordem->fazenda_id);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $ordem?->fazenda_id);
 
         if ($ordem->status !== 'aceita') {
             throw new DomainException("Ordem de Frete #{$ordemFreteId} só pode ser concluída a partir de status=aceita (atual: {$ordem->status}).");
@@ -151,7 +144,7 @@ class OrdemFreteService
      * depois que a OrdemFrete já está com motorista_id/valor_frete/status
      * gravados, dentro da mesma transação.
      */
-    public function registrarEfeitosDeAceite(OrdemFrete $ordem, string $vencimento, HojeDaFazenda $hoje): void
+    public function registrarEfeitosDeAceite(int $usuarioId, OrdemFrete $ordem, string $vencimento, HojeDaFazenda $hoje): void
     {
         $obrigacao = ObrigacaoFinanceira::create([
             'fazenda_id' => $ordem->fazenda_id,
@@ -179,25 +172,11 @@ class OrdemFreteService
             'percentual_aplicado' => $percentual,
         ]);
 
-        EventoDominio::create([
-            'tipo' => 'ordem_frete_aceita',
-            'fazenda_id' => $ordem->fazenda_id,
-            'chave_idempotencia' => $ordem->chave_idempotencia.':evento',
-            'payload' => [
-                'ordem_frete_id' => $ordem->id,
-                'motorista_id' => $ordem->motorista_id,
-                'valor_frete' => (float) $ordem->valor_frete,
-            ],
-            'status_consequencia' => 'pendente',
-        ]);
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
+        $this->registrarEvento('ordem_frete_aceita', $ordem->fazenda_id, $ordem->chave_idempotencia, [
+            'ordem_frete_id' => $ordem->id,
+            'motorista_id' => $ordem->motorista_id,
+            'valor_frete' => (float) $ordem->valor_frete,
+        ], $usuarioId);
     }
 
     private function violacaoDeUnicidade(QueryException $e): bool

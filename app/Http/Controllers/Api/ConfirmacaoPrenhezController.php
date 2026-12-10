@@ -5,10 +5,9 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Animal;
 use App\Models\ConfirmacaoPrenhez;
-use App\Models\Usuario;
+use App\Services\Acesso;
 use App\Services\ConfirmacaoPrenhezService;
 use App\Support\ResumoDoAnimal;
-use DomainException;
 use Illuminate\Http\Request;
 
 /**
@@ -23,10 +22,7 @@ class ConfirmacaoPrenhezController extends Controller
     {
         $dados = $request->validate(['fazenda_id' => ['required', 'integer']]);
 
-        $usuario = Usuario::findOrFail($request->user()->id);
-        if (! $usuario->temRelacaoComFazenda((int) $dados['fazenda_id'])) {
-            throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$dados['fazenda_id']}.");
-        }
+        app(Acesso::class)->garantirOperar($request->user()->id, (int) $dados['fazenda_id']);
 
         $confirmacoes = ConfirmacaoPrenhez::where('fazenda_id', $dados['fazenda_id'])->orderByDesc('data_confirmacao')->get();
         $animais = Animal::with('piquete:id,nome')->where('fazenda_id', $dados['fazenda_id'])->whereIn('id', $confirmacoes->pluck('vaca_id')->unique())->get()->keyBy('id');

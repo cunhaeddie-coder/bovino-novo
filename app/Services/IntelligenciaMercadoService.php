@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\Fazenda;
-use App\Models\Usuario;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 use Laravel\Pennant\Feature;
@@ -34,7 +33,7 @@ class IntelligenciaMercadoService
 
     public function cotacoesRealizadas(int $usuarioId, int $fazendaId): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         $fazenda = Fazenda::findOrFail($fazendaId);
         if (! Feature::for($fazenda)->active(self::FEATURE)) {
@@ -74,13 +73,5 @@ class IntelligenciaMercadoService
                 'vendas_confirmadas' => (int) $linha->vendas_confirmadas,
             ])
             ->all();
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 }

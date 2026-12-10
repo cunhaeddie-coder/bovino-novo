@@ -4,8 +4,7 @@ namespace App\Services\Pastagem;
 
 use App\Models\Animal;
 use App\Models\Piquete;
-use App\Models\Usuario;
-use DomainException;
+use App\Services\Acesso;
 
 /**
  * Os avisos da Pastagem (DAp8, contrato fechado em 04/12/2026). Só leitura:
@@ -18,9 +17,7 @@ class AvisosDaPastagem
     /** @return list<array<string, mixed>> */
     public function de(int $usuarioId, int $fazendaId): array
     {
-        if (! Usuario::findOrFail($usuarioId)->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$fazendaId}.");
-        }
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         $piquetes = Piquete::where('fazenda_id', $fazendaId)->whereNull('arquivado_em')->orderBy('nome')->orderBy('id')->get();
         $itens = LeituraDoPiquete::itens($fazendaId, $piquetes);

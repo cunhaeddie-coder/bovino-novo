@@ -3,8 +3,6 @@
 namespace App\Services;
 
 use App\Models\Fazenda;
-use App\Models\Usuario;
-use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
 
@@ -20,7 +18,7 @@ class FazendaPerfilService
 
     public function publicar(int $usuarioId, int $fazendaId, array $dados = []): Fazenda
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         $fazenda = Fazenda::findOrFail($fazendaId);
 
@@ -42,7 +40,7 @@ class FazendaPerfilService
 
     public function despublicar(int $usuarioId, int $fazendaId): Fazenda
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         $fazenda = Fazenda::findOrFail($fazendaId);
         $fazenda->update(['ativo' => false]);
@@ -93,14 +91,6 @@ class FazendaPerfilService
                 $tentativa++;
                 $slug = $base.'-'.$tentativa;
             }
-        }
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
         }
     }
 

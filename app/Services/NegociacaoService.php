@@ -2,13 +2,14 @@
 
 namespace App\Services;
 
+use App\Exceptions\FazendaNaoEncontrada;
 use App\Models\Animal;
 use App\Models\Anuncio;
 use App\Models\Fazenda;
 use App\Models\Fornecedor;
 use App\Models\Kyc;
 use App\Models\Negociacao;
-use App\Models\Usuario;
+use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\DivisaoIgual;
 use App\Support\HojeDaFazenda;
@@ -42,16 +43,15 @@ class NegociacaoService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        $temRelacao = $usuario->temRelacaoComFazenda($negociacao->fazenda_compradora_id)
-            || $usuario->temRelacaoComFazenda($negociacao->anuncio->fazenda_id);
+        $temRelacao = app(Acesso::class)->temPapel($usuarioId, $negociacao->fazenda_compradora_id, Papel::QUEM_OPERA)
+            || app(Acesso::class)->temPapel($usuarioId, $negociacao->anuncio->fazenda_id, Papel::QUEM_OPERA);
 
         return $temRelacao ? $negociacao : null;
     }
 
     public function propor(int $usuarioId, int $anuncioId, int $fazendaCompradoraId, float $precoProposto, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaCompradoraId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaCompradoraId);
         $this->garantirKycAprovado($fazendaCompradoraId);
 
         if (trim($chaveIdempotencia) === '') {
@@ -101,11 +101,7 @@ class NegociacaoService
     public function aceitar(int $usuarioId, int $negociacaoId): array
     {
         $negociacao = Negociacao::with('anuncio')->find($negociacaoId);
-        if (! $negociacao) {
-            throw new DomainException("Negociação #{$negociacaoId} não encontrada.");
-        }
-
-        $this->garantirRelacaoComFazenda($usuarioId, $negociacao->anuncio->fazenda_id);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $negociacao?->anuncio->fazenda_id);
 
         return DB::transaction(function () use ($negociacaoId) {
             [$anuncio, $negociacao] = $this->travar($negociacaoId);
@@ -143,13 +139,9 @@ class NegociacaoService
     public function recusar(int $usuarioId, int $negociacaoId): array
     {
         $negociacao = Negociacao::with('anuncio')->find($negociacaoId);
-        if (! $negociacao) {
-            throw new DomainException("Negociação #{$negociacaoId} não encontrada.");
-        }
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $negociacao?->anuncio->fazenda_id);
 
-        $this->garantirRelacaoComFazenda($usuarioId, $negociacao->anuncio->fazenda_id);
-
-        return DB::transaction(function () use ($negociacaoId) {
+        return DB::transaction(function () use ($usuarioId, $negociacaoId) {
             [, $negociacao] = $this->travar($negociacaoId);
 
             if ($negociacao->status === 'recusada') {
@@ -165,7 +157,7 @@ class NegociacaoService
             $this->registrarEvento('negociacao_recusada', $negociacao->fazenda_compradora_id, $negociacao->chave_idempotencia.':recusada', [
                 'tipo' => 'negociacao_recusada',
                 'negociacao_id' => $negociacao->id,
-            ]);
+            ], $usuarioId);
 
             return ['reenvio_detectado' => false, 'negociacao' => $negociacao->fresh()];
         });
@@ -179,24 +171,23 @@ class NegociacaoService
     {
         $negociacao = Negociacao::with('anuncio')->find($negociacaoId);
         if (! $negociacao) {
-            throw new DomainException("Negociação #{$negociacaoId} não encontrada.");
+            throw new FazendaNaoEncontrada;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
         $fazendaVendedoraId = $negociacao->anuncio->fazenda_id;
-        if ($usuario->temRelacaoComFazenda($fazendaVendedoraId)) {
+        if (app(Acesso::class)->temPapel($usuarioId, $fazendaVendedoraId, Papel::QUEM_OPERA)) {
             $fazendaQueCancela = $fazendaVendedoraId;
             $quem = 'vendedor';
-        } elseif ($usuario->temRelacaoComFazenda($negociacao->fazenda_compradora_id)) {
+        } elseif (app(Acesso::class)->temPapel($usuarioId, $negociacao->fazenda_compradora_id, Papel::QUEM_OPERA)) {
             $fazendaQueCancela = $negociacao->fazenda_compradora_id;
             $quem = 'comprador';
         } else {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com nenhuma das Fazendas da Negociação.");
+            throw new FazendaNaoEncontrada;
         }
 
         $motivo = ($motivo !== null && trim($motivo) !== '') ? mb_substr(trim($motivo), 0, 255) : "cancelada pelo {$quem}";
 
-        return DB::transaction(function () use ($negociacaoId, $fazendaQueCancela, $motivo) {
+        return DB::transaction(function () use ($usuarioId, $negociacaoId, $fazendaQueCancela, $motivo) {
             [, $negociacao] = $this->travar($negociacaoId);
 
             if ($negociacao->status === 'cancelada') {
@@ -207,7 +198,7 @@ class NegociacaoService
                 throw new DomainException("Negociação #{$negociacaoId} só pode ser cancelada a partir de proposta ou aceita (atual: {$negociacao->status}).");
             }
 
-            $this->cancelarNegociacao($negociacao, $fazendaQueCancela, $motivo);
+            $this->cancelarNegociacao($negociacao, $fazendaQueCancela, $motivo, $usuarioId);
 
             return ['reenvio_detectado' => false, 'negociacao' => $negociacao->fresh()];
         });
@@ -223,11 +214,11 @@ class NegociacaoService
     {
         $previa = Negociacao::with('anuncio')->find($negociacaoId);
         if (! $previa) {
-            throw new DomainException("Negociação #{$negociacaoId} não encontrada.");
+            throw new FazendaNaoEncontrada;
         }
 
         $fazendaDoLado = $lado === 'vendedor' ? $previa->anuncio->fazenda_id : $previa->fazenda_compradora_id;
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaDoLado);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaDoLado);
 
         $outro = $lado === 'vendedor' ? 'comprador' : 'vendedor';
 
@@ -252,12 +243,12 @@ class NegociacaoService
                 return ['reenvio_detectado' => false, 'negociacao' => $negociacao->fresh()];
             }
 
-            return $this->concluir($negociacao, $anuncio, $horarioDoVendedor, $horarioDoComprador);
+            return $this->concluir($usuarioId, $negociacao, $anuncio, $horarioDoVendedor, $horarioDoComprador);
         });
     }
 
     // 2ª confirmação: reconfere os animais (travados) e cria venda e compra.
-    private function concluir(Negociacao $negociacao, Anuncio $anuncio, HojeDaFazenda $horarioDoVendedor, HojeDaFazenda $horarioDoComprador): array
+    private function concluir(int $usuarioId, Negociacao $negociacao, Anuncio $anuncio, HojeDaFazenda $horarioDoVendedor, HojeDaFazenda $horarioDoComprador): array
     {
         $animalIds = $anuncio->animais()->pluck('animais.id')->all();
         sort($animalIds);
@@ -267,7 +258,7 @@ class NegociacaoService
             && $animais->every(fn (Animal $a) => $a->status === 'ativo' && $a->fazenda_id === $anuncio->fazenda_id);
 
         if (! $todosNoRebanho) {
-            $this->cancelarNegociacao($negociacao, null, 'os animais saíram do rebanho do vendedor');
+            $this->cancelarNegociacao($negociacao, null, 'os animais saíram do rebanho do vendedor', null);
 
             return ['reenvio_detectado' => false, 'cancelada' => true, 'negociacao' => $negociacao->fresh()];
         }
@@ -308,7 +299,7 @@ class NegociacaoService
             'negociacao_id' => $negociacao->id,
             'venda_id' => $venda->id,
             'compra_id' => $compra->id,
-        ]);
+        ], $usuarioId);
 
         Negociacao::where('anuncio_id', $anuncio->id)
             ->where('id', '!=', $negociacao->id)
@@ -316,7 +307,7 @@ class NegociacaoService
             ->orderBy('id')
             ->lockForUpdate()
             ->get()
-            ->each(fn (Negociacao $outra) => $this->cancelarNegociacao($outra, null, 'anúncio vendido em outra negociação'));
+            ->each(fn (Negociacao $outra) => $this->cancelarNegociacao($outra, null, 'anúncio vendido em outra negociação', null));
 
         return [
             'reenvio_detectado' => false,
@@ -326,7 +317,7 @@ class NegociacaoService
         ];
     }
 
-    private function cancelarNegociacao(Negociacao $negociacao, ?int $fazendaQueCancelaId, string $motivo): void
+    private function cancelarNegociacao(Negociacao $negociacao, ?int $fazendaQueCancelaId, string $motivo, ?int $usuarioId): void
     {
         $negociacao->update([
             'status' => 'cancelada',
@@ -340,7 +331,7 @@ class NegociacaoService
             'negociacao_id' => $negociacao->id,
             'cancelada_por_fazenda_id' => $fazendaQueCancelaId,
             'motivo' => $motivo,
-        ]);
+        ], $usuarioId);
     }
 
     /**
@@ -388,14 +379,6 @@ class NegociacaoService
                 return Fornecedor::where('fazenda_id', $fazendaId)->firstOrFail();
             }
             throw $e;
-        }
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
         }
     }
 

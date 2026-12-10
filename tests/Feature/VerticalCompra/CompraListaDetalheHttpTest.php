@@ -270,7 +270,8 @@ class CompraListaDetalheHttpTest extends TestCase
 
         // a B pedindo com a fazenda da A: sem relação
         $r = $this->como($this->tokenB)->getJson("/api/compras/{$compraDaA->id}?fazenda_id={$this->fazendaA}")->assertStatus(422);
-        $this->assertSame("Operação recusada: usuário sem relação com a Fazenda {$this->fazendaA}.", $r->json('mensagem'));
+        $this->assertSame('Fazenda não encontrada.', $r->json('mensagem'));
+        $this->assertSame('fazenda_nao_encontrada', $r->json('codigo'));
         $r->assertJsonMissingPath('compra');
 
         // id que não existe: a mesma resposta de "é de outra fazenda"

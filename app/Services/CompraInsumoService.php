@@ -7,7 +7,7 @@ use App\Models\CompraInsumoItem;
 use App\Models\FormaPagamento;
 use App\Models\Insumo;
 use App\Models\ObrigacaoFinanceira;
-use App\Models\Usuario;
+use App\Models\Papel;
 use App\Services\Concerns\ConfereFornecedorDaGravacao;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\UnidadeDoInsumo;
@@ -36,8 +36,7 @@ class CompraInsumoService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($compra->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $compra->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 
@@ -51,7 +50,7 @@ class CompraInsumoService
      */
     public function registrar(int $usuarioId, int $fazendaId, int $fornecedorId, array $itens, string $dataCompra, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         // GATE-DECISAO-DOMINIO-COMPRA.md — chave vazia recusada, mesma regra
         // geral de Compra (Animal e Insumo).
@@ -120,7 +119,7 @@ class CompraInsumoService
         // commitada, o chamador recebia ModelNotFoundException, não um erro
         // que diz o que realmente aconteceu. Confirmado falhando antes da
         // correção (execução real via probe), corrigido com checagem
-        // explícita, mesmo padrão de garantirRelacaoComFazenda().
+        // explícita, mesmo padrão de Acesso::garantirOperar().
         $nomesNovosNestaCompra = [];
         foreach ($itens as $item) {
             if (! isset($item['insumo_novo'])) {
@@ -154,7 +153,7 @@ class CompraInsumoService
         }
 
         try {
-            return DB::transaction(function () use ($fazendaId, $fornecedorId, $itens, $dataCompra, $chaveIdempotencia) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $fornecedorId, $itens, $dataCompra, $chaveIdempotencia) {
                 // DA3 — primeira leitura da transação: o fornecedor, com trava
                 // compartilhada; se sumiu, "não encontrado", nunca erro de chave
                 // estrangeira confundido com reenvio.
@@ -230,11 +229,11 @@ class CompraInsumoService
                     'valor' => $valorTotal,
                 ]);
 
-                $this->criarFormaPagamentoAVista($obrigacao, $valorTotal, $dataCompra);
+                $this->criarFormaPagamentoAVista($obrigacao, $valorTotal, $dataCompra, $usuarioId);
 
                 $this->registrarEvento('compra_insumo_concluida', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'compra_insumo_concluida', 'compra_insumo_id' => $compra->id, 'fazenda_id' => $fazendaId,
-                ]);
+                ], $usuarioId);
 
                 return [
                     'reenvio_detectado' => false,
@@ -271,14 +270,6 @@ class CompraInsumoService
         }
     }
 
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
-    }
-
     /**
      * SCHEMA-CONTRATO-COMPRA-INSUMO.md §3b — mesma premissa pendente de
      * Compra de Animal, confirmado que não mudou. Fica sempre 0, marcada
@@ -297,7 +288,7 @@ class CompraInsumoService
     // forma_pagamento_liquidada nunca era emitido pra este caminho (o mais
     // comum do projeto). valor_liquidado_reais gravado direto, mesmo
     // cálculo de liquidar() pra unidade=dinheiro.
-    private function criarFormaPagamentoAVista(ObrigacaoFinanceira $obrigacao, float $valorTotal, string $data): FormaPagamento
+    private function criarFormaPagamentoAVista(ObrigacaoFinanceira $obrigacao, float $valorTotal, string $data, int $usuarioId): FormaPagamento
     {
         $forma = FormaPagamento::create([
             'obrigacao_financeira_id' => $obrigacao->id,
@@ -313,7 +304,7 @@ class CompraInsumoService
         $this->registrarEvento('forma_pagamento_liquidada', $obrigacao->fazenda_id, "forma-pagamento-{$forma->id}", [
             'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $forma->id,
             'obrigacao_financeira_id' => $obrigacao->id, 'fazenda_id' => $obrigacao->fazenda_id,
-        ]);
+        ], $usuarioId);
 
         return $forma;
     }

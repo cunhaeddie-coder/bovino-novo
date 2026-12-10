@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\EmbargoIbama;
 use App\Models\Fazenda;
 use App\Models\Kyc;
-use App\Models\Usuario;
 use App\Support\DocumentoBrasileiro;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -24,7 +23,7 @@ class KycService
 {
     public function submeter(int $usuarioId, int $fazendaId): Kyc
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         $fazenda = Fazenda::with('titular')->findOrFail($fazendaId);
         if ($fazenda->titular_id === null) {
@@ -76,13 +75,5 @@ class KycService
     private function violacaoDeUnicidade(QueryException $e): bool
     {
         return $e->getCode() === '23000';
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 }

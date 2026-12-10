@@ -5,10 +5,9 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Animal;
 use App\Models\MarcacaoCio;
-use App\Models\Usuario;
+use App\Services\Acesso;
 use App\Services\MarcacaoCioService;
 use App\Support\ResumoDoAnimal;
-use DomainException;
 use Illuminate\Http\Request;
 
 /**
@@ -23,10 +22,7 @@ class MarcacaoCioController extends Controller
     {
         $dados = $request->validate(['fazenda_id' => ['required', 'integer']]);
 
-        $usuario = Usuario::findOrFail($request->user()->id);
-        if (! $usuario->temRelacaoComFazenda((int) $dados['fazenda_id'])) {
-            throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$dados['fazenda_id']}.");
-        }
+        app(Acesso::class)->garantirOperar($request->user()->id, (int) $dados['fazenda_id']);
 
         $marcacoes = MarcacaoCio::where('fazenda_id', $dados['fazenda_id'])->orderByDesc('data_marcacao')->get();
         $animais = Animal::with('piquete:id,nome')->where('fazenda_id', $dados['fazenda_id'])

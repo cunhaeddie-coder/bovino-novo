@@ -103,10 +103,10 @@ class FornecedorIsolamentoTest extends TestCase
         $this->doA();
         $b = $this->doB();
 
-        $this->recusa(fn () => $this->fornecedores->cadastrar($this->jose, $this->fazendaB, 'Intruso Ltda', null, null, 'ataque-1'), 'sem relação');
-        $this->recusa(fn () => $this->fornecedores->editar($this->jose, $this->fazendaB, $b->id, 'Renomeado', null, null, 'ataque-2'), 'sem relação');
-        $this->recusa(fn () => $this->fornecedores->arquivar($this->jose, $this->fazendaB, $b->id, 'ataque-3'), 'sem relação');
-        $this->recusa(fn () => $this->fornecedores->excluir($this->jose, $this->fazendaB, $b->id, 'ataque-4'), 'sem relação');
+        $this->recusa(fn () => $this->fornecedores->cadastrar($this->jose, $this->fazendaB, 'Intruso Ltda', null, null, 'ataque-1'), 'Fazenda não encontrada');
+        $this->recusa(fn () => $this->fornecedores->editar($this->jose, $this->fazendaB, $b->id, 'Renomeado', null, null, 'ataque-2'), 'Fazenda não encontrada');
+        $this->recusa(fn () => $this->fornecedores->arquivar($this->jose, $this->fazendaB, $b->id, 'ataque-3'), 'Fazenda não encontrada');
+        $this->recusa(fn () => $this->fornecedores->excluir($this->jose, $this->fazendaB, $b->id, 'ataque-4'), 'Fazenda não encontrada');
 
         $this->assertSame(1, Fornecedor::where('fazenda_dona_id', $this->fazendaB)->count());
         $this->assertSame('Estância Rio Claro', $b->fresh()->nome);

@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\EventoDominio;
 use App\Models\Fornecedor;
-use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\DocumentoBrasileiro;
 use Closure;
@@ -29,7 +28,7 @@ class FornecedorService
      */
     public function cadastrar(int $usuarioId, int $fazendaId, string $nome, ?string $telefone, ?string $documento, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chaveIdempotencia);
 
         if ($existente = $this->porChave($fazendaId, $chaveIdempotencia)) {
@@ -39,14 +38,14 @@ class FornecedorService
         [$nome, $telefone, $documento] = $this->normalizar($nome, $telefone, $documento);
 
         try {
-            return DB::transaction(function () use ($fazendaId, $nome, $telefone, $documento, $chaveIdempotencia) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $nome, $telefone, $documento, $chaveIdempotencia) {
                 $fornecedor = new Fornecedor(['nome' => $nome, 'telefone' => $telefone, 'documento' => $documento, 'fazenda_dona_id' => $fazendaId]);
                 $fornecedor->forceFill(['chave_idempotencia' => $chaveIdempotencia])->save();
 
                 $this->registrarEvento('fornecedor_cadastrado', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'fornecedor_cadastrado', 'fornecedor_id' => $fornecedor->id, 'fazenda_id' => $fazendaId,
                     'nome' => $nome, 'telefone' => $telefone, 'documento' => $documento,
-                ]);
+                ], $usuarioId);
 
                 return ['reenvio_detectado' => false, 'fornecedor' => $fornecedor];
             });
@@ -60,7 +59,7 @@ class FornecedorService
 
     public function editar(int $usuarioId, int $fazendaId, int $fornecedorId, string $nome, ?string $telefone, ?string $documento, string $chaveIdempotencia): Fornecedor
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chaveIdempotencia);
 
         // Reenvio com a mesma chave não valida de novo os valores: o evento já existe.
@@ -70,7 +69,7 @@ class FornecedorService
 
         [$nome, $telefone, $documento] = $this->normalizar($nome, $telefone, $documento);
 
-        return $this->agir($fazendaId, $fornecedorId, $chaveIdempotencia, function (Fornecedor $fornecedor) use ($fazendaId, $nome, $telefone, $documento, $chaveIdempotencia) {
+        return $this->agir($fazendaId, $fornecedorId, $chaveIdempotencia, function (Fornecedor $fornecedor) use ($usuarioId, $fazendaId, $nome, $telefone, $documento, $chaveIdempotencia) {
             if ($fornecedor->arquivado_em !== null) {
                 throw new DomainException('Fornecedor arquivado não pode ser editado: reative antes.');
             }
@@ -82,7 +81,7 @@ class FornecedorService
             $this->registrarEvento('fornecedor_editado', $fazendaId, $chaveIdempotencia, [
                 'tipo' => 'fornecedor_editado', 'fornecedor_id' => $fornecedor->id, 'fazenda_id' => $fazendaId,
                 'antes' => $antes, 'depois' => $depois,
-            ]);
+            ], $usuarioId);
 
             return $fornecedor;
         });
@@ -90,10 +89,10 @@ class FornecedorService
 
     public function arquivar(int $usuarioId, int $fazendaId, int $fornecedorId, string $chaveIdempotencia): Fornecedor
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chaveIdempotencia);
 
-        return $this->agir($fazendaId, $fornecedorId, $chaveIdempotencia, function (Fornecedor $fornecedor) use ($fazendaId, $chaveIdempotencia) {
+        return $this->agir($fazendaId, $fornecedorId, $chaveIdempotencia, function (Fornecedor $fornecedor) use ($usuarioId, $fazendaId, $chaveIdempotencia) {
             if ($fornecedor->arquivado_em !== null) {
                 throw new DomainException('Fornecedor já está arquivado.');
             }
@@ -102,7 +101,7 @@ class FornecedorService
 
             $this->registrarEvento('fornecedor_arquivado', $fazendaId, $chaveIdempotencia, [
                 'tipo' => 'fornecedor_arquivado', 'fornecedor_id' => $fornecedor->id, 'fazenda_id' => $fazendaId,
-            ]);
+            ], $usuarioId);
 
             return $fornecedor;
         });
@@ -110,10 +109,10 @@ class FornecedorService
 
     public function reativar(int $usuarioId, int $fazendaId, int $fornecedorId, string $chaveIdempotencia): Fornecedor
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chaveIdempotencia);
 
-        return $this->agir($fazendaId, $fornecedorId, $chaveIdempotencia, function (Fornecedor $fornecedor) use ($fazendaId, $chaveIdempotencia) {
+        return $this->agir($fazendaId, $fornecedorId, $chaveIdempotencia, function (Fornecedor $fornecedor) use ($usuarioId, $fazendaId, $chaveIdempotencia) {
             if ($fornecedor->arquivado_em === null) {
                 throw new DomainException('Fornecedor não está arquivado: só o arquivado pode ser reativado.');
             }
@@ -122,7 +121,7 @@ class FornecedorService
 
             $this->registrarEvento('fornecedor_reativado', $fazendaId, $chaveIdempotencia, [
                 'tipo' => 'fornecedor_reativado', 'fornecedor_id' => $fornecedor->id, 'fazenda_id' => $fazendaId,
-            ]);
+            ], $usuarioId);
 
             return $fornecedor;
         });
@@ -130,7 +129,7 @@ class FornecedorService
 
     public function excluir(int $usuarioId, int $fazendaId, int $fornecedorId, string $chaveIdempotencia): void
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chaveIdempotencia);
 
         // Reenvio de uma exclusão já feita: o fornecedor não existe mais, só o evento.
@@ -139,7 +138,7 @@ class FornecedorService
         }
 
         try {
-            DB::transaction(function () use ($fazendaId, $fornecedorId, $chaveIdempotencia) {
+            DB::transaction(function () use ($usuarioId, $fazendaId, $fornecedorId, $chaveIdempotencia) {
                 // DA3: trava o fornecedor e confere o uso com leitura travada, para
                 // uma compra concorrente não terminar em erro de chave estrangeira.
                 $fornecedor = $this->travar($fazendaId, $fornecedorId);
@@ -166,7 +165,7 @@ class FornecedorService
                 $this->registrarEvento('fornecedor_excluido', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'fornecedor_excluido', 'fornecedor_id' => $fornecedor->id, 'fazenda_id' => $fazendaId,
                     'nome' => $fornecedor->nome,
-                ]);
+                ], $usuarioId);
 
                 $fornecedor->delete();
             });
@@ -283,14 +282,6 @@ class FornecedorService
     {
         if (trim($chave) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
-        }
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
         }
     }
 

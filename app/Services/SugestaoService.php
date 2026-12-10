@@ -2,11 +2,13 @@
 
 namespace App\Services;
 
+use App\Models\Papel;
 use App\Models\Sugestao;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use DomainException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 
 /**
  * SCHEMA-CONTRATO-SUPORTE-SUGESTOES-ADMIN.md — núcleo do Vertical 30
@@ -26,8 +28,7 @@ class SugestaoService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($sugestao->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $sugestao->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 
@@ -36,7 +37,7 @@ class SugestaoService
 
     public function criar(int $usuarioId, int $fazendaId, string $mensagem, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($mensagem) === '') {
             throw new DomainException('mensagem não pode ser vazia.');
@@ -51,16 +52,20 @@ class SugestaoService
         }
 
         try {
-            $sugestao = Sugestao::create([
-                'fazenda_id' => $fazendaId,
-                'usuario_id' => $usuarioId,
-                'mensagem' => $mensagem,
-                'chave_idempotencia' => $chaveIdempotencia,
-            ]);
+            $sugestao = DB::transaction(function () use ($usuarioId, $fazendaId, $mensagem, $chaveIdempotencia) {
+                $sugestao = Sugestao::create([
+                    'fazenda_id' => $fazendaId,
+                    'usuario_id' => $usuarioId,
+                    'mensagem' => $mensagem,
+                    'chave_idempotencia' => $chaveIdempotencia,
+                ]);
 
-            $this->registrarEvento('sugestao_criada', $fazendaId, $chaveIdempotencia, [
-                'tipo' => 'sugestao_criada', 'sugestao_id' => $sugestao->id, 'fazenda_id' => $fazendaId,
-            ]);
+                $this->registrarEvento('sugestao_criada', $fazendaId, $chaveIdempotencia, [
+                    'tipo' => 'sugestao_criada', 'sugestao_id' => $sugestao->id, 'fazenda_id' => $fazendaId,
+                ], $usuarioId);
+
+                return $sugestao;
+            });
 
             return ['reenvio_detectado' => false, 'sugestao' => $sugestao];
         } catch (QueryException $e) {
@@ -89,21 +94,15 @@ class SugestaoService
             return $sugestao;
         }
 
-        $sugestao->update(['resposta' => $resposta, 'respondida_em' => now()]);
+        DB::transaction(function () use ($administradorUsuarioId, $sugestao, $resposta) {
+            $sugestao->update(['resposta' => $resposta, 'respondida_em' => now()]);
 
-        $this->registrarEvento('sugestao_respondida', $sugestao->fazenda_id, "sugestao-{$sugestao->id}", [
-            'tipo' => 'sugestao_respondida', 'sugestao_id' => $sugestao->id, 'fazenda_id' => $sugestao->fazenda_id,
-        ]);
+            $this->registrarEvento('sugestao_respondida', $sugestao->fazenda_id, "sugestao-{$sugestao->id}", [
+                'tipo' => 'sugestao_respondida', 'sugestao_id' => $sugestao->id, 'fazenda_id' => $sugestao->fazenda_id,
+            ], $administradorUsuarioId);
+        });
 
         return $sugestao->fresh();
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 
     private function garantirAdministrador(int $usuarioId): void

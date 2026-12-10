@@ -2,8 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\Papel;
 use App\Models\SeparacaoVenda;
-use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
 use DomainException;
@@ -30,8 +30,7 @@ class SeparacaoVendaService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($separacao->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $separacao->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 
@@ -40,7 +39,7 @@ class SeparacaoVendaService
 
     public function registrar(int $usuarioId, int $fazendaId, array $animalIds, float $valorTotal, string $dataSeparacao, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -80,11 +79,7 @@ class SeparacaoVendaService
     public function concluir(int $usuarioId, int $separacaoId): array
     {
         $separacao = SeparacaoVenda::find($separacaoId);
-        if (! $separacao) {
-            throw new DomainException("SeparacaoVenda #{$separacaoId} não encontrada.");
-        }
-
-        $this->garantirRelacaoComFazenda($usuarioId, $separacao->fazenda_id);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $separacao?->fazenda_id);
 
         $hoje = HojeDaFazenda::de($separacao->fazenda_id);
 
@@ -121,18 +116,10 @@ class SeparacaoVendaService
 
             $this->registrarEvento('separacao_venda_concluida', $separacao->fazenda_id, $separacao->chave_idempotencia, [
                 'tipo' => 'separacao_venda_concluida', 'separacao_venda_id' => $separacao->id, 'venda_id' => $resultadoVenda['venda']->id,
-            ]);
+            ], $usuarioId);
 
             return ['reenvio_detectado' => false, 'separacao' => $separacao->fresh(), 'venda' => $resultadoVenda['venda']];
         });
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 
     private function violacaoDeUnicidade(QueryException $e): bool

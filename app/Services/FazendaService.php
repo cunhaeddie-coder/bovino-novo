@@ -115,7 +115,7 @@ class FazendaService
             $this->registrarEvento('fazenda_criada', $fazenda->id, $chave, [
                 'tipo' => 'fazenda_criada', 'fazenda_id' => $fazenda->id, 'nome' => $nome, 'estado' => $estado, 'fuso' => $fuso,
                 'titular_id' => $titular?->id, 'criada_por_id' => $usuario->id,
-            ]);
+            ], $usuario->id);
 
             return $this->resposta($fazenda, false);
         });
@@ -136,9 +136,9 @@ class FazendaService
 
         $fazendaIds = Fazenda::where('titular_id', $titular->id)->sharedLock()->pluck('id');
 
-        // No item 3, "dono ativo" é ter o papel `dono` (a T42 troca para papel ativo de fazenda não apagada).
-        $ehDono = $fazendaIds->isNotEmpty() && Papel::where('usuario_id', $usuario->id)->where('papel', 'dono')
-            ->whereIn('fazenda_id', $fazendaIds)->sharedLock()->exists();
+        // "Dono ativo" (DA10): papel `dono` ativo de fazenda não apagada.
+        $ehDono = $fazendaIds->isNotEmpty() && Papel::ativos()->where('usuario_id', $usuario->id)->where('papel', 'dono')
+            ->whereIn('fazenda_id', Fazenda::naoApagadas()->whereIn('id', $fazendaIds)->select('id'))->sharedLock()->exists();
         if ($ehDono) {
             return $titular;
         }

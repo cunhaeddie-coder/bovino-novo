@@ -6,7 +6,6 @@ use App\Models\Animal;
 use App\Models\Piquete;
 use App\Models\PiqueteHistorico;
 use App\Models\TipoPastagem;
-use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Pastagem\LeituraDoPiquete;
 use App\Support\HojeDaFazenda;
@@ -46,7 +45,7 @@ class PiqueteService
     /** @return array{piquetes: array<int, array<string, mixed>>, sem_piquete: int} */
     public function listar(int $usuarioId, int $fazendaId, bool $arquivados): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         $consulta = Piquete::where('fazenda_id', $fazendaId);
         $arquivados ? $consulta->whereNotNull('arquivado_em') : $consulta->whereNull('arquivado_em');
@@ -61,7 +60,7 @@ class PiqueteService
     /** @return array<string, mixed> */
     public function detalhar(int $usuarioId, int $fazendaId, int $piqueteId): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         return LeituraDoPiquete::detalhe($fazendaId, $this->daFazenda($fazendaId, $piqueteId));
     }
@@ -74,7 +73,7 @@ class PiqueteService
      */
     public function criar(int $usuarioId, int $fazendaId, array $campos, string $chave): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chave);
 
         if ($h = $this->historicoDaChave($fazendaId, $chave)) {
@@ -98,7 +97,7 @@ class PiqueteService
                 $this->registrarEvento('piquete_cadastrado', $fazendaId, $chave, [
                     'tipo' => 'piquete_cadastrado', 'fazenda_id' => $fazendaId, 'usuario_id' => $usuarioId,
                     'piquete_id' => $piquete->id, 'nome' => $piquete->nome,
-                ]);
+                ], $usuarioId);
 
                 return $piquete;
             });
@@ -123,7 +122,7 @@ class PiqueteService
      */
     public function atualizar(int $usuarioId, int $fazendaId, int $piqueteId, array $campos, string $chave): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chave);
         $this->daFazenda($fazendaId, $piqueteId);
 
@@ -154,7 +153,7 @@ class PiqueteService
                 $this->registrarEvento('piquete_alterado', $fazendaId, $chave, [
                     'tipo' => 'piquete_alterado', 'fazenda_id' => $fazendaId, 'usuario_id' => $usuarioId,
                     'piquete_id' => $piquete->id, 'alteracoes' => $alteracoes,
-                ]);
+                ], $usuarioId);
             });
         } catch (QueryException $e) {
             if ($this->violacaoDeUnicidade($e)) {
@@ -183,7 +182,7 @@ class PiqueteService
 
     private function mudarArquivamento(int $usuarioId, int $fazendaId, int $piqueteId, string $chave, bool $arquivar): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chave);
         $this->daFazenda($fazendaId, $piqueteId);
 
@@ -216,7 +215,7 @@ class PiqueteService
                 $this->gravar($usuarioId, $fazendaId, $piquete->id, $tipo, ['arquivado' => [! $arquivar, $arquivar]], $chave);
                 $this->registrarEvento("piquete_{$tipo}", $fazendaId, $chave, [
                     'tipo' => "piquete_{$tipo}", 'fazenda_id' => $fazendaId, 'usuario_id' => $usuarioId, 'piquete_id' => $piquete->id,
-                ]);
+                ], $usuarioId);
             });
         } catch (QueryException $e) {
             if ($this->violacaoDeUnicidade($e) && $this->historicoDaChave($fazendaId, $chave)) {
@@ -231,7 +230,7 @@ class PiqueteService
     /** Só sem movimento (origem ou destino), troca nem incêndio. */
     public function excluir(int $usuarioId, int $fazendaId, int $piqueteId, string $chave): void
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chave);
 
         // Reenvio de uma exclusão já feita: o piquete não existe mais, só a linha do histórico.
@@ -259,7 +258,7 @@ class PiqueteService
                 $this->registrarEvento('piquete_excluido', $fazendaId, $chave, [
                     'tipo' => 'piquete_excluido', 'fazenda_id' => $fazendaId, 'usuario_id' => $usuarioId,
                     'piquete_id' => $piquete->id, 'nome' => $piquete->nome,
-                ]);
+                ], $usuarioId);
 
                 $piquete->delete();
             });
@@ -278,7 +277,7 @@ class PiqueteService
      */
     public function situacao(int $usuarioId, int $fazendaId, int $piqueteId, mixed $situacao, mixed $data, string $chave): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chave);
         $this->daFazenda($fazendaId, $piqueteId);
 
@@ -323,7 +322,7 @@ class PiqueteService
                 $this->registrarEvento('piquete_situacao_alterada', $fazendaId, $chave, [
                     'tipo' => 'piquete_situacao_alterada', 'fazenda_id' => $fazendaId, 'usuario_id' => $usuarioId,
                     'piquete_id' => $piquete->id, 'alteracoes' => $alteracoes,
-                ]);
+                ], $usuarioId);
             });
         } catch (QueryException $e) {
             if ($this->violacaoDeUnicidade($e) && $this->historicoDaChave($fazendaId, $chave)) {
@@ -581,14 +580,6 @@ class PiqueteService
     {
         if (trim($chave) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
-        }
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
         }
     }
 

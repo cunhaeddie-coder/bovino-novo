@@ -101,6 +101,22 @@ class MinhaContaTest extends TestCase
         $this->getJson('/api/conta')->assertOk()->assertJsonPath('usuario.email_confirmado', false);
     }
 
+    public function test_o_papel_encerrado_e_a_fazenda_apagada_nao_aparecem(): void
+    {
+        $viva = Fazenda::create(['nome' => 'Fazenda Viva']);
+        $deixada = Fazenda::create(['nome' => 'Fazenda Deixada']);
+        $apagada = Fazenda::create(['nome' => 'Fazenda Apagada']);
+        Papel::create(['usuario_id' => $this->ana->id, 'fazenda_id' => $viva->id, 'papel' => 'dono']);
+        Papel::create(['usuario_id' => $this->ana->id, 'fazenda_id' => $deixada->id, 'papel' => 'gerente'])
+            ->forceFill(['ativo' => null, 'encerrado_em' => now()])->save();
+        Papel::create(['usuario_id' => $this->ana->id, 'fazenda_id' => $apagada->id, 'papel' => 'dono']);
+        $apagada->forceFill(['apagada_em' => now()])->save();
+
+        $this->getJson('/api/conta')->assertOk()
+            ->assertJsonCount(1, 'fazendas')
+            ->assertJsonPath('fazendas.0.nome', 'Fazenda Viva');
+    }
+
     public function test_so_as_fazendas_da_propria_conta_e_so_para_leitura(): void
     {
         $minha = Fazenda::create(['nome' => 'Fazenda do Vale']);

@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\Insumo;
-use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\UnidadeDoInsumo;
 use DomainException;
@@ -20,16 +19,13 @@ class InsumoCadastroService
     /** @return array{insumo: Insumo, efeito: bool} efeito é falso quando a mesma unidade já estava gravada */
     public function informarUnidade(int $usuarioId, int $fazendaId, int $insumoId, string $unidade): array
     {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (! UnidadeDoInsumo::valida($unidade)) {
             throw new DomainException('Unidade inválida: use '.UnidadeDoInsumo::listaParaMensagem().'.');
         }
 
-        return DB::transaction(function () use ($fazendaId, $insumoId, $unidade) {
+        return DB::transaction(function () use ($usuarioId, $fazendaId, $insumoId, $unidade) {
             $insumo = Insumo::where('id', $insumoId)->where('fazenda_id', $fazendaId)->lockForUpdate()->first();
             if (! $insumo) {
                 throw new DomainException('Insumo não encontrado.');
@@ -47,7 +43,7 @@ class InsumoCadastroService
             $this->registrarEvento('insumo_unidade_informada', $fazendaId, "insumo:{$insumo->id}:unidade", [
                 'tipo' => 'insumo_unidade_informada', 'insumo_id' => $insumo->id,
                 'unidade' => $unidade, 'fazenda_id' => $fazendaId,
-            ]);
+            ], $usuarioId);
 
             return ['insumo' => $insumo, 'efeito' => true];
         });

@@ -8,7 +8,7 @@ use App\Models\MovimentoPastagemAnimal;
 use App\Models\MovimentoPastagemDestino;
 use App\Models\Piquete;
 use App\Models\PiqueteHistorico;
-use App\Models\Usuario;
+use App\Services\Acesso;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Travas;
 use App\Support\HojeDaFazenda;
@@ -47,7 +47,7 @@ class MovimentoPastagemService
      */
     public function mover(int $usuarioId, int $fazendaId, array $corpo): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $chave = $this->chave($corpo['chave_idempotencia'] ?? null);
 
         if ($existente = $this->movimentoDaChave($fazendaId, $chave)) {
@@ -166,7 +166,7 @@ class MovimentoPastagemService
             'tipo' => 'animais_movidos', 'fazenda_id' => $fazendaId, 'usuario_id' => $usuarioId,
             'movimento_id' => (int) $movimento->id, 'data' => $data, 'lote_id' => $movimento->lote_id,
             'destinos' => $destinosGravados, 'reabertos' => $reabertos,
-        ]);
+        ], $usuarioId);
 
         return ['id' => (int) $movimento->id, 'reenvio' => false];
     }
@@ -181,7 +181,7 @@ class MovimentoPastagemService
      */
     public function previa(int $usuarioId, int $fazendaId, array $corpo): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $hoje = HojeDaFazenda::de($fazendaId);
         $data = $this->dia($corpo['data'] ?? null, $hoje);
 
@@ -249,7 +249,7 @@ class MovimentoPastagemService
     {
         $chave = $this->chave($chave);
         // A recusa da casa primeiro (como o mover); depois o movimento que não é da fazenda.
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         if (! MovimentoPastagem::where('fazenda_id', $fazendaId)->where('id', $movimentoId)->exists()) {
             throw new DomainException('Movimento não encontrado.');
         }
@@ -310,7 +310,7 @@ class MovimentoPastagemService
                 $this->registrarEvento('movimento_pastagem_desfeito', $fazendaId, $chave, [
                     'tipo' => 'movimento_pastagem_desfeito', 'fazenda_id' => $fazendaId, 'usuario_id' => $usuarioId,
                     'movimento_id' => $movimentoId, 'quantidade' => $linhas->count(), 'situacoes_devolvidas' => $devolvidas,
-                ]);
+                ], $usuarioId);
 
                 return false;
             });
@@ -332,7 +332,7 @@ class MovimentoPastagemService
     /** @return array{movimentos: array<int, array<string, mixed>>} */
     public function listar(int $usuarioId, int $fazendaId, ?int $piqueteId, ?int $loteId, ?int $animalId): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         $consulta = DB::table('movimentos_pastagem as m')->where('m.fazenda_id', $fazendaId);
         if ($piqueteId !== null) {
@@ -735,13 +735,5 @@ class MovimentoPastagemService
         }
 
         return $data;
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 }

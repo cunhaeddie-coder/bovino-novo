@@ -4,7 +4,6 @@ namespace App\Services\Concerns;
 
 use App\Models\Animal;
 use App\Models\AnimalCadastroHistorico;
-use App\Models\Usuario;
 use DomainException;
 
 /**
@@ -15,14 +14,6 @@ use DomainException;
 trait AlteraCadastroDoAnimal
 {
     use RegistraEventoDominio;
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
-    }
 
     private function garantirChave(string $chave): void
     {

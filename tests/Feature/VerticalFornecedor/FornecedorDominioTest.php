@@ -185,7 +185,7 @@ class FornecedorDominioTest extends TestCase
     {
         $this->recusa(
             fn () => $this->fornecedores->cadastrar($this->jose, $this->outraFazenda, 'Intruso Ltda', null, null, 'forn-intruso'),
-            'sem relação'
+            'Fazenda não encontrada'
         );
 
         $this->assertSame(0, Fornecedor::count());

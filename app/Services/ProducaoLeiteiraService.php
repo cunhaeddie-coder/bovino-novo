@@ -3,11 +3,12 @@
 namespace App\Services;
 
 use App\Models\Animal;
+use App\Models\Papel;
 use App\Models\ProducaoLeiteira;
-use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use DomainException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 
 /**
  * O núcleo do Vertical 14 (Produção Leiteira), nascido de
@@ -31,8 +32,7 @@ class ProducaoLeiteiraService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($producao->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $producao->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 
@@ -41,7 +41,7 @@ class ProducaoLeiteiraService
 
     public function registrar(int $usuarioId, int $fazendaId, ?int $animalId, string $dataProducao, float $quantidadeTotal, float $quantidadeVendida, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -75,19 +75,23 @@ class ProducaoLeiteiraService
         }
 
         try {
-            $producao = ProducaoLeiteira::create([
-                'fazenda_id' => $fazendaId,
-                'animal_id' => $animalId,
-                'data_producao' => $dataProducao,
-                'quantidade_total' => $quantidadeTotal,
-                'quantidade_vendida' => $quantidadeVendida,
-                'chave_idempotencia' => $chaveIdempotencia,
-            ]);
+            $producao = DB::transaction(function () use ($usuarioId, $fazendaId, $animalId, $dataProducao, $quantidadeTotal, $quantidadeVendida, $chaveIdempotencia) {
+                $producao = ProducaoLeiteira::create([
+                    'fazenda_id' => $fazendaId,
+                    'animal_id' => $animalId,
+                    'data_producao' => $dataProducao,
+                    'quantidade_total' => $quantidadeTotal,
+                    'quantidade_vendida' => $quantidadeVendida,
+                    'chave_idempotencia' => $chaveIdempotencia,
+                ]);
 
-            $this->registrarEvento('producao_leiteira_registrada', $fazendaId, $chaveIdempotencia, [
-                'tipo' => 'producao_leiteira_registrada', 'producao_id' => $producao->id,
-                'animal_id' => $animalId, 'quantidade_total' => $quantidadeTotal,
-            ]);
+                $this->registrarEvento('producao_leiteira_registrada', $fazendaId, $chaveIdempotencia, [
+                    'tipo' => 'producao_leiteira_registrada', 'producao_id' => $producao->id,
+                    'animal_id' => $animalId, 'quantidade_total' => $quantidadeTotal,
+                ], $usuarioId);
+
+                return $producao;
+            });
 
             return ['reenvio_detectado' => false, 'producao' => $producao];
         } catch (QueryException $e) {
@@ -95,14 +99,6 @@ class ProducaoLeiteiraService
                 return ['reenvio_detectado' => true, 'producao' => ProducaoLeiteira::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->firstOrFail()];
             }
             throw $e;
-        }
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
         }
     }
 

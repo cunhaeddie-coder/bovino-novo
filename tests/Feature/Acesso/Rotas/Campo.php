@@ -48,6 +48,7 @@ $linha = fn (string $metodo, string $caminho, string|array|null $tipo, Closure $
     'tipo' => $tipo,
     'pedido' => $pedido,
     'pendente' => null,
+    'acesso' => 'operar',
 ] + ($corpo === null ? [] : ['registro_no_corpo' => $corpo]);
 
 $acao = fn (string $metodo, string $caminho, string|array|null $tipo, array $extra = []): array => $linha(

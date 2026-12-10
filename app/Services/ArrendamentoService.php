@@ -5,8 +5,8 @@ namespace App\Services;
 use App\Models\Arrendamento;
 use App\Models\FormaPagamento;
 use App\Models\ObrigacaoFinanceira;
+use App\Models\Papel;
 use App\Models\ParcelaArrendamento;
-use App\Models\Usuario;
 use App\Services\Concerns\ConfereFornecedorDaGravacao;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
@@ -44,8 +44,7 @@ class ArrendamentoService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($arrendamento->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $arrendamento->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 
@@ -54,7 +53,7 @@ class ArrendamentoService
 
     public function registrar(int $usuarioId, int $fazendaId, int $fornecedorId, float $valorTotal, string $periodicidade, string $dataInicio, string $dataFim, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -79,7 +78,7 @@ class ArrendamentoService
         }
 
         try {
-            return DB::transaction(function () use ($fazendaId, $fornecedorId, $valorTotal, $periodicidade, $dataInicio, $dataFim, $chaveIdempotencia) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $fornecedorId, $valorTotal, $periodicidade, $dataInicio, $dataFim, $chaveIdempotencia) {
                 // DA3 — primeira leitura da transação: o fornecedor, com trava
                 // compartilhada; se sumiu, "não encontrado", nunca erro de
                 // chave estrangeira confundido com reenvio.
@@ -97,7 +96,7 @@ class ArrendamentoService
 
                 $this->registrarEvento('arrendamento_registrado', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'arrendamento_registrado', 'arrendamento_id' => $arrendamento->id, 'fornecedor_id' => $fornecedorId,
-                ]);
+                ], $usuarioId);
 
                 return ['reenvio_detectado' => false, 'arrendamento' => $arrendamento];
             });
@@ -112,11 +111,7 @@ class ArrendamentoService
     public function gerarProximaParcela(int $usuarioId, int $arrendamentoId): array
     {
         $arrendamento = Arrendamento::find($arrendamentoId);
-        if (! $arrendamento) {
-            throw new DomainException("Arrendamento #{$arrendamentoId} não encontrado.");
-        }
-
-        $this->garantirRelacaoComFazenda($usuarioId, $arrendamento->fazenda_id);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $arrendamento?->fazenda_id);
 
         $totalParcelas = $this->calcularNumeroTotalParcelas($arrendamento);
         $jaGeradas = ParcelaArrendamento::where('arrendamento_id', $arrendamentoId)->count();
@@ -133,7 +128,7 @@ class ArrendamentoService
         $hoje = HojeDaFazenda::de($arrendamento->fazenda_id);
 
         try {
-            return DB::transaction(function () use ($arrendamento, $numeroParcela, $valorParcela, $hoje) {
+            return DB::transaction(function () use ($usuarioId, $arrendamento, $numeroParcela, $valorParcela, $hoje) {
                 $parcela = ParcelaArrendamento::create([
                     'fazenda_id' => $arrendamento->fazenda_id,
                     'arrendamento_id' => $arrendamento->id,
@@ -166,7 +161,7 @@ class ArrendamentoService
                 $this->registrarEvento('parcela_arrendamento_gerada', $arrendamento->fazenda_id, "arrendamento:{$arrendamento->id}:parcela:{$numeroParcela}:evento", [
                     'tipo' => 'parcela_arrendamento_gerada', 'arrendamento_id' => $arrendamento->id,
                     'numero_parcela' => $numeroParcela, 'obrigacao_financeira_id' => $obrigacao->id,
-                ]);
+                ], $usuarioId);
 
                 return ['parcela' => $parcela];
             });
@@ -184,14 +179,6 @@ class ArrendamentoService
         $fim = Carbon::parse($arrendamento->data_fim);
 
         return max(1, $arrendamento->periodicidade === 'anual' ? $inicio->diffInYears($fim) : $inicio->diffInMonths($fim));
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 
     private function violacaoDeUnicidade(QueryException $e): bool

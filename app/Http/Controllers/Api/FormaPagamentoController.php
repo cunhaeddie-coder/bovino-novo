@@ -4,10 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\FormaPagamento;
-use App\Models\Usuario;
+use App\Services\Acesso;
 use App\Services\FormaPagamentoService;
 use App\Services\OrigemDaConta;
-use DomainException;
 use Illuminate\Http\Request;
 
 /**
@@ -26,10 +25,7 @@ class FormaPagamentoController extends Controller
             'status' => ['nullable', 'in:pendente,pago'],
         ]);
 
-        $usuario = Usuario::findOrFail($request->user()->id);
-        if (! $usuario->temRelacaoComFazenda((int) $dados['fazenda_id'])) {
-            throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$dados['fazenda_id']}.");
-        }
+        app(Acesso::class)->garantirOperar($request->user()->id, (int) $dados['fazenda_id']);
 
         $query = FormaPagamento::with(OrigemDaConta::RELACOES)
             ->whereHas('obrigacaoFinanceira', fn ($q) => $q->where('fazenda_id', $dados['fazenda_id']));

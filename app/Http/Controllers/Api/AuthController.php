@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\SessaoComPrazoAbsoluto;
+use App\Services\Acesso;
 use App\Services\AuthService;
 use App\Services\TermosService;
 use Illuminate\Http\Request;
@@ -36,7 +37,7 @@ class AuthController extends Controller
         $request->session()->regenerate();
         $request->session()->put(SessaoComPrazoAbsoluto::CHAVE, now()->timestamp);
 
-        return response()->json(['usuario' => $usuario->load('papeis.fazenda')]);
+        return response()->json(['usuario' => $usuario->carregarPapeisAtivos()]);
     }
 
     /** Só planta o cookie XSRF-TOKEN (o middleware do Sanctum faz isso); o site chama antes do login. */
@@ -58,10 +59,12 @@ class AuthController extends Controller
         return response()->json(['sucesso' => true]);
     }
 
-    public function eu(Request $request)
+    public function eu(Request $request, Acesso $acesso)
     {
         return response()->json([
-            'usuario' => $request->user()->load('papeis.fazenda'),
+            'usuario' => $request->user()->carregarPapeisAtivos(),
+            // DA11: as fazendas da pessoa, para o seletor do site (papel ativo, fazenda não apagada).
+            'fazendas' => $acesso->fazendasDe($request->user()->id),
             // DA8: o site manda a pessoa para o aceite quando a versão atual ainda não foi aceita.
             'termos_pendentes' => $this->termos->pendente($request->user()),
         ]);

@@ -4,9 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Negociacao;
-use App\Models\Usuario;
+use App\Services\Acesso;
 use App\Services\NegociacaoService;
-use DomainException;
 use Illuminate\Http\Request;
 
 /**
@@ -24,10 +23,7 @@ class NegociacaoController extends Controller
         $dados = $request->validate(['fazenda_id' => ['required', 'integer']]);
         $fazendaId = (int) $dados['fazenda_id'];
 
-        $usuario = Usuario::findOrFail($request->user()->id);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$fazendaId}.");
-        }
+        app(Acesso::class)->garantirOperar($request->user()->id, $fazendaId);
 
         $negociacoes = Negociacao::where('fazenda_compradora_id', $fazendaId)
             ->orWhereHas('anuncio', fn ($q) => $q->where('fazenda_id', $fazendaId))

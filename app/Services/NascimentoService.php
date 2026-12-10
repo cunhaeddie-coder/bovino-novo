@@ -4,7 +4,7 @@ namespace App\Services;
 
 use App\Models\Animal;
 use App\Models\Nascimento;
-use App\Models\Usuario;
+use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -31,8 +31,7 @@ class NascimentoService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($nascimento->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $nascimento->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 
@@ -41,7 +40,7 @@ class NascimentoService
 
     public function registrar(int $usuarioId, int $fazendaId, array $filhotes, string $dataNascimento, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -67,7 +66,7 @@ class NascimentoService
         }
 
         try {
-            return DB::transaction(function () use ($fazendaId, $filhotes, $dataNascimento, $chaveIdempotencia) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $filhotes, $dataNascimento, $chaveIdempotencia) {
                 $animalIds = [];
                 foreach ($filhotes as $filhote) {
                     $animal = Animal::create([
@@ -91,7 +90,7 @@ class NascimentoService
 
                 $this->registrarEvento('nascimento_registrado', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'nascimento_registrado', 'nascimento_id' => $nascimento->id, 'animal_ids' => $animalIds,
-                ]);
+                ], $usuarioId);
 
                 return ['reenvio_detectado' => false, 'nascimento' => $nascimento];
             });
@@ -100,14 +99,6 @@ class NascimentoService
                 return ['reenvio_detectado' => true, 'nascimento' => Nascimento::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->firstOrFail()];
             }
             throw $e;
-        }
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
         }
     }
 

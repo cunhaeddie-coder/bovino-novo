@@ -9,7 +9,6 @@ use App\Models\EtapaProtocolo;
 use App\Models\EventoSaude;
 use App\Models\Insumo;
 use App\Models\MarcacaoCio;
-use App\Models\Usuario;
 use App\Support\HojeDaFazenda;
 use App\Support\ResumoDoAnimal;
 use DomainException;
@@ -24,10 +23,7 @@ class FichaDoAnimal
     /** @return array{animal: array, historico: array} */
     public function de(int $usuarioId, int $fazendaId, int $animalId): array
     {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         $animal = Animal::with(['lote:id,nome', 'piquete:id,nome', 'mae.piquete:id,nome'])->where('fazenda_id', $fazendaId)->where('id', $animalId)->first();
         if ($animal === null) {

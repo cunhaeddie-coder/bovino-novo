@@ -125,6 +125,32 @@ class TitularNoCadastroTest extends TestCase
         $this->assertRecusaSemDizerDeQuem($resposta, 2, 2, 1, ['Bruno', 'Rio Claro']);
     }
 
+    // DA10 (T42): "dono ativo" é papel ativo `dono` de fazenda não apagada.
+    public function test_quem_foi_tirado_de_dono_nao_reaproveita_o_titular(): void
+    {
+        $ana = $this->pessoa('Ana Ribeiro', 'ana@exemplo.test');
+        $titular = $this->titular('86288366757');
+        $fazenda = $this->fazendaDe($ana, 'Fazenda Rio Claro', $titular);
+        Papel::where('usuario_id', $ana->id)->where('fazenda_id', $fazenda->id)
+            ->update(['ativo' => null, 'encerrado_em' => now()]);
+
+        $resposta = $this->criar($ana, '86288366757', 'c-tirada');
+
+        $this->assertRecusaSemDizerDeQuem($resposta, 1, 1, 1, ['Rio Claro']);
+    }
+
+    public function test_quem_so_e_dono_de_fazenda_apagada_do_titular_nao_reaproveita_o_titular(): void
+    {
+        $ana = $this->pessoa('Ana Ribeiro', 'ana@exemplo.test');
+        $titular = $this->titular('12345678909');
+        $fazenda = $this->fazendaDe($ana, 'Fazenda Rio Claro', $titular);
+        $fazenda->forceFill(['apagada_em' => now()])->save();
+
+        $resposta = $this->criar($ana, '12345678909', 'c-apagada');
+
+        $this->assertRecusaSemDizerDeQuem($resposta, 1, 1, 1, ['Rio Claro']);
+    }
+
     // Linha 4: titular sem fazenda, sem KYC e sem conta da Carteira.
     public function test_titular_sem_fazenda_sem_kyc_e_sem_conta_liga_o_mesmo_titular(): void
     {

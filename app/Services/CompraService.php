@@ -7,7 +7,7 @@ use App\Models\Compra;
 use App\Models\CompraItem;
 use App\Models\FormaPagamento;
 use App\Models\ObrigacaoFinanceira;
-use App\Models\Usuario;
+use App\Models\Papel;
 use App\Services\Concerns\ConfereFornecedorDaGravacao;
 use App\Services\Concerns\DeclaraParcelas;
 use App\Services\Concerns\RegistraEventoDominio;
@@ -36,8 +36,7 @@ class CompraService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($compra->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $compra->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 
@@ -56,7 +55,7 @@ class CompraService
     // quem a gera pelo relógio usa HojeDaFazenda::agora(). Colunas de dia recebem só o dia dela.
     public function registrar(int $usuarioId, int $fazendaId, int $fornecedorId, array $valoresPorAnimal, string $dataCompra, string $chaveIdempotencia, ?array $parcelas = null): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         // Gate de Decisão de Domínio (27/08/2026) — chave_idempotencia vazia
         // recusada, mesma correção simétrica em VendaService. Não é sobre
@@ -101,11 +100,11 @@ class CompraService
         // colisão de chave_idempotencia (as duas retornam SQLSTATE 23000) —
         // o chamador recebia ModelNotFoundException, não um erro que diz o
         // que realmente aconteceu. Checado explicitamente, antes da
-        // transação, mesmo padrão de garantirRelacaoComFazenda().
+        // transação, mesmo padrão de Acesso::garantirOperar().
         $this->fornecedorDaGravacao($fornecedorId, $fazendaId);
 
         try {
-            return DB::transaction(function () use ($fazendaId, $fornecedorId, $valoresPorAnimal, $valoresDosAnimais, $dataCompra, $chaveIdempotencia, $parcelas) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $fornecedorId, $valoresPorAnimal, $valoresDosAnimais, $dataCompra, $chaveIdempotencia, $parcelas) {
                 // DA3 — primeira leitura da transação: o fornecedor, com trava
                 // compartilhada. Se sumiu entre a conferência e aqui, é "não
                 // encontrado", nunca erro de chave estrangeira.
@@ -173,14 +172,14 @@ class CompraService
                 $diaDaCompra = Carbon::parse($dataCompra)->toDateString();
 
                 if ($parcelas === null) {
-                    $this->criarFormaPagamentoAVista($obrigacao, $valorTotal, $diaDaCompra);
+                    $this->criarFormaPagamentoAVista($obrigacao, $valorTotal, $diaDaCompra, $usuarioId);
                 } else {
-                    $this->criarParcelasDeclaradas($obrigacao, $parcelas, $diaDaCompra);
+                    $this->criarParcelasDeclaradas($obrigacao, $parcelas, $diaDaCompra, $usuarioId);
                 }
 
                 $this->registrarEvento('compra_concluida', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'compra_concluida', 'compra_id' => $compra->id, 'fazenda_id' => $fazendaId,
-                ]);
+                ], $usuarioId);
 
                 return [
                     'reenvio_detectado' => false,
@@ -245,14 +244,6 @@ class CompraService
         return $normalizados;
     }
 
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
-    }
-
     /**
      * VERTICAL-COMPRA.md §3b — dedução/crédito fiscal de entrada. Mais aberta
      * ainda que a de Venda: nenhum LAB declarou um valor de exemplo. Fica
@@ -273,7 +264,7 @@ class CompraService
     // forma_pagamento_liquidada nunca era emitido pra este caminho (o mais
     // comum do projeto). valor_liquidado_reais gravado direto, mesmo
     // cálculo de liquidar() pra unidade=dinheiro.
-    private function criarFormaPagamentoAVista(ObrigacaoFinanceira $obrigacao, float $valorTotal, string $data): FormaPagamento
+    private function criarFormaPagamentoAVista(ObrigacaoFinanceira $obrigacao, float $valorTotal, string $data, int $usuarioId): FormaPagamento
     {
         $forma = FormaPagamento::create([
             'obrigacao_financeira_id' => $obrigacao->id,
@@ -289,7 +280,7 @@ class CompraService
         $this->registrarEvento('forma_pagamento_liquidada', $obrigacao->fazenda_id, "forma-pagamento-{$forma->id}", [
             'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $forma->id,
             'obrigacao_financeira_id' => $obrigacao->id, 'fazenda_id' => $obrigacao->fazenda_id,
-        ]);
+        ], $usuarioId);
 
         return $forma;
     }

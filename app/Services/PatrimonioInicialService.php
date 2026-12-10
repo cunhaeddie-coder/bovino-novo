@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\Animal;
 use App\Models\EntradaPatrimonioInicial;
 use App\Models\EntradaPatrimonioInicialAnimal;
-use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\GruposDeAnimais;
 use Carbon\Carbon;
@@ -30,7 +29,7 @@ class PatrimonioInicialService
      */
     public function registrar(int $usuarioId, int $fazendaId, array $grupos, string $dataReferencia, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -91,7 +90,7 @@ class PatrimonioInicialService
 
                 $this->registrarEvento('patrimonio_inicial_registrado', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'patrimonio_inicial_registrado', 'entrada_id' => $entrada->id, 'fazenda_id' => $fazendaId,
-                ]);
+                ], $usuarioId);
 
                 return ['reenvio_detectado' => false, 'entrada' => $entrada, 'animais' => $animais];
             });
@@ -111,7 +110,7 @@ class PatrimonioInicialService
      */
     public function listar(int $usuarioId, int $fazendaId): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         $entradas = EntradaPatrimonioInicial::where('fazenda_id', $fazendaId)
             ->orderByDesc('data_referencia')->orderByDesc('id')->get();
@@ -149,13 +148,5 @@ class PatrimonioInicialService
     private function entradaDaChave(int $fazendaId, string $chave): ?EntradaPatrimonioInicial
     {
         return EntradaPatrimonioInicial::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chave)->first();
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 }
