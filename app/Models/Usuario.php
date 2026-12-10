@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Acesso;
 use App\Support\Genero;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -73,15 +74,23 @@ class Usuario extends Authenticatable
     /** INV-029 — a única pergunta que decide qualquer acesso (Spike 005/006). */
     public function temRelacaoComFazenda(int $fazendaId): bool
     {
-        return $this->papeis()->where('fazenda_id', $fazendaId)->exists();
+        return app(Acesso::class)->temPapel($this->id, $fazendaId, Papel::QUEM_OPERA);
+    }
+
+    /** DA11: só o papel ativo de fazenda não apagada, com a fazenda carregada (o `eu` e o login). */
+    public function carregarPapeisAtivos(): static
+    {
+        return $this->load(['papeis' => fn ($q) => $q->ativos()
+            ->whereIn('fazenda_id', Fazenda::naoApagadas()->select('id'))
+            ->with('fazenda')]);
     }
 
     // SCHEMA-CONTRATO-CARTEIRA.md §6 — Titular não tem Papel próprio; a
     // relação sempre passa por pelo menos uma Fazenda daquele Titular.
     public function temRelacaoComTitular(int $titularId): bool
     {
-        return Fazenda::where('titular_id', $titularId)
-            ->whereIn('id', $this->papeis()->pluck('fazenda_id'))
+        return Fazenda::naoApagadas()->where('titular_id', $titularId)
+            ->whereIn('id', $this->papeis()->ativos()->pluck('fazenda_id'))
             ->exists();
     }
 }

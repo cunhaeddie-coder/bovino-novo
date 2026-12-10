@@ -16,6 +16,9 @@ class Papel extends Model
 {
     public const PAPEIS = ['dono', 'gerente'];
 
+    /** Quem opera a fazenda (DE2): lista fechada, não "qualquer papel ativo"; o papel novo só entra aqui por decisão. */
+    public const QUEM_OPERA = ['dono', 'gerente'];
+
     public const MOTIVOS_DE_ENCERRAMENTO = ['tirado', 'saiu', 'fazenda_apagada', 'papel_alterado'];
 
     protected $table = 'papeis';

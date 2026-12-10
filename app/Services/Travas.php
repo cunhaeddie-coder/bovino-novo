@@ -17,8 +17,10 @@ use Illuminate\Support\Facades\DB;
  * por um índice que tem coluna que outra ação muda segurando a PRIMARY (`status`,
  * `piquete_id`) inverte a ordem de trava (deadlock M1 da PG16).
  *
- * A ordem de uso, em toda ação: lote, animais, movimento, piquetes; nenhuma leitura
- * comum antes da última trava (a foto do REPEATABLE READ nasce depois de todas).
+ * A ordem de uso, em toda ação: lote, animais, movimento, piquetes e, por último, a
+ * trava compartilhada da fazenda, que o `RegistraEventoDominio` pega ao gravar o evento (DA13);
+ * nenhuma leitura comum antes da última trava (a foto do REPEATABLE READ nasce depois de todas).
+ * Depois do primeiro `registrarEvento` da transação, nenhuma trava nova (DAp15, DA13).
  * Só este arquivo chama `lockForUpdate`: o teste TravasSoNaAjudaTest garante.
  */
 class Travas

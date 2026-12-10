@@ -1,5 +1,6 @@
 <?php
 
+use App\Exceptions\FazendaNaoEncontrada;
 use App\Http\Middleware\LimiteAtomico;
 use App\Http\Middleware\ProxyDaCloudflare;
 use App\Http\Middleware\SessaoComPrazoAbsoluto;
@@ -50,6 +51,10 @@ return Application::configure(basePath: dirname(__DIR__))
         // HTTP até este vertical (Autenticação, 1ª rota HTTP real do
         // projeto). 422, não 500: é rejeição de regra, não erro do servidor.
         $exceptions->render(function (DomainException $e, Request $request) {
+            // DA12: a recusa de acesso à fazenda é uma só, com o `codigo` e sem número.
+            if ($e instanceof FazendaNaoEncontrada && $request->is('api/*')) {
+                return response()->json(['mensagem' => FazendaNaoEncontrada::MENSAGEM, 'codigo' => FazendaNaoEncontrada::CODIGO], 422);
+            }
             if ($request->is('api/*')) {
                 return response()->json(['mensagem' => $e->getMessage()], 422);
             }
