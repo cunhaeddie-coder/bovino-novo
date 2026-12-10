@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\LimiteAtomico;
 use App\Rules\SenhaNova;
 use App\Services\CadastroService;
 use App\Services\TermosService;
@@ -12,6 +13,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /** Cadastro (DA9). Controller fino: valida os campos e entrega ao `CadastroService`. Não abre sessão. */
 class CadastroController extends Controller
@@ -38,7 +40,7 @@ class CadastroController extends Controller
             'nome' => ['required', 'string', 'min:2', 'max:80'],
             'genero' => ['required', Rule::in(Genero::VALORES)],
             'email' => ['required', 'string'],
-            'senha' => ['required', new SenhaNova],
+            'senha' => ['required', new SenhaNova(conferirVazamento: false)],
             'senha_confirmacao' => ['same:senha'],
             'termos_versao' => ['required', "in:{$versaoAtual}"],
         ], [
@@ -50,10 +52,20 @@ class CadastroController extends Controller
             'termos_versao.*' => TermosService::MENSAGEM_VERSAO,
         ])->validate();
 
-        $this->cadastro->cadastrar($campo('nome'), $campo('genero'), (string) $email, $campo('senha'));
+        // DA5c: só o formulário completo conta nos limites. A ordem é garantida aqui, e não pela lista de prioridade
+        // dos middlewares (que o Laravel reordena): as conferências baratas acima, depois a contagem (o mesmo
+        // `LimiteAtomico` da DA5b, com o limite nomeado `criar-conta`) e, só então, a do serviço de fora.
+        return app(LimiteAtomico::class)->handle($request, function () use ($campo, $email) {
+            $vazada = SenhaNova::erro($campo('senha'));
+            if ($vazada !== null) {
+                throw ValidationException::withMessages(['senha' => $vazada]);
+            }
 
-        return response()->json([
-            'mensagem' => "Enviamos um link para {$email}. Abra o e-mail para confirmar a conta.",
-        ], 202);
+            $this->cadastro->cadastrar($campo('nome'), $campo('genero'), (string) $email, $campo('senha'));
+
+            return response()->json([
+                'mensagem' => "Enviamos um link para {$email}. Abra o e-mail para confirmar a conta.",
+            ], 202);
+        }, 'criar-conta');
     }
 }
