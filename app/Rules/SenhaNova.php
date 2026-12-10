@@ -13,7 +13,7 @@ use Illuminate\Validation\Rules\Password;
 class SenhaNova implements ValidationRule
 {
     /** A primeira recusa da senha, no texto que a tela mostra, ou null se a senha serve. */
-    public static function erro(string $senha): ?string
+    public static function erro(string $senha, bool $conferirVazamento = true): ?string
     {
         $minimo = (int) config('bovino.senha.minimo', 8);
 
@@ -21,7 +21,7 @@ class SenhaNova implements ValidationRule
             return "A senha precisa ter pelo menos {$minimo} caracteres.";
         }
 
-        if (config('bovino.senha.conferir_vazamento')) {
+        if ($conferirVazamento && config('bovino.senha.conferir_vazamento')) {
             $vazada = validator(['senha' => $senha], ['senha' => Password::min($minimo)->uncompromised()])->fails();
             if ($vazada) {
                 return 'Esta senha apareceu num vazamento conhecido na internet. Escolha outra.';
@@ -31,9 +31,12 @@ class SenhaNova implements ValidationRule
         return null;
     }
 
+    /** `$conferirVazamento` falso deixa só a conferência barata (o tamanho): a do serviço de fora vem depois (DA5c). */
+    public function __construct(private readonly bool $conferirVazamento = true) {}
+
     public function validate(string $attribute, mixed $value, Closure $fail): void
     {
-        $erro = self::erro((string) $value);
+        $erro = self::erro((string) $value, $this->conferirVazamento);
         if ($erro !== null) {
             $fail($erro);
         }

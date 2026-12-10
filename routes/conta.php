@@ -14,8 +14,9 @@ use Illuminate\Support\Facades\Route;
 
 // SCHEMA-CONTRATO-AUTENTICACAO.md §5 — primeira rota HTTP real do projeto.
 Route::get('/auth/csrf', [AuthController::class, 'csrf']);
+// DA5c: o limite `criar-conta` é chamado de dentro do controller, depois dos campos (sem `throttle` aqui).
 // DA9: o cadastro não abre sessão (a conta nova não entra sozinha); como as outras rotas sem login, mantém a sessão anônima e o CSRF.
-Route::post('/auth/registrar', [CadastroController::class, 'registrar'])->middleware('throttle:criar-conta');
+Route::post('/auth/registrar', [CadastroController::class, 'registrar']);
 Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:entrar');
 
 // DA8 (item 3): o texto dos termos se lê sem login (a tela de cadastro o mostra antes de existir conta).

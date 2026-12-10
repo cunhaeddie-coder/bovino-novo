@@ -298,4 +298,64 @@ class CadastroTest extends TestCase
             ->assertStatus(429)->assertJsonPath('mensagem', 'Muitos cadastros em pouco tempo. Tente de novo mais tarde.');
         $this->assertSame(0, Usuario::where('email', 'tito.silva@exemplo.test')->count());
     }
+
+    // T32 / DA5c: só o formulário completo conta nos dois limites do cadastro.
+    public function test_recusa_por_campo_nao_gasta_o_limite_por_e_mail(): void
+    {
+        $email = 'valdo.teixeira@exemplo.test';
+
+        $this->cadastrar(['email' => $email, 'genero' => ''])->assertStatus(422)->assertJsonValidationErrors('genero');
+        $this->cadastrar(['email' => $email, 'termos_versao' => ''])->assertStatus(422)->assertJsonValidationErrors('termos_versao');
+        $this->cadastrar(['email' => $email, 'senha_confirmacao' => 'Outra-Senha-91'])->assertStatus(422)->assertJsonValidationErrors('senha_confirmacao');
+        $this->assertSame(0, Usuario::count());
+
+        $this->cadastrar(['email' => $email, 'nome' => 'Valdo Teixeira'])->assertStatus(202);
+        $this->assertSame(1, Usuario::where('email', $email)->count());
+    }
+
+    public function test_recusa_por_campo_nao_gasta_o_limite_por_endereco(): void
+    {
+        foreach (range(1, 6) as $n) {
+            $this->cadastrar(['email' => "recusa{$n}.campo@exemplo.test", 'genero' => ''])->assertStatus(422);
+        }
+
+        foreach (['uriel', 'vera', 'wagner', 'xuxa', 'yara'] as $nome) {
+            $this->cadastrar(['nome' => ucfirst($nome).' Lopes', 'email' => "{$nome}.lopes@exemplo.test"])->assertStatus(202);
+        }
+        $this->assertSame(5, Usuario::count());
+
+        $this->cadastrar(['nome' => 'Zeca Lopes', 'email' => 'zeca.lopes@exemplo.test'])
+            ->assertStatus(429)->assertJsonPath('mensagem', 'Muitos cadastros em pouco tempo. Tente de novo mais tarde.');
+        $this->assertSame(5, Usuario::count());
+    }
+
+    public function test_recusa_por_campo_vem_antes_do_limite_e_nao_informa_a_cota(): void
+    {
+        $email = 'beto.freitas@exemplo.test';
+
+        foreach (range(1, 3) as $n) {
+            $this->cadastrar(['email' => $email])->assertStatus(202);
+        }
+
+        $this->cadastrar(['email' => $email, 'genero' => ''])->assertStatus(422)->assertJsonValidationErrors('genero');
+        $this->cadastrar(['email' => $email, 'nome' => 'B'])->assertStatus(422)->assertJsonValidationErrors('nome');
+
+        $this->cadastrar(['email' => $email])->assertStatus(429);
+    }
+
+    public function test_senha_vazada_conta_no_limite_porque_a_conferencia_vem_depois_de_contar(): void
+    {
+        config(['bovino.senha.conferir_vazamento' => true]);
+        $sha = strtoupper(sha1('Cavalo-Azul-77'));
+        Http::fake(['api.pwnedpasswords.com/range/*' => Http::response(substr($sha, 5).':4321', 200)]);
+        $email = 'dina.moraes@exemplo.test';
+
+        foreach (range(1, 3) as $n) {
+            $this->cadastrar(['email' => $email, 'senha' => 'Cavalo-Azul-77', 'senha_confirmacao' => 'Cavalo-Azul-77'])
+                ->assertStatus(422)->assertJsonValidationErrors('senha');
+        }
+
+        $this->cadastrar(['email' => $email])->assertStatus(429);
+        $this->assertSame(0, Usuario::count());
+    }
 }
