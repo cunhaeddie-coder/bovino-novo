@@ -4,12 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Animal;
-use App\Models\Usuario;
+use App\Services\Acesso;
 use App\Services\AnimalCadastroService;
 use App\Services\FichaDoAnimal;
 use App\Services\FuncaoReprodutivaService;
 use App\Services\NomeDoAnimalService;
-use DomainException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -184,9 +183,6 @@ class AnimalController extends Controller
 
     private function garantirRelacao(Request $request, int $fazendaId): void
     {
-        $usuario = Usuario::findOrFail($request->user()->id);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$fazendaId}.");
-        }
+        app(Acesso::class)->garantirOperar($request->user()->id, $fazendaId);
     }
 }

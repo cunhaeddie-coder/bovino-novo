@@ -6,7 +6,6 @@ use App\Models\Animal;
 use App\Models\Anuncio;
 use App\Models\Fazenda;
 use App\Models\Kyc;
-use App\Models\Usuario;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -25,7 +24,7 @@ class AnuncioService
 {
     public function publicar(int $usuarioId, int $fazendaId, float $precoTotal, array $animalIds, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirKycAprovado($fazendaId);
 
         // C12 (30/11/2026) — mesmo padrão de NegociacaoService::propor(): a
@@ -97,14 +96,6 @@ class AnuncioService
         $aprovado = Kyc::where('titular_id', $fazenda->titular_id)->where('status', 'aprovado')->exists();
         if (! $aprovado) {
             throw new DomainException("Operação recusada: Fazenda {$fazendaId} não tem KYC aprovado — não pode publicar Anúncio.");
-        }
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
         }
     }
 }

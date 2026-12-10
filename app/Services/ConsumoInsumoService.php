@@ -40,7 +40,7 @@ class ConsumoInsumoService
 
     public function registrar(int $usuarioId, int $fazendaId, int $insumoId, float $quantidade, string $dataConsumo, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -57,7 +57,7 @@ class ConsumoInsumoService
         }
 
         try {
-            return DB::transaction(function () use ($fazendaId, $insumoId, $quantidade, $dataConsumo, $chaveIdempotencia) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $insumoId, $quantidade, $dataConsumo, $chaveIdempotencia) {
                 $insumo = Insumo::where('id', $insumoId)
                     ->where('fazenda_id', $fazendaId)
                     ->lockForUpdate()
@@ -89,7 +89,7 @@ class ConsumoInsumoService
                 $this->registrarEvento('consumo_insumo_registrado', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'consumo_insumo_registrado', 'insumo_id' => $insumoId,
                     'quantidade' => $quantidade, 'fazenda_id' => $fazendaId,
-                ]);
+                ], $usuarioId);
 
                 return [
                     'reenvio_detectado' => false,
@@ -102,14 +102,6 @@ class ConsumoInsumoService
                 return ['reenvio_detectado' => true, 'consumo' => ConsumoInsumo::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->firstOrFail()];
             }
             throw $e;
-        }
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
         }
     }
 

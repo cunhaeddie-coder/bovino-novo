@@ -7,7 +7,6 @@ use App\Models\FormaPagamento;
 use App\Models\FormaPagamentoHistorico;
 use App\Models\Fornecedor;
 use App\Models\ObrigacaoFinanceira;
-use App\Models\Usuario;
 use App\Models\Venda;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
@@ -58,7 +57,7 @@ class FormaPagamentoService
     ): array {
         $forma = FormaPagamento::with('obrigacaoFinanceira')->findOrFail($formaPagamentoId);
         $fazendaId = $forma->obrigacaoFinanceira->fazenda_id;
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if ($forma->pago_em !== null) {
             return $this->jaLiquidada($forma, $fazendaId);
@@ -187,7 +186,7 @@ class FormaPagamentoService
                         $this->registrarEvento('forma_pagamento_liquidada', $fazendaId, "forma-pagamento-{$resto->id}", [
                             'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $resto->id,
                             'obrigacao_financeira_id' => $resto->obrigacao_financeira_id, 'fazenda_id' => $fazendaId,
-                        ]);
+                        ], $usuarioId);
                     }
                     $direcaoDaDiferenca = $direcao;
                 } else {
@@ -208,7 +207,7 @@ class FormaPagamentoService
             $forma->update($dados);
 
             // VERTICAL-FORMA-PAGAMENTO.md §4 — evento na mesma transação.
-            $this->registrarEvento('forma_pagamento_liquidada', $fazendaId, "forma-pagamento-{$forma->id}", $payload);
+            $this->registrarEvento('forma_pagamento_liquidada', $fazendaId, "forma-pagamento-{$forma->id}", $payload, $usuarioId);
 
             $forma = $forma->fresh();
 
@@ -375,7 +374,7 @@ class FormaPagamentoService
     {
         $forma = FormaPagamento::with('obrigacaoFinanceira')->findOrFail($formaPagamentoId);
         $fazendaId = $forma->obrigacaoFinanceira->fazenda_id;
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (array_key_exists('valor', $novosDados) && (! is_numeric($novosDados['valor']) || (float) $novosDados['valor'] <= 0)) {
             throw new DomainException('O valor da Forma de Pagamento precisa ser maior que zero.');
@@ -466,13 +465,5 @@ class FormaPagamentoService
             'vencimento' => $editada->vencimento,
             'pago_em' => null,
         ]);
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 }

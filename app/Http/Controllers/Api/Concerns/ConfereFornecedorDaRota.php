@@ -3,7 +3,7 @@
 namespace App\Http\Controllers\Api\Concerns;
 
 use App\Models\Fornecedor;
-use App\Models\Usuario;
+use App\Services\Acesso;
 use DomainException;
 
 /**
@@ -16,10 +16,7 @@ trait ConfereFornecedorDaRota
     private function conferirFornecedorDaFazenda(int $usuarioId, int $fazendaId, int $fornecedorId): void
     {
         // Quem não tem relação com a fazenda recebe a recusa de sempre, não a do fornecedor.
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (! Fornecedor::daFazenda($fazendaId)->whereKey($fornecedorId)->exists()) {
             throw new DomainException('Fornecedor não encontrado nesta fazenda.');

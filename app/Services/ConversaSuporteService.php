@@ -7,6 +7,7 @@ use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use DomainException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 
 /**
  * SCHEMA-CONTRATO-SUPORTE-SUGESTOES-ADMIN.md — núcleo do Vertical 30
@@ -34,7 +35,7 @@ class ConversaSuporteService
 
     public function abrir(int $usuarioId, int $fazendaId, string $mensagem, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($mensagem) === '') {
             throw new DomainException('mensagem não pode ser vazia.');
@@ -49,16 +50,20 @@ class ConversaSuporteService
         }
 
         try {
-            $conversa = ConversaSuporte::create([
-                'fazenda_id' => $fazendaId,
-                'usuario_id' => $usuarioId,
-                'mensagem' => $mensagem,
-                'chave_idempotencia' => $chaveIdempotencia,
-            ]);
+            $conversa = DB::transaction(function () use ($usuarioId, $fazendaId, $mensagem, $chaveIdempotencia) {
+                $conversa = ConversaSuporte::create([
+                    'fazenda_id' => $fazendaId,
+                    'usuario_id' => $usuarioId,
+                    'mensagem' => $mensagem,
+                    'chave_idempotencia' => $chaveIdempotencia,
+                ]);
 
-            $this->registrarEvento('conversa_suporte_aberta', $fazendaId, $chaveIdempotencia, [
-                'tipo' => 'conversa_suporte_aberta', 'conversa_suporte_id' => $conversa->id, 'fazenda_id' => $fazendaId,
-            ]);
+                $this->registrarEvento('conversa_suporte_aberta', $fazendaId, $chaveIdempotencia, [
+                    'tipo' => 'conversa_suporte_aberta', 'conversa_suporte_id' => $conversa->id, 'fazenda_id' => $fazendaId,
+                ], $usuarioId);
+
+                return $conversa;
+            });
 
             return ['reenvio_detectado' => false, 'conversa' => $conversa];
         } catch (QueryException $e) {
@@ -87,21 +92,15 @@ class ConversaSuporteService
             return $conversa;
         }
 
-        $conversa->update(['resposta' => $resposta, 'respondida_em' => now()]);
+        DB::transaction(function () use ($administradorUsuarioId, $conversa, $resposta) {
+            $conversa->update(['resposta' => $resposta, 'respondida_em' => now()]);
 
-        $this->registrarEvento('conversa_suporte_respondida', $conversa->fazenda_id, "conversa-suporte-{$conversa->id}", [
-            'tipo' => 'conversa_suporte_respondida', 'conversa_suporte_id' => $conversa->id, 'fazenda_id' => $conversa->fazenda_id,
-        ]);
+            $this->registrarEvento('conversa_suporte_respondida', $conversa->fazenda_id, "conversa-suporte-{$conversa->id}", [
+                'tipo' => 'conversa_suporte_respondida', 'conversa_suporte_id' => $conversa->id, 'fazenda_id' => $conversa->fazenda_id,
+            ], $administradorUsuarioId);
+        });
 
         return $conversa->fresh();
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 
     private function garantirAdministrador(int $usuarioId): void

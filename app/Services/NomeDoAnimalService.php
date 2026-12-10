@@ -20,7 +20,7 @@ class NomeDoAnimalService
     /** @return array{reenvio_detectado:bool} */
     public function nomear(int $usuarioId, int $fazendaId, int $animalId, ?string $nome, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chaveIdempotencia);
 
         if ($this->historicoDaChave($fazendaId, $chaveIdempotencia)) {
@@ -53,7 +53,7 @@ class NomeDoAnimalService
                 $this->registrarEvento('nome_do_animal_alterado', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'nome_do_animal_alterado', 'animal_id' => $animal->id, 'historico_id' => $historico->id,
                     'antes' => $antes, 'depois' => $nome,
-                ]);
+                ], $usuarioId);
 
                 return ['reenvio_detectado' => false];
             });

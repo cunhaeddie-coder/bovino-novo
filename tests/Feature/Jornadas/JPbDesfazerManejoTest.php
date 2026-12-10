@@ -216,7 +216,7 @@ class JPbDesfazerManejoTest extends TestCase
         $incendios = array_values(array_filter($cerradoLido['historico'], fn ($h) => $h['tipo'] === 'incendio'));
         $this->assertCount(1, $incendios);
         $this->assertSame('2026-11-07', $incendios[0]['data']);
-        $this->assertNull($incendios[0]['usuario']);
+        $this->assertSame('Lucas Vieira', $incendios[0]['usuario'], 'DA13: a linha do incêndio diz quem registrou');
         $this->assertSame('Este piquete já recebeu gado: arquive em vez de excluir.', $cerradoLido['motivo_nao_exclui'], 'o movimento desfeito também conta como gado recebido');
 
         // ---- pb.9 o desfazer do movimento certo, depois da venda: recusado -------------------------------------------

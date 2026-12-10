@@ -46,7 +46,7 @@ class ProtocoloReprodutivoService
 
     public function iniciar(int $usuarioId, int $fazendaId, array $animalIds, string $dataInicio, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -74,7 +74,7 @@ class ProtocoloReprodutivoService
         }
 
         try {
-            $protocolo = DB::transaction(function () use ($fazendaId, $animalIds, $dataInicio, $chaveIdempotencia) {
+            $protocolo = DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $dataInicio, $chaveIdempotencia) {
                 $protocolo = ProtocoloReprodutivo::create([
                     'fazenda_id' => $fazendaId,
                     'animal_ids' => array_values($animalIds),
@@ -99,7 +99,7 @@ class ProtocoloReprodutivoService
 
                 $this->registrarEvento('protocolo_reprodutivo_iniciado', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'protocolo_reprodutivo_iniciado', 'protocolo_id' => $protocolo->id, 'animal_ids' => array_values($animalIds),
-                ]);
+                ], $usuarioId);
 
                 return $protocolo;
             });
@@ -120,13 +120,13 @@ class ProtocoloReprodutivoService
             throw new DomainException("ProtocoloReprodutivo #{$protocoloId} não encontrado.");
         }
 
-        $this->garantirRelacaoComFazenda($usuarioId, $protocolo->fazenda_id);
+        app(Acesso::class)->garantirOperar($usuarioId, $protocolo->fazenda_id);
 
         if (! in_array($tipoEtapa, self::ETAPAS_IATF, true)) {
             throw new DomainException("tipo_etapa precisa ser 'implante', 'prostaglandina' ou 'retirada_ia' (recebido: {$tipoEtapa}).");
         }
 
-        return DB::transaction(function () use ($protocoloId, $tipoEtapa, $dataRealizada) {
+        return DB::transaction(function () use ($usuarioId, $protocoloId, $tipoEtapa, $dataRealizada) {
             $protocolo = ProtocoloReprodutivo::lockForUpdate()->findOrFail($protocoloId);
 
             $etapa = EtapaProtocolo::where('protocolo_reprodutivo_id', $protocoloId)
@@ -155,18 +155,10 @@ class ProtocoloReprodutivoService
             $this->registrarEvento('etapa_protocolo_cumprida', $protocolo->fazenda_id, "protocolo:{$protocoloId}:etapa:{$tipoEtapa}:evento", [
                 'tipo' => 'etapa_protocolo_cumprida', 'protocolo_id' => $protocoloId,
                 'tipo_etapa' => $tipoEtapa, 'status_protocolo' => $protocolo->fresh()->status,
-            ]);
+            ], $usuarioId);
 
             return ['reenvio_detectado' => false, 'protocolo' => $protocolo->fresh(), 'etapa' => $etapa->fresh()];
         });
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 
     private function violacaoDeUnicidade(QueryException $e): bool

@@ -40,7 +40,7 @@ class SeparacaoVendaService
 
     public function registrar(int $usuarioId, int $fazendaId, array $animalIds, float $valorTotal, string $dataSeparacao, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -84,7 +84,7 @@ class SeparacaoVendaService
             throw new DomainException("SeparacaoVenda #{$separacaoId} não encontrada.");
         }
 
-        $this->garantirRelacaoComFazenda($usuarioId, $separacao->fazenda_id);
+        app(Acesso::class)->garantirOperar($usuarioId, $separacao->fazenda_id);
 
         $hoje = HojeDaFazenda::de($separacao->fazenda_id);
 
@@ -121,18 +121,10 @@ class SeparacaoVendaService
 
             $this->registrarEvento('separacao_venda_concluida', $separacao->fazenda_id, $separacao->chave_idempotencia, [
                 'tipo' => 'separacao_venda_concluida', 'separacao_venda_id' => $separacao->id, 'venda_id' => $resultadoVenda['venda']->id,
-            ]);
+            ], $usuarioId);
 
             return ['reenvio_detectado' => false, 'separacao' => $separacao->fresh(), 'venda' => $resultadoVenda['venda']];
         });
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 
     private function violacaoDeUnicidade(QueryException $e): bool

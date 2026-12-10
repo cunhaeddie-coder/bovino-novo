@@ -7,7 +7,7 @@ use App\Models\FormaPagamento;
 use App\Models\Funcionario;
 use App\Models\ItemAcertoRescisao;
 use App\Models\ObrigacaoFinanceira;
-use App\Models\Usuario;
+use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
 use DomainException;
@@ -40,8 +40,7 @@ class FuncionarioService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($funcionario->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $funcionario->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 
@@ -50,7 +49,7 @@ class FuncionarioService
 
     public function contratar(int $usuarioId, int $fazendaId, string $nome, ?string $cargo, float $salario, string $dataContratacao, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -65,21 +64,23 @@ class FuncionarioService
         }
 
         try {
-            $funcionario = Funcionario::create([
-                'fazenda_id' => $fazendaId,
-                'nome' => $nome,
-                'cargo' => $cargo,
-                'salario' => $salario,
-                'status' => 'ativo',
-                'data_contratacao' => $dataContratacao,
-                'chave_idempotencia' => $chaveIdempotencia,
-            ]);
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $nome, $cargo, $salario, $dataContratacao, $chaveIdempotencia) {
+                $funcionario = Funcionario::create([
+                    'fazenda_id' => $fazendaId,
+                    'nome' => $nome,
+                    'cargo' => $cargo,
+                    'salario' => $salario,
+                    'status' => 'ativo',
+                    'data_contratacao' => $dataContratacao,
+                    'chave_idempotencia' => $chaveIdempotencia,
+                ]);
 
-            $this->registrarEvento('funcionario_contratado', $fazendaId, $chaveIdempotencia, [
-                'tipo' => 'funcionario_contratado', 'funcionario_id' => $funcionario->id,
-            ]);
+                $this->registrarEvento('funcionario_contratado', $fazendaId, $chaveIdempotencia, [
+                    'tipo' => 'funcionario_contratado', 'funcionario_id' => $funcionario->id,
+                ], $usuarioId);
 
-            return ['reenvio_detectado' => false, 'funcionario' => $funcionario];
+                return ['reenvio_detectado' => false, 'funcionario' => $funcionario];
+            });
         } catch (QueryException $e) {
             if ($this->violacaoDeUnicidade($e)) {
                 return ['reenvio_detectado' => true, 'funcionario' => Funcionario::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->firstOrFail()];
@@ -95,17 +96,19 @@ class FuncionarioService
             throw new DomainException("Funcionario #{$funcionarioId} não encontrado.");
         }
 
-        $this->garantirRelacaoComFazenda($usuarioId, $funcionario->fazenda_id);
+        app(Acesso::class)->garantirOperar($usuarioId, $funcionario->fazenda_id);
 
         if ($funcionario->status === 'desligado') {
             return $funcionario;
         }
 
-        $funcionario->update(['status' => 'desligado', 'data_desligamento' => $dataDesligamento]);
+        DB::transaction(function () use ($funcionario, $dataDesligamento, $usuarioId) {
+            $funcionario->update(['status' => 'desligado', 'data_desligamento' => $dataDesligamento]);
 
-        $this->registrarEvento('funcionario_desligado', $funcionario->fazenda_id, $funcionario->chave_idempotencia.':desligamento', [
-            'tipo' => 'funcionario_desligado', 'funcionario_id' => $funcionario->id,
-        ]);
+            $this->registrarEvento('funcionario_desligado', $funcionario->fazenda_id, $funcionario->chave_idempotencia.':desligamento', [
+                'tipo' => 'funcionario_desligado', 'funcionario_id' => $funcionario->id,
+            ], $usuarioId);
+        });
 
         return $funcionario->fresh();
     }
@@ -120,7 +123,7 @@ class FuncionarioService
             throw new DomainException("Funcionario #{$funcionarioId} não encontrado.");
         }
 
-        $this->garantirRelacaoComFazenda($usuarioId, $funcionario->fazenda_id);
+        app(Acesso::class)->garantirOperar($usuarioId, $funcionario->fazenda_id);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -153,7 +156,7 @@ class FuncionarioService
         $hoje = HojeDaFazenda::de($funcionario->fazenda_id);
 
         try {
-            return DB::transaction(function () use ($funcionario, $itens, $chaveIdempotencia, $hoje) {
+            return DB::transaction(function () use ($usuarioId, $funcionario, $itens, $chaveIdempotencia, $hoje) {
                 $acerto = AcertoRescisao::create([
                     'fazenda_id' => $funcionario->fazenda_id,
                     'funcionario_id' => $funcionario->id,
@@ -194,7 +197,7 @@ class FuncionarioService
                     'tipo' => 'custo_desligamento_registrado', 'funcionario_id' => $funcionario->id,
                     'acerto_rescisao_id' => $acerto->id,
                     'itens' => array_map(fn (ItemAcertoRescisao $i) => ['nome' => $i->nome, 'valor' => (string) $i->valor], $itensCriados),
-                ]);
+                ], $usuarioId);
 
                 return ['reenvio_detectado' => false, 'acerto' => $acerto, 'itens' => $itensCriados];
             });
@@ -205,14 +208,6 @@ class FuncionarioService
                 return ['reenvio_detectado' => true, 'acerto' => $existente, 'itens' => $existente->itens()->orderBy('id')->get()->all()];
             }
             throw $e;
-        }
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
         }
     }
 

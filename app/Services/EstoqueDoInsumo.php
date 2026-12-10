@@ -7,7 +7,6 @@ use App\Models\CompraInsumoItem;
 use App\Models\ConsumoInsumo;
 use App\Models\EventoSaude;
 use App\Models\Insumo;
-use App\Models\Usuario;
 use App\Support\HojeDaFazenda;
 use DomainException;
 
@@ -23,10 +22,7 @@ class EstoqueDoInsumo
     /** @return array<string, mixed> */
     public function ler(int $usuarioId, int $fazendaId, int $insumoId): array
     {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         $insumo = Insumo::where('id', $insumoId)->where('fazenda_id', $fazendaId)->first();
         if (! $insumo) {

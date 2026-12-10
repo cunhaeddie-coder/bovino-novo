@@ -44,18 +44,12 @@ class TransferenciaFazendaService
      */
     public function transferir(int $usuarioId, int $fazendaOrigemId, int $fazendaDestinoId, array $animalIds, string $chaveIdempotencia): array
     {
-        $usuario = Usuario::findOrFail($usuarioId);
-
         // Decisão do produtor (VERTICAL-TRANSFERENCIA-FAZENDA.md §1) — exige
         // relação com as DUAS Fazendas, mais estrita que o padrão de 1
         // Fazenda usado em Venda/Compra: aqui há 2 partes, mas nenhuma
         // "contraparte externa" (é o mesmo Titular).
-        if (! $usuario->temRelacaoComFazenda($fazendaOrigemId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda de origem {$fazendaOrigemId}.");
-        }
-        if (! $usuario->temRelacaoComFazenda($fazendaDestinoId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda de destino {$fazendaDestinoId}.");
-        }
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaOrigemId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaDestinoId);
 
         if ($fazendaOrigemId === $fazendaDestinoId) {
             throw new DomainException('Fazenda de origem e destino não podem ser a mesma.');

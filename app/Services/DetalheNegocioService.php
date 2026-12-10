@@ -27,7 +27,7 @@ class DetalheNegocioService
 {
     public function compra(int $usuarioId, int $fazendaId, int $compraId): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         $compra = Compra::where('id', $compraId)->where('fazenda_id', $fazendaId)->first();
         if (! $compra) {
@@ -45,6 +45,7 @@ class DetalheNegocioService
             'id' => $compra->id,
             'data_compra' => $compra->data_compra?->toJSON(),
             'valor_total' => $compra->valor_total,
+            'registrado_por' => $this->registradoPor($fazendaId, $compra->chave_idempotencia),
             'fornecedor' => ['nome' => Fornecedor::where('id', $compra->fornecedor_id)->value('nome')],
             'origem' => $this->origensDasCompras($fazendaId, collect([$compra]))[$compra->id],
             'animais' => $itens->filter(fn ($i) => $animais->has($i->animal_id))->map(function ($i) use ($animais, $situacoes, $criasPorMae) {
@@ -68,7 +69,7 @@ class DetalheNegocioService
 
     public function venda(int $usuarioId, int $fazendaId, int $vendaId): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         $venda = Venda::where('id', $vendaId)->where('fazenda_id', $fazendaId)->first();
         if (! $venda) {
@@ -138,6 +139,7 @@ class DetalheNegocioService
             'id' => $venda->id,
             'data_venda' => $venda->data_venda?->toJSON(),
             'valor_bruto' => $venda->valor_bruto,
+            'registrado_por' => $this->registradoPor($fazendaId, $venda->chave_idempotencia),
             'cpv' => $venda->cpv,
             'deducao_fiscal' => $venda->deducao_fiscal,
             'receita_liquida' => $venda->receita_liquida,
@@ -147,6 +149,18 @@ class DetalheNegocioService
             'animais' => $montar($venda->animal_ids ?? [], $custosDe($venda->id), $mediaDe($venda->id)),
             'correcoes' => $correcoes,
         ];
+    }
+
+    /** DA13: o nome de quem registrou, lido do evento do próprio registro (a chave do fato + ':evento'); `null` se não consta. */
+    private function registradoPor(int $fazendaId, ?string $chaveDoFato): ?string
+    {
+        if ($chaveDoFato === null) {
+            return null;
+        }
+
+        $usuarioId = DB::table('eventos_dominio')->where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveDoFato.':evento')->value('usuario_id');
+
+        return $usuarioId === null ? null : Usuario::whereKey($usuarioId)->value('nome');
     }
 
     /**
@@ -401,12 +415,5 @@ class DetalheNegocioService
     private function dinheiro(mixed $valor): string
     {
         return number_format((float) $valor, 2, '.', '');
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        if (! Usuario::findOrFail($usuarioId)->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 }

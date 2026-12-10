@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\Animal;
 use App\Models\Lote;
 use App\Models\LoteHistorico;
-use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Pastagem\MovimentoPastagemService;
 use App\Support\HojeDaFazenda;
@@ -40,7 +39,7 @@ class LoteService
     /** @return array{reenvio_detectado: bool, lote: Lote} */
     public function criar(int $usuarioId, int $fazendaId, string $nome, array $animalIds, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chaveIdempotencia);
 
         if ($existente = $this->reenvio($fazendaId, $chaveIdempotencia)) {
@@ -97,7 +96,7 @@ class LoteService
     /** @return array{reenvio_detectado: bool, lote: Lote} */
     public function desfazer(int $usuarioId, int $fazendaId, int $loteId, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chaveIdempotencia);
         $this->buscarDaFazenda($fazendaId, $loteId);
 
@@ -138,7 +137,7 @@ class LoteService
     /** @return array<int, array<string, mixed>> */
     public function listar(int $usuarioId, int $fazendaId, bool $incluirDesfeitos): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         $lotes = Lote::where('fazenda_id', $fazendaId)
             ->when(! $incluirDesfeitos, fn ($q) => $q->whereNull('desfeito_em'))
@@ -157,7 +156,7 @@ class LoteService
     /** @return array<string, mixed> */
     public function ler(int $usuarioId, int $fazendaId, int $loteId): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $lote = $this->buscarDaFazenda($fazendaId, $loteId);
 
         $resposta = $this->resumoDe($lote);
@@ -201,7 +200,7 @@ class LoteService
 
     private function mexer(int $usuarioId, int $fazendaId, int $loteId, array $animalIds, string $chaveIdempotencia, string $tipo, ?int $levarParaPiqueteId = null): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chaveIdempotencia);
         $this->buscarDaFazenda($fazendaId, $loteId);
 
@@ -289,7 +288,7 @@ class LoteService
 
         $this->registrarEvento($evento, $fazendaId, $chave, array_merge([
             'tipo' => $evento, 'lote_id' => $lote->id, 'animal_ids' => array_values($animalIds), 'fazenda_id' => $fazendaId,
-        ], $extra));
+        ], $extra), $usuarioId);
     }
 
     private function travarLote(int $fazendaId, int $loteId): Lote
@@ -352,14 +351,6 @@ class LoteService
     {
         if (trim($chave) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
-        }
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
         }
     }
 

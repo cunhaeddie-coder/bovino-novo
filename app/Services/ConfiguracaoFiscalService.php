@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\ResponsavelFiscal;
-use App\Models\Usuario;
 use DomainException;
 use Illuminate\Database\QueryException;
 
@@ -26,10 +25,7 @@ class ConfiguracaoFiscalService
 {
     public function definirTaxa(int $usuarioId, int $fazendaId, float $taxaVendaAnimal): ResponsavelFiscal
     {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if ($taxaVendaAnimal < 0 || $taxaVendaAnimal > 1) {
             throw new DomainException("taxaVendaAnimal precisa estar entre 0 e 1 (recebido: {$taxaVendaAnimal}).");

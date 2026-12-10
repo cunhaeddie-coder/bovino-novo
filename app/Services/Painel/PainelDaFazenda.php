@@ -3,10 +3,9 @@
 namespace App\Services\Painel;
 
 use App\Models\Animal;
-use App\Models\Usuario;
+use App\Services\Acesso;
 use App\Services\Pastagem\AvisosDaPastagem;
 use App\Support\HojeDaFazenda;
-use DomainException;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -21,10 +20,7 @@ class PainelDaFazenda
     /** @return array{avisos: list<array<string, mixed>>} */
     public function de(int $usuarioId, int $fazendaId): array
     {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$fazendaId}.");
-        }
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         $avisos = [];
         foreach ([$this->dadosACompletar($fazendaId), $this->contasPendentes($fazendaId)] as $aviso) {

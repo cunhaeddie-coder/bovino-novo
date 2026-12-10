@@ -5,9 +5,8 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Api\Concerns\ConfereFornecedorDaRota;
 use App\Http\Controllers\Controller;
 use App\Models\Arrendamento;
-use App\Models\Usuario;
+use App\Services\Acesso;
 use App\Services\ArrendamentoService;
-use DomainException;
 use Illuminate\Http\Request;
 
 /**
@@ -24,10 +23,7 @@ class ArrendamentoController extends Controller
     {
         $dados = $request->validate(['fazenda_id' => ['required', 'integer']]);
 
-        $usuario = Usuario::findOrFail($request->user()->id);
-        if (! $usuario->temRelacaoComFazenda((int) $dados['fazenda_id'])) {
-            throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$dados['fazenda_id']}.");
-        }
+        app(Acesso::class)->garantirOperar($request->user()->id, (int) $dados['fazenda_id']);
 
         $arrendamentos = Arrendamento::where('fazenda_id', $dados['fazenda_id'])
             ->with('parcelas')

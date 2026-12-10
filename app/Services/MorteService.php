@@ -41,7 +41,7 @@ class MorteService
 
     public function registrar(int $usuarioId, int $fazendaId, array $animalIds, string $causa, string $dataMorte, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -62,7 +62,7 @@ class MorteService
         }
 
         try {
-            return DB::transaction(function () use ($fazendaId, $animalIds, $causa, $dataMorte, $chaveIdempotencia) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $causa, $dataMorte, $chaveIdempotencia) {
                 $animais = Animal::where('fazenda_id', $fazendaId)
                     ->whereIn('id', $animalIds)
                     ->where('status', 'ativo')
@@ -104,7 +104,7 @@ class MorteService
                 $this->registrarEvento('morte_registrada', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'morte_registrada', 'morte_id' => $morte->id,
                     'animal_ids' => array_values($animalIds), 'causa' => $causa,
-                ]);
+                ], $usuarioId);
 
                 return ['reenvio_detectado' => false, 'morte' => $morte];
             });
@@ -113,14 +113,6 @@ class MorteService
                 return ['reenvio_detectado' => true, 'morte' => Morte::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->firstOrFail()];
             }
             throw $e;
-        }
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
         }
     }
 

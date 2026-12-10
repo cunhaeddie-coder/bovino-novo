@@ -3,11 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Usuario;
 use App\Models\Venda;
+use App\Services\Acesso;
 use App\Services\DetalheNegocioService;
 use App\Services\VendaService;
-use DomainException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -24,10 +23,7 @@ class VendaController extends Controller
     {
         $dados = $request->validate(['fazenda_id' => ['required', 'integer']]);
 
-        $usuario = Usuario::findOrFail($request->user()->id);
-        if (! $usuario->temRelacaoComFazenda((int) $dados['fazenda_id'])) {
-            throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$dados['fazenda_id']}.");
-        }
+        app(Acesso::class)->garantirOperar($request->user()->id, (int) $dados['fazenda_id']);
 
         // V1 (28/10/2026): cada venda aparece uma vez, pela versão atual; uma
         // correção traz venda_original_id apontando pra versão que substituiu.
@@ -61,8 +57,14 @@ class VendaController extends Controller
     {
         $dados = $request->validate(['fazenda_id' => ['required', 'integer']]);
 
+        $detalhe = $this->detalhes->venda($request->user()->id, (int) $dados['fazenda_id'], $venda);
+        // DA13: quem registrou fica no topo da resposta, ao lado do registro.
+        $registradoPor = $detalhe['registrado_por'];
+        unset($detalhe['registrado_por']);
+
         return response()->json([
-            'venda' => $this->detalhes->venda($request->user()->id, (int) $dados['fazenda_id'], $venda),
+            'venda' => $detalhe,
+            'registrado_por' => $registradoPor,
         ]);
     }
 

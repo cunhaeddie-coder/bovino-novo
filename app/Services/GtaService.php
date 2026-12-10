@@ -39,7 +39,7 @@ class GtaService
 
     public function registrar(int $usuarioId, int $fazendaId, array $animalIds, string $destino, int $quantidadeDeclarada, float $valorBruto, string $dataEmissao, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -103,7 +103,7 @@ class GtaService
             throw new DomainException("GTA #{$gtaId} não encontrada.");
         }
 
-        $this->garantirRelacaoComFazenda($usuarioId, $gta->fazenda_id);
+        app(Acesso::class)->garantirOperar($usuarioId, $gta->fazenda_id);
 
         $hoje = HojeDaFazenda::de($gta->fazenda_id);
 
@@ -146,18 +146,10 @@ class GtaService
 
             $this->registrarEvento('gta_concluida', $gta->fazenda_id, $gta->chave_idempotencia, [
                 'tipo' => 'gta_concluida', 'gta_id' => $gta->id, 'venda_id' => $resultadoVenda['venda']->id,
-            ]);
+            ], $usuarioId);
 
             return ['reenvio_detectado' => false, 'gta' => $gta->fresh(), 'venda' => $resultadoVenda['venda']];
         });
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 
     private function violacaoDeUnicidade(QueryException $e): bool

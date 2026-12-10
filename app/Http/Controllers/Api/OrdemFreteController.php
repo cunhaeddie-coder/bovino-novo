@@ -4,10 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\OrdemFrete;
-use App\Models\Usuario;
+use App\Services\Acesso;
 use App\Services\OrdemFreteService;
 use App\Services\PropostaFreteService;
-use DomainException;
 use Illuminate\Http\Request;
 
 /**
@@ -29,10 +28,7 @@ class OrdemFreteController extends Controller
     {
         $dados = $request->validate(['fazenda_id' => ['required', 'integer']]);
 
-        $usuario = Usuario::findOrFail($request->user()->id);
-        if (! $usuario->temRelacaoComFazenda((int) $dados['fazenda_id'])) {
-            throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$dados['fazenda_id']}.");
-        }
+        app(Acesso::class)->garantirOperar($request->user()->id, (int) $dados['fazenda_id']);
 
         $ordens = OrdemFrete::where('fazenda_id', $dados['fazenda_id'])
             ->with([

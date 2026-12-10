@@ -369,7 +369,6 @@ class AutorDoRegistroTest extends TestCase
 
         $this->assertTrue($recusou, 'o evento devia recusar a fazenda apagada');
 
-        $this->assertNotNull(Fazenda::findOrFail($this->fazenda)->apagada_em, 'a fazenda foi apagada no meio da ação');
         $this->assertSame($antes, $this->contagens(), 'nenhum registro da compra ficou');
     }
 
@@ -394,7 +393,6 @@ class AutorDoRegistroTest extends TestCase
 
         $this->assertTrue($recusou, 'o evento devia recusar a fazenda apagada');
 
-        $this->assertNotNull(Fazenda::findOrFail($this->fazenda)->apagada_em, 'a fazenda foi apagada no meio da ação');
         $this->assertSame(0, Animal::where('lote_id', $lote->id)->whereNotNull('piquete_id')->count(), 'nenhum animal mudou de piquete');
         $this->assertSame($antes, $this->contagens());
     }
@@ -411,7 +409,11 @@ class AutorDoRegistroTest extends TestCase
         ];
     }
 
-    /** Marca a fazenda como apagada, por fora da transação do teste, logo depois do primeiro INSERT na tabela. */
+    /**
+     * Marca a fazenda como apagada logo depois do primeiro INSERT na tabela, como se outra pessoa a apagasse naquele
+     * instante. A marca usa a mesma conexão (o sqlite em memória não tem outra) e por isso volta junto com a transação
+     * recusada: o teste confere que a marca foi feita pelo $apagou, e não lendo a fazenda depois.
+     */
     private function apagarNaPrimeiraGravacaoEm(string $tabela, Closure $acao): void
     {
         $apagou = false;

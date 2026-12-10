@@ -8,6 +8,7 @@ use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use DomainException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 
 /**
  * O núcleo do Vertical 17 (Marcação de Cio + Confirmação de Prenhez —
@@ -41,7 +42,7 @@ class MarcacaoCioService
 
     public function registrar(int $usuarioId, int $fazendaId, int $vacaId, int $rufiaoId, string $dataMarcacao, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -71,18 +72,22 @@ class MarcacaoCioService
         $this->exigirQuemMonta($rufiao);
 
         try {
-            $marcacao = MarcacaoCio::create([
-                'fazenda_id' => $fazendaId,
-                'vaca_id' => $vacaId,
-                'rufiao_id' => $rufiaoId,
-                'data_marcacao' => $dataMarcacao,
-                'chave_idempotencia' => $chaveIdempotencia,
-            ]);
+            $marcacao = DB::transaction(function () use ($usuarioId, $fazendaId, $vacaId, $rufiaoId, $dataMarcacao, $chaveIdempotencia) {
+                $marcacao = MarcacaoCio::create([
+                    'fazenda_id' => $fazendaId,
+                    'vaca_id' => $vacaId,
+                    'rufiao_id' => $rufiaoId,
+                    'data_marcacao' => $dataMarcacao,
+                    'chave_idempotencia' => $chaveIdempotencia,
+                ]);
 
-            $this->registrarEvento('marcacao_cio_registrada', $fazendaId, $chaveIdempotencia, [
-                'tipo' => 'marcacao_cio_registrada', 'marcacao_id' => $marcacao->id,
-                'vaca_id' => $vacaId, 'rufiao_id' => $rufiaoId,
-            ]);
+                $this->registrarEvento('marcacao_cio_registrada', $fazendaId, $chaveIdempotencia, [
+                    'tipo' => 'marcacao_cio_registrada', 'marcacao_id' => $marcacao->id,
+                    'vaca_id' => $vacaId, 'rufiao_id' => $rufiaoId,
+                ], $usuarioId);
+
+                return $marcacao;
+            });
 
             return ['reenvio_detectado' => false, 'marcacao' => $marcacao];
         } catch (QueryException $e) {
@@ -121,14 +126,6 @@ class MarcacaoCioService
         if ($animal->sexo !== $esperado) {
             $quer = $esperado === Animal::SEXO_FEMEA ? 'fêmea' : 'macho';
             throw new DomainException("{$papel} #{$animal->id} não é {$quer}.");
-        }
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
         }
     }
 

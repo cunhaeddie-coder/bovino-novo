@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\Conta;
 use App\Models\Titular;
-use App\Models\Usuario;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -24,20 +23,14 @@ class ContaService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComTitular($conta->titular_id)) {
-            return null;
-        }
+        app(Acesso::class)->garantirDonoDoTitular($usuarioId, $conta->titular_id);
 
         return $conta;
     }
 
     public function criarExterna(int $usuarioId, int $titularId, string $nome, string $chaveIdempotencia): array
     {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComTitular($titularId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com o Titular {$titularId}.");
-        }
+        app(Acesso::class)->garantirDonoDoTitular($usuarioId, $titularId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');

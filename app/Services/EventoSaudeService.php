@@ -64,7 +64,7 @@ class EventoSaudeService
 
     public function registrar(int $usuarioId, int $fazendaId, array $animalIds, int $insumoId, float $quantidade, string $descricao, string $dataAplicacao, string $chaveIdempotencia, ?string $certificado = null, ?string $tipoVacina = null, ?string $epoca = null): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -124,7 +124,7 @@ class EventoSaudeService
                 'tipo' => 'evento_saude_registrado', 'evento_saude_id' => $evento->id,
                 'consumo_insumo_id' => $resultadoConsumo['consumo']->id, 'animal_ids' => array_values($animalIds),
                 'certificado' => $certificado, 'tipo_vacina' => $tipoVacina, 'epoca' => $epoca,
-            ]);
+            ], $usuarioId);
 
             return ['reenvio_detectado' => false, 'evento' => $evento];
         } catch (QueryException $e) {
@@ -132,14 +132,6 @@ class EventoSaudeService
                 return ['reenvio_detectado' => true, 'evento' => EventoSaude::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->firstOrFail()];
             }
             throw $e;
-        }
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
         }
     }
 

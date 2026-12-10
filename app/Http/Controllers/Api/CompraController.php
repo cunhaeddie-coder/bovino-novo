@@ -5,11 +5,10 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Api\Concerns\ConfereFornecedorDaRota;
 use App\Http\Controllers\Controller;
 use App\Models\Compra;
-use App\Models\Usuario;
+use App\Services\Acesso;
 use App\Services\CompraService;
 use App\Services\DetalheNegocioService;
 use App\Support\GruposDeAnimais;
-use DomainException;
 use Illuminate\Http\Request;
 
 /**
@@ -27,10 +26,7 @@ class CompraController extends Controller
     {
         $dados = $request->validate(['fazenda_id' => ['required', 'integer']]);
 
-        $usuario = Usuario::findOrFail($request->user()->id);
-        if (! $usuario->temRelacaoComFazenda((int) $dados['fazenda_id'])) {
-            throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$dados['fazenda_id']}.");
-        }
+        app(Acesso::class)->garantirOperar($request->user()->id, (int) $dados['fazenda_id']);
 
         $compras = Compra::where('fazenda_id', $dados['fazenda_id'])
             ->with('fornecedor:id,nome')
@@ -50,8 +46,14 @@ class CompraController extends Controller
     {
         $dados = $request->validate(['fazenda_id' => ['required', 'integer']]);
 
+        $detalhe = $this->detalhes->compra($request->user()->id, (int) $dados['fazenda_id'], $compra);
+        // DA13: quem registrou fica no topo da resposta, ao lado do registro.
+        $registradoPor = $detalhe['registrado_por'];
+        unset($detalhe['registrado_por']);
+
         return response()->json([
-            'compra' => $this->detalhes->compra($request->user()->id, (int) $dados['fazenda_id'], $compra),
+            'compra' => $detalhe,
+            'registrado_por' => $registradoPor,
         ]);
     }
 

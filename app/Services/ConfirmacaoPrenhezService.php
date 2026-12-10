@@ -11,6 +11,7 @@ use App\Services\Concerns\RegistraEventoDominio;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 
 /**
  * O núcleo do Vertical 17 (Marcação de Cio + Confirmação de Prenhez —
@@ -43,7 +44,7 @@ class ConfirmacaoPrenhezService
 
     public function registrar(int $usuarioId, int $fazendaId, int $vacaId, string $resultado, string $tipoExame, string $dataConfirmacao, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -86,23 +87,27 @@ class ConfirmacaoPrenhezService
         $dataBaseParto = $base['data'] ?? null;
 
         try {
-            $confirmacao = ConfirmacaoPrenhez::create([
-                'fazenda_id' => $fazendaId,
-                'vaca_id' => $vacaId,
-                'resultado' => $resultado,
-                'tipo_exame' => $tipoExame,
-                'data_confirmacao' => $dataConfirmacao,
-                'data_parto_estimada' => $dataPartoEstimada,
-                'base_parto' => $baseParto,
-                'data_base_parto' => $dataBaseParto,
-                'chave_idempotencia' => $chaveIdempotencia,
-            ]);
+            $confirmacao = DB::transaction(function () use ($usuarioId, $fazendaId, $vacaId, $resultado, $tipoExame, $dataConfirmacao, $dataPartoEstimada, $baseParto, $dataBaseParto, $chaveIdempotencia) {
+                $confirmacao = ConfirmacaoPrenhez::create([
+                    'fazenda_id' => $fazendaId,
+                    'vaca_id' => $vacaId,
+                    'resultado' => $resultado,
+                    'tipo_exame' => $tipoExame,
+                    'data_confirmacao' => $dataConfirmacao,
+                    'data_parto_estimada' => $dataPartoEstimada,
+                    'base_parto' => $baseParto,
+                    'data_base_parto' => $dataBaseParto,
+                    'chave_idempotencia' => $chaveIdempotencia,
+                ]);
 
-            $this->registrarEvento('confirmacao_prenhez_registrada', $fazendaId, $chaveIdempotencia, [
-                'tipo' => 'confirmacao_prenhez_registrada', 'confirmacao_id' => $confirmacao->id,
-                'vaca_id' => $vacaId, 'resultado' => $resultado, 'data_parto_estimada' => $dataPartoEstimada,
-                'base_parto' => $baseParto, 'data_base_parto' => $dataBaseParto,
-            ]);
+                $this->registrarEvento('confirmacao_prenhez_registrada', $fazendaId, $chaveIdempotencia, [
+                    'tipo' => 'confirmacao_prenhez_registrada', 'confirmacao_id' => $confirmacao->id,
+                    'vaca_id' => $vacaId, 'resultado' => $resultado, 'data_parto_estimada' => $dataPartoEstimada,
+                    'base_parto' => $baseParto, 'data_base_parto' => $dataBaseParto,
+                ], $usuarioId);
+
+                return $confirmacao;
+            });
 
             return ['reenvio_detectado' => false, 'confirmacao' => $confirmacao];
         } catch (QueryException $e) {
@@ -136,14 +141,6 @@ class ConfirmacaoPrenhezService
         }
 
         return $base;
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 
     private function violacaoDeUnicidade(QueryException $e): bool

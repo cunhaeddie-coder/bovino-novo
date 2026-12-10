@@ -4,9 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\ProtocoloReprodutivo;
-use App\Models\Usuario;
+use App\Services\Acesso;
 use App\Services\ProtocoloReprodutivoService;
-use DomainException;
 use Illuminate\Http\Request;
 
 /**
@@ -22,10 +21,7 @@ class ProtocoloReprodutivoController extends Controller
     {
         $dados = $request->validate(['fazenda_id' => ['required', 'integer']]);
 
-        $usuario = Usuario::findOrFail($request->user()->id);
-        if (! $usuario->temRelacaoComFazenda((int) $dados['fazenda_id'])) {
-            throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$dados['fazenda_id']}.");
-        }
+        app(Acesso::class)->garantirOperar($request->user()->id, (int) $dados['fazenda_id']);
 
         $protocolos = ProtocoloReprodutivo::where('fazenda_id', $dados['fazenda_id'])
             ->with('etapas')

@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\Motorista;
 use App\Models\OrdemFrete;
 use App\Models\PropostaFrete;
-use App\Models\Usuario;
 use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Support\Facades\DB;
@@ -56,11 +55,11 @@ class PropostaFreteService
             throw new DomainException("Ordem de Frete #{$ordemFreteId} não encontrada.");
         }
 
-        $this->garantirRelacaoComFazenda($usuarioId, $ordemInicial->fazenda_id);
+        app(Acesso::class)->garantirOperar($usuarioId, $ordemInicial->fazenda_id);
 
         $hoje = HojeDaFazenda::de($ordemInicial->fazenda_id);
 
-        return DB::transaction(function () use ($ordemFreteId, $propostaId, $vencimento, $hoje) {
+        return DB::transaction(function () use ($usuarioId, $ordemFreteId, $propostaId, $vencimento, $hoje) {
             // Mesma defesa que protege contra 2 aceites concorrentes ou
             // aceite concorrente com cancelamento (categoria já provada em
             // Marketplace, Ataque O).
@@ -85,17 +84,9 @@ class PropostaFreteService
             $proposta->update(['status' => 'aceita']);
             PropostaFrete::where('ordem_frete_id', $ordemFreteId)->where('id', '!=', $propostaId)->where('status', 'pendente')->update(['status' => 'recusada']);
 
-            app(OrdemFreteService::class)->registrarEfeitosDeAceite($ordem->fresh(), $vencimento, $hoje);
+            app(OrdemFreteService::class)->registrarEfeitosDeAceite($usuarioId, $ordem->fresh(), $vencimento, $hoje);
 
             return ['ordem_frete' => $ordem->fresh(), 'proposta' => $proposta->fresh()];
         });
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 }

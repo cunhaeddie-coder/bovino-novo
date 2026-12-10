@@ -159,10 +159,17 @@ class LeituraDoPiquete
             ];
         }
 
-        foreach (DB::table('incendios')->where('fazenda_id', $fazendaId)->where('piquete_id', $piqueteId)->get() as $i) {
+        // Quem registrou o incêndio vem do evento dele (DA13); o antigo, sem pessoa no evento, fica `null` (F7).
+        $incendios = DB::table('incendios')->where('fazenda_id', $fazendaId)->where('piquete_id', $piqueteId)->get();
+        $autores = DB::table('eventos_dominio')->where('fazenda_id', $fazendaId)->where('tipo', 'incendio_registrado')
+            ->whereIn('chave_idempotencia', $incendios->map(fn ($i) => $i->chave_idempotencia.':evento')->all())
+            ->pluck('usuario_id', 'chave_idempotencia');
+        $nomesDoIncendio = DB::table('usuarios')->whereIn('id', $autores->filter()->unique()->all())->pluck('nome', 'id');
+        foreach ($incendios as $i) {
+            $autor = $autores[$i->chave_idempotencia.':evento'] ?? null;
             $linhas[] = [
                 'tipo' => 'incendio', 'data' => substr((string) $i->data_incendio, 0, 10), 'em' => MovimentoLido::iso($i->data_incendio),
-                'usuario' => null,
+                'usuario' => $autor === null ? null : ($nomesDoIncendio[$autor] ?? null),
             ];
         }
 

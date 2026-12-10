@@ -6,9 +6,9 @@ use App\Models\Animal;
 use App\Models\FormaPagamento;
 use App\Models\LancamentoFiscal;
 use App\Models\ObrigacaoFinanceira;
+use App\Models\Papel;
 use App\Models\Piquete;
 use App\Models\ResponsavelFiscal;
-use App\Models\Usuario;
 use App\Models\Venda;
 use App\Services\Concerns\DeclaraParcelas;
 use App\Services\Concerns\RegistraEventoDominio;
@@ -57,8 +57,7 @@ class VendaService
             return null;
         }
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($venda->fazenda_id)) {
+        if (! app(Acesso::class)->temPapel($usuarioId, $venda->fazenda_id, Papel::QUEM_OPERA)) {
             return null;
         }
 
@@ -73,7 +72,7 @@ class VendaService
     // gera pelo relógio usa HojeDaFazenda::agora(). O dia dela (AAAA-MM-DD) nunca é convertido.
     public function registrar(int $usuarioId, int $fazendaId, array $animalIds, float $valorBruto, string $dataVenda, string $chaveIdempotencia, ?array $parcelas = null): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         // Gate de Decisão de Domínio do Vertical Compra (27/08/2026) —
         // correção simétrica: a mesma lacuna (chave vazia aceita
@@ -103,7 +102,7 @@ class VendaService
         }
 
         try {
-            return DB::transaction(function () use ($fazendaId, $animalIds, $valorBruto, $dataVenda, $chaveIdempotencia, $parcelas) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $valorBruto, $dataVenda, $chaveIdempotencia, $parcelas) {
                 $animais = Animal::where('fazenda_id', $fazendaId)
                     ->whereIn('id', $animalIds)
                     ->where('status', 'ativo')
@@ -203,14 +202,14 @@ class VendaService
                 ]);
 
                 if ($parcelas === null) {
-                    $this->criarFormaPagamentoAVista($obrigacao, $valorBruto, $diaDaVenda);
+                    $this->criarFormaPagamentoAVista($obrigacao, $valorBruto, $diaDaVenda, $usuarioId);
                 } else {
-                    $this->criarParcelasDeclaradas($obrigacao, $parcelas, $diaDaVenda);
+                    $this->criarParcelasDeclaradas($obrigacao, $parcelas, $diaDaVenda, $usuarioId);
                 }
 
                 $this->registrarEvento('venda_concluida', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'venda_concluida', 'venda_id' => $venda->id, 'fazenda_id' => $fazendaId,
-                ]);
+                ], $usuarioId);
 
                 return [
                     'reenvio_detectado' => false,
@@ -257,10 +256,12 @@ class VendaService
             throw new DomainException('chave_idempotencia não pode ser vazia.');
         }
 
-        $versao = $this->buscar($usuarioId, $vendaId);
+        // DA12: a venda que não existe é "não encontrada"; a de outra fazenda recebe a recusa igual do Acesso.
+        $versao = Venda::find($vendaId);
         if (! $versao) {
-            throw new DomainException("Venda #{$vendaId} não encontrada ou sem relação com a Fazenda do usuário {$usuarioId}.");
+            throw new DomainException("Venda #{$vendaId} não encontrada.");
         }
+        app(Acesso::class)->garantirOperar($usuarioId, $versao->fazenda_id);
         $fazendaId = $versao->fazenda_id;
         $idsDaVersao = $versao->animal_ids;
 
@@ -291,7 +292,7 @@ class VendaService
         $idsQueSaem = array_values(array_diff($idsDaVersao, $novosAnimalIds));
 
         try {
-            return DB::transaction(function () use ($versao, $fazendaId, $idsDaVersao, $idsQueSaem, $novosAnimalIds, $novoValorBruto, $chaveIdempotencia) {
+            return DB::transaction(function () use ($usuarioId, $versao, $fazendaId, $idsDaVersao, $idsQueSaem, $novosAnimalIds, $novoValorBruto, $chaveIdempotencia) {
                 // V2 — duas correções simultâneas da mesma versão: a segunda
                 // espera este lock, vê a primeira e é recusada. O UNIQUE em
                 // vendas.venda_original_id é a última barreira.
@@ -404,12 +405,12 @@ class VendaService
                     'valor' => $novoValorBruto,
                 ]);
 
-                $this->criarFormaPagamentoAVista($novaObrigacao, $novoValorBruto, $versao->data_venda->toDateString());
+                $this->criarFormaPagamentoAVista($novaObrigacao, $novoValorBruto, $versao->data_venda->toDateString(), $usuarioId);
 
                 $this->registrarEvento('venda_corrigida', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'venda_corrigida', 'venda_original_id' => $versao->id,
                     'correcao_id' => $correcao->id, 'fazenda_id' => $fazendaId,
-                ]);
+                ], $usuarioId);
 
                 return [
                     'reenvio_detectado' => false,
@@ -480,14 +481,6 @@ class VendaService
         }
     }
 
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
-    }
-
     /**
      * VERTICAL-VENDA.md §3b — Configuração Fiscal mínima. A taxa segue como
      * PREMISSA (fiscal_e_premissa=true) até o produtor declarar a regra real
@@ -520,7 +513,7 @@ class VendaService
     // valor_liquidado_reais também passa a ser gravado aqui, mesmo
     // cálculo que liquidar() faz pra unidade=dinheiro (valor = valor
     // liquidado, sem conversão de arroba).
-    private function criarFormaPagamentoAVista(ObrigacaoFinanceira $obrigacao, float $valorTotal, string $data): FormaPagamento
+    private function criarFormaPagamentoAVista(ObrigacaoFinanceira $obrigacao, float $valorTotal, string $data, int $usuarioId): FormaPagamento
     {
         $forma = FormaPagamento::create([
             'obrigacao_financeira_id' => $obrigacao->id,
@@ -536,7 +529,7 @@ class VendaService
         $this->registrarEvento('forma_pagamento_liquidada', $obrigacao->fazenda_id, "forma-pagamento-{$forma->id}", [
             'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $forma->id,
             'obrigacao_financeira_id' => $obrigacao->id, 'fazenda_id' => $obrigacao->fazenda_id,
-        ]);
+        ], $usuarioId);
 
         return $forma;
     }

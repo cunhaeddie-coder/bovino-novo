@@ -78,7 +78,7 @@ class PesagemFronteirasTest extends TestCase
         );
     }
 
-    /** INV-029 — vaqueiro tem acesso igual ao dono, sem mecanismo novo (achado de LAB-FA-013 satisfeito de graça). */
+    /** INV-029 — o gerente tem acesso igual ao dono (F6), sem mecanismo novo (achado de LAB-FA-013 satisfeito de graça). */
     public function test_funcionario_com_relacao_com_a_fazenda_tambem_registra_pesagem(): void
     {
         $eddie = Usuario::create(['nome' => 'Eddie'])->id;

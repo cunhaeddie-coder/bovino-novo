@@ -8,7 +8,6 @@ use App\Models\EventoDominio;
 use App\Models\FormaPagamento;
 use App\Models\Lancamento;
 use App\Models\ObrigacaoFinanceira;
-use App\Models\Usuario;
 use App\Models\Venda;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -27,10 +26,7 @@ class LancamentoService
     {
         $conta = Conta::findOrFail($contaId);
 
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComTitular($conta->titular_id)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com o Titular {$conta->titular_id}.");
-        }
+        app(Acesso::class)->garantirDonoDoTitular($usuarioId, $conta->titular_id);
 
         // SCHEMA-CONTRATO-CARTEIRA.md §3 / INV-054 — só o consumidor de
         // outbox escreve na Conta 'bovino'.

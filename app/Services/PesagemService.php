@@ -39,7 +39,7 @@ class PesagemService
 
     public function registrar(int $usuarioId, int $fazendaId, int $animalId, float $peso, string $dataPesagem, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -58,18 +58,22 @@ class PesagemService
         }
 
         try {
-            $pesagem = Pesagem::create([
-                'fazenda_id' => $fazendaId,
-                'animal_id' => $animalId,
-                'peso' => $peso,
-                'data_pesagem' => $dataPesagem,
-                'chave_idempotencia' => $chaveIdempotencia,
-            ]);
+            $pesagem = DB::transaction(function () use ($usuarioId, $fazendaId, $animalId, $peso, $dataPesagem, $chaveIdempotencia) {
+                $pesagem = Pesagem::create([
+                    'fazenda_id' => $fazendaId,
+                    'animal_id' => $animalId,
+                    'peso' => $peso,
+                    'data_pesagem' => $dataPesagem,
+                    'chave_idempotencia' => $chaveIdempotencia,
+                ]);
 
-            $this->registrarEvento('pesagem_registrada', $fazendaId, $chaveIdempotencia, [
-                'tipo' => 'pesagem_registrada', 'pesagem_id' => $pesagem->id,
-                'animal_id' => $animalId, 'peso' => $peso, 'data_pesagem' => $dataPesagem,
-            ]);
+                $this->registrarEvento('pesagem_registrada', $fazendaId, $chaveIdempotencia, [
+                    'tipo' => 'pesagem_registrada', 'pesagem_id' => $pesagem->id,
+                    'animal_id' => $animalId, 'peso' => $peso, 'data_pesagem' => $dataPesagem,
+                ], $usuarioId);
+
+                return $pesagem;
+            });
 
             return ['reenvio_detectado' => false, 'pesagem' => $pesagem];
         } catch (QueryException $e) {
@@ -89,7 +93,7 @@ class PesagemService
      */
     public function registrarLote(int $usuarioId, int $fazendaId, array $pesagens, string $dataPesagem): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (empty($pesagens)) {
             throw new DomainException('Um lote de Pesagem precisa de pelo menos um item.');
@@ -112,14 +116,6 @@ class PesagemService
 
             return $resultados;
         });
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 
     private function violacaoDeUnicidade(QueryException $e): bool

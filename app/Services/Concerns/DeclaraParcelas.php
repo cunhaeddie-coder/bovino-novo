@@ -48,7 +48,7 @@ trait DeclaraParcelas
     }
 
     /** @return FormaPagamento[] */
-    private function criarParcelasDeclaradas(ObrigacaoFinanceira $obrigacao, array $parcelas, string $dia): array
+    private function criarParcelasDeclaradas(ObrigacaoFinanceira $obrigacao, array $parcelas, string $dia, int $usuarioId): array
     {
         $criadas = [];
         foreach ($parcelas as $parcela) {
@@ -72,7 +72,7 @@ trait DeclaraParcelas
                 $this->registrarEvento('forma_pagamento_liquidada', $obrigacao->fazenda_id, "forma-pagamento-{$forma->id}", [
                     'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $forma->id,
                     'obrigacao_financeira_id' => $obrigacao->id, 'fazenda_id' => $obrigacao->fazenda_id,
-                ]);
+                ], $usuarioId);
             }
             $criadas[] = $forma;
         }

@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\Animal;
 use App\Models\AnimalCadastroHistorico;
-use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\GruposDeAnimais;
 use DomainException;
@@ -27,7 +26,7 @@ class AnimalCadastroService
      */
     public function completar(int $usuarioId, int $fazendaId, array $alteracoes, string $chaveIdempotencia): array
     {
-        $this->garantirRelacaoComFazenda($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
@@ -103,7 +102,7 @@ class AnimalCadastroService
                 $this->registrarEvento('cadastro_do_animal_completado', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'cadastro_do_animal_completado', 'historico_id' => $historico->id,
                     'fazenda_id' => $fazendaId, 'quantidade' => count($trilha),
-                ]);
+                ], $usuarioId);
 
                 return ['reenvio_detectado' => false, 'historico' => $historico];
             });
@@ -165,13 +164,5 @@ class AnimalCadastroService
     private function historicoDaChave(int $fazendaId, string $chave): ?AnimalCadastroHistorico
     {
         return AnimalCadastroHistorico::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chave)->first();
-    }
-
-    private function garantirRelacaoComFazenda(int $usuarioId, int $fazendaId): void
-    {
-        $usuario = Usuario::findOrFail($usuarioId);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário {$usuarioId} sem relação com a Fazenda {$fazendaId}.");
-        }
     }
 }

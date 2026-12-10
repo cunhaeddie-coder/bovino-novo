@@ -4,9 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Fornecedor;
-use App\Models\Usuario;
+use App\Services\Acesso;
 use App\Services\FornecedorService;
-use DomainException;
 use Illuminate\Http\Request;
 
 /**
@@ -120,10 +119,7 @@ class FornecedorController extends Controller
 
     private function conferirAcesso(Request $request, int $fazendaId): void
     {
-        $usuario = Usuario::findOrFail($request->user()->id);
-        if (! $usuario->temRelacaoComFazenda($fazendaId)) {
-            throw new DomainException("Operação recusada: usuário sem relação com a Fazenda {$fazendaId}.");
-        }
+        app(Acesso::class)->garantirOperar($request->user()->id, $fazendaId);
     }
 
     private function comContagens(Fornecedor $fornecedor): Fornecedor

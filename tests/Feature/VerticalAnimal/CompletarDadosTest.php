@@ -318,7 +318,7 @@ class CompletarDadosTest extends TestCase
 
         $this->recusado(fn () => $this->cadastro()->completar($this->jose, $this->outraFazenda, [
             ['animal_id' => $alheio->id, 'sexo' => 'macho'],
-        ], 'completar-sem-relacao'), 'sem relação');
+        ], 'completar-sem-relacao'), 'Fazenda não encontrada.');
 
         $this->assertSame('a_sexar', $alheio->fresh()->sexo);
         $this->nada();
