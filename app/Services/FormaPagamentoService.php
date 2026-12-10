@@ -55,9 +55,9 @@ class FormaPagamentoService
         ?string $acertoDiferenca = null,
         ?string $vencimentoDiferenca = null,
     ): array {
-        $forma = FormaPagamento::with('obrigacaoFinanceira')->findOrFail($formaPagamentoId);
+        $forma = FormaPagamento::with('obrigacaoFinanceira')->find($formaPagamentoId);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $forma?->obrigacaoFinanceira->fazenda_id);
         $fazendaId = $forma->obrigacaoFinanceira->fazenda_id;
-        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if ($forma->pago_em !== null) {
             return $this->jaLiquidada($forma, $fazendaId);
@@ -372,9 +372,9 @@ class FormaPagamentoService
      */
     public function editar(int $usuarioId, int $formaPagamentoId, array $novosDados): FormaPagamento
     {
-        $forma = FormaPagamento::with('obrigacaoFinanceira')->findOrFail($formaPagamentoId);
+        $forma = FormaPagamento::with('obrigacaoFinanceira')->find($formaPagamentoId);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $forma?->obrigacaoFinanceira->fazenda_id);
         $fazendaId = $forma->obrigacaoFinanceira->fazenda_id;
-        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         if (array_key_exists('valor', $novosDados) && (! is_numeric($novosDados['valor']) || (float) $novosDados['valor'] <= 0)) {
             throw new DomainException('O valor da Forma de Pagamento precisa ser maior que zero.');

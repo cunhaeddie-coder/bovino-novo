@@ -79,11 +79,7 @@ class SeparacaoVendaService
     public function concluir(int $usuarioId, int $separacaoId): array
     {
         $separacao = SeparacaoVenda::find($separacaoId);
-        if (! $separacao) {
-            throw new DomainException("SeparacaoVenda #{$separacaoId} não encontrada.");
-        }
-
-        app(Acesso::class)->garantirOperar($usuarioId, $separacao->fazenda_id);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $separacao?->fazenda_id);
 
         $hoje = HojeDaFazenda::de($separacao->fazenda_id);
 

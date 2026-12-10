@@ -115,11 +115,7 @@ class ProtocoloReprodutivoService
     public function cumprirEtapa(int $usuarioId, int $protocoloId, string $tipoEtapa, string $dataRealizada): array
     {
         $protocolo = ProtocoloReprodutivo::find($protocoloId);
-        if (! $protocolo) {
-            throw new DomainException("ProtocoloReprodutivo #{$protocoloId} não encontrado.");
-        }
-
-        app(Acesso::class)->garantirOperar($usuarioId, $protocolo->fazenda_id);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $protocolo?->fazenda_id);
 
         if (! in_array($tipoEtapa, self::ETAPAS_IATF, true)) {
             throw new DomainException("tipo_etapa precisa ser 'implante', 'prostaglandina' ou 'retirada_ia' (recebido: {$tipoEtapa}).");

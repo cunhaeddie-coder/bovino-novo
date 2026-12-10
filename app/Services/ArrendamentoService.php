@@ -111,11 +111,7 @@ class ArrendamentoService
     public function gerarProximaParcela(int $usuarioId, int $arrendamentoId): array
     {
         $arrendamento = Arrendamento::find($arrendamentoId);
-        if (! $arrendamento) {
-            throw new DomainException("Arrendamento #{$arrendamentoId} não encontrado.");
-        }
-
-        app(Acesso::class)->garantirOperar($usuarioId, $arrendamento->fazenda_id);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $arrendamento?->fazenda_id);
 
         $totalParcelas = $this->calcularNumeroTotalParcelas($arrendamento);
         $jaGeradas = ParcelaArrendamento::where('arrendamento_id', $arrendamentoId)->count();

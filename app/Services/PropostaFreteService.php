@@ -51,11 +51,7 @@ class PropostaFreteService
     public function aceitarProposta(int $usuarioId, int $ordemFreteId, int $propostaId, string $vencimento): array
     {
         $ordemInicial = OrdemFrete::find($ordemFreteId);
-        if (! $ordemInicial) {
-            throw new DomainException("Ordem de Frete #{$ordemFreteId} não encontrada.");
-        }
-
-        app(Acesso::class)->garantirOperar($usuarioId, $ordemInicial->fazenda_id);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $ordemInicial?->fazenda_id);
 
         $hoje = HojeDaFazenda::de($ordemInicial->fazenda_id);
 

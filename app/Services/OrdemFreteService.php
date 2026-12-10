@@ -103,11 +103,7 @@ class OrdemFreteService
     public function cancelar(int $usuarioId, int $ordemFreteId): array
     {
         $ordem = OrdemFrete::find($ordemFreteId);
-        if (! $ordem) {
-            throw new DomainException("Ordem de Frete #{$ordemFreteId} não encontrada.");
-        }
-
-        app(Acesso::class)->garantirOperar($usuarioId, $ordem->fazenda_id);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $ordem?->fazenda_id);
 
         return DB::transaction(function () use ($ordemFreteId) {
             // INV-044 — lockForUpdate contra um aceite concorrente da mesma
@@ -129,11 +125,7 @@ class OrdemFreteService
     public function concluir(int $usuarioId, int $ordemFreteId): array
     {
         $ordem = OrdemFrete::find($ordemFreteId);
-        if (! $ordem) {
-            throw new DomainException("Ordem de Frete #{$ordemFreteId} não encontrada.");
-        }
-
-        app(Acesso::class)->garantirOperar($usuarioId, $ordem->fazenda_id);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $ordem?->fazenda_id);
 
         if ($ordem->status !== 'aceita') {
             throw new DomainException("Ordem de Frete #{$ordemFreteId} só pode ser concluída a partir de status=aceita (atual: {$ordem->status}).");

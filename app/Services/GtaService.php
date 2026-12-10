@@ -98,11 +98,7 @@ class GtaService
     public function concluir(int $usuarioId, int $gtaId): array
     {
         $gta = Gta::find($gtaId);
-        if (! $gta) {
-            throw new DomainException("GTA #{$gtaId} não encontrada.");
-        }
-
-        app(Acesso::class)->garantirOperar($usuarioId, $gta->fazenda_id);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $gta?->fazenda_id);
 
         $hoje = HojeDaFazenda::de($gta->fazenda_id);
 

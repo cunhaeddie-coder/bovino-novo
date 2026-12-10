@@ -101,11 +101,7 @@ class NegociacaoService
     public function aceitar(int $usuarioId, int $negociacaoId): array
     {
         $negociacao = Negociacao::with('anuncio')->find($negociacaoId);
-        if (! $negociacao) {
-            throw new DomainException("Negociação #{$negociacaoId} não encontrada.");
-        }
-
-        app(Acesso::class)->garantirOperar($usuarioId, $negociacao->anuncio->fazenda_id);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $negociacao?->anuncio->fazenda_id);
 
         return DB::transaction(function () use ($negociacaoId) {
             [$anuncio, $negociacao] = $this->travar($negociacaoId);
@@ -143,11 +139,7 @@ class NegociacaoService
     public function recusar(int $usuarioId, int $negociacaoId): array
     {
         $negociacao = Negociacao::with('anuncio')->find($negociacaoId);
-        if (! $negociacao) {
-            throw new DomainException("Negociação #{$negociacaoId} não encontrada.");
-        }
-
-        app(Acesso::class)->garantirOperar($usuarioId, $negociacao->anuncio->fazenda_id);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $negociacao?->anuncio->fazenda_id);
 
         return DB::transaction(function () use ($usuarioId, $negociacaoId) {
             [, $negociacao] = $this->travar($negociacaoId);
@@ -179,7 +171,7 @@ class NegociacaoService
     {
         $negociacao = Negociacao::with('anuncio')->find($negociacaoId);
         if (! $negociacao) {
-            throw new DomainException("Negociação #{$negociacaoId} não encontrada.");
+            throw new FazendaNaoEncontrada;
         }
 
         $fazendaVendedoraId = $negociacao->anuncio->fazenda_id;
@@ -222,7 +214,7 @@ class NegociacaoService
     {
         $previa = Negociacao::with('anuncio')->find($negociacaoId);
         if (! $previa) {
-            throw new DomainException("Negociação #{$negociacaoId} não encontrada.");
+            throw new FazendaNaoEncontrada;
         }
 
         $fazendaDoLado = $lado === 'vendedor' ? $previa->anuncio->fazenda_id : $previa->fazenda_compradora_id;

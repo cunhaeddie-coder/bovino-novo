@@ -22,6 +22,20 @@ class Acesso
         }
     }
 
+    /**
+     * Como `garantirOperar`, para a ação que recebe o id de um registro: `$fazendaDoRegistro` é a fazenda do registro já
+     * buscado, ou `null` se ele não existe. Quem não opera a fazenda do registro e quem pede um registro que não existe
+     * recebem a mesma recusa, para não confirmar que o dado de outro produtor existe (INV-029).
+     */
+    public function garantirOperarRegistro(int $usuarioId, ?int $fazendaDoRegistro): void
+    {
+        if ($fazendaDoRegistro === null) {
+            throw new FazendaNaoEncontrada;
+        }
+
+        $this->garantirOperar($usuarioId, $fazendaDoRegistro);
+    }
+
     /** Só o dono ativo de uma fazenda não apagada. */
     public function garantirDono(int $usuarioId, int $fazendaId): void
     {

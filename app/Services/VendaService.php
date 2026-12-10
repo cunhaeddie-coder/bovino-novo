@@ -256,12 +256,9 @@ class VendaService
             throw new DomainException('chave_idempotencia não pode ser vazia.');
         }
 
-        // DA12: a venda que não existe é "não encontrada"; a de outra fazenda recebe a recusa igual do Acesso.
+        // DA12, INV-029: a venda que não existe e a de outra fazenda recebem a mesma recusa igual do Acesso.
         $versao = Venda::find($vendaId);
-        if (! $versao) {
-            throw new DomainException("Venda #{$vendaId} não encontrada.");
-        }
-        app(Acesso::class)->garantirOperar($usuarioId, $versao->fazenda_id);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $versao?->fazenda_id);
         $fazendaId = $versao->fazenda_id;
         $idsDaVersao = $versao->animal_ids;
 

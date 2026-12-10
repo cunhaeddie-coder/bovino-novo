@@ -92,11 +92,7 @@ class FuncionarioService
     public function desligar(int $usuarioId, int $funcionarioId, string $dataDesligamento): Funcionario
     {
         $funcionario = Funcionario::find($funcionarioId);
-        if (! $funcionario) {
-            throw new DomainException("Funcionario #{$funcionarioId} não encontrado.");
-        }
-
-        app(Acesso::class)->garantirOperar($usuarioId, $funcionario->fazenda_id);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $funcionario?->fazenda_id);
 
         if ($funcionario->status === 'desligado') {
             return $funcionario;
@@ -119,11 +115,7 @@ class FuncionarioService
     public function registrarCustoDesligamento(int $usuarioId, int $funcionarioId, array $itens, string $chaveIdempotencia): array
     {
         $funcionario = Funcionario::find($funcionarioId);
-        if (! $funcionario) {
-            throw new DomainException("Funcionario #{$funcionarioId} não encontrado.");
-        }
-
-        app(Acesso::class)->garantirOperar($usuarioId, $funcionario->fazenda_id);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $funcionario?->fazenda_id);
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
