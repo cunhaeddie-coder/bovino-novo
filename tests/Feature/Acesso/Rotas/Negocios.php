@@ -104,6 +104,14 @@ return [
 
             return $ordem;
         },
+        // A proposta de uma ordem (o id da proposta, para ir no corpo do aceitar de outra ordem).
+        'frete_proposta' => function (Cenario $c) use ($ordemAguardando): int {
+            $motorista = Motorista::findOrFail($c->registro('frete_motorista'));
+            $ordem = $ordemAguardando($c, 'frete-proposta-no-corpo');
+            app(PropostaFreteService::class)->darLance($motorista->usuario_id, $ordem, 840.00);
+
+            return (int) PropostaFrete::where('ordem_frete_id', $ordem)->value('id');
+        },
         'frete_aceita' => fn (Cenario $c): int => app(OrdemFreteService::class)->contratarDireto(
             $c->donaId, $c->fazendaDaDona, $c->registro('frete_motorista'), 910.00, 'frete-concluir', '2026-12-20',
         )['ordem_frete']->id,
@@ -122,7 +130,7 @@ return [
     ],
     'linhas' => [
         [
-            'metodo' => 'POST', 'caminho' => 'api/anuncios', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null, 'acesso' => 'operar',
+            'metodo' => 'POST', 'caminho' => 'api/anuncios', 'ids_no_corpo' => ['animal_ids.0' => 'animal'], 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null, 'acesso' => 'operar',
             'pedido' => function (Cenario $c) use ($animal, $aprovarKyc): array {
                 $aprovarKyc($c->fazendaDaDona);
                 // A pessoa de fora também tem KYC aprovado: a recusa do passo 2 tem de vir do animal da dona, não da falta de KYC dela.
@@ -136,7 +144,7 @@ return [
             },
         ],
         [
-            'metodo' => 'POST', 'caminho' => 'api/negociacoes', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null, 'acesso' => 'operar',
+            'metodo' => 'POST', 'caminho' => 'api/negociacoes', 'ids_no_corpo' => [], 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null, 'acesso' => 'operar',
             'pedido' => fn (Cenario $c): array => [
                 'anuncio_id' => $c->registro('neg_anuncio_da_terceira'),
                 'fazenda_compradora_id' => $c->fazendaDaDona,
@@ -150,7 +158,7 @@ return [
         ['metodo' => 'POST', 'caminho' => 'api/negociacoes/{negociacao}/confirmar-vendedor', 'fazenda' => 'corpo', 'tipo' => 'neg_confirmar_vendedor', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => []],
         ['metodo' => 'POST', 'caminho' => 'api/negociacoes/{negociacao}/confirmar-comprador', 'fazenda' => 'corpo', 'tipo' => 'neg_confirmar_comprador', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => []],
         [
-            'metodo' => 'POST', 'caminho' => 'api/gtas', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null, 'acesso' => 'operar',
+            'metodo' => 'POST', 'caminho' => 'api/gtas', 'ids_no_corpo' => ['animal_ids.0' => 'animal'], 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null, 'acesso' => 'operar',
             'pedido' => fn (Cenario $c): array => [
                 'animal_ids' => [$animal($c->fazendaDaDona, 2200.00)],
                 'destino' => 'Frigorífico São Marcos',
@@ -171,7 +179,7 @@ return [
             ],
         ],
         [
-            'metodo' => 'POST', 'caminho' => 'api/ordens-frete/{ordemFrete}/aceitar-proposta', 'fazenda' => 'corpo', 'tipo' => 'frete_com_proposta', 'pendente' => null, 'acesso' => 'operar',
+            'metodo' => 'POST', 'caminho' => 'api/ordens-frete/{ordemFrete}/aceitar-proposta', 'ids_no_corpo' => ['proposta_id' => 'frete_proposta'], 'fazenda' => 'corpo', 'tipo' => 'frete_com_proposta', 'pendente' => null, 'acesso' => 'operar',
             'pedido' => fn (Cenario $c): array => [
                 'proposta_id' => PropostaFrete::where('ordem_frete_id', $c->registro('frete_com_proposta'))->value('id'),
                 'vencimento' => '2026-12-30',
@@ -180,7 +188,7 @@ return [
         ['metodo' => 'POST', 'caminho' => 'api/ordens-frete/{ordemFrete}/cancelar', 'fazenda' => 'corpo', 'tipo' => 'frete_cancelar', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => []],
         ['metodo' => 'POST', 'caminho' => 'api/ordens-frete/{ordemFrete}/concluir', 'fazenda' => 'corpo', 'tipo' => 'frete_aceita', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => []],
         [
-            'metodo' => 'POST', 'caminho' => 'api/arrendamentos', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null, 'acesso' => 'operar',
+            'metodo' => 'POST', 'caminho' => 'api/arrendamentos', 'ids_no_corpo' => ['fornecedor_id' => 'arr_fornecedor'], 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null, 'acesso' => 'operar',
             'pedido' => fn (Cenario $c): array => [
                 'fornecedor_id' => $c->registro('arr_fornecedor'),
                 'valor_total' => 18000.00,

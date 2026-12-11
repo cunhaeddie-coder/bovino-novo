@@ -7,7 +7,9 @@ use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\IntelligenciaMercadoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Laravel\Pennant\Feature;
 use Tests\Feature\Jornadas\Apoio\Efeitos;
@@ -25,6 +27,8 @@ use Tests\TestCase;
  *  - cada linha diz o 'acesso': 'operar' (dono e gerente) ou 'dono'. Na linha 'operar' quem passa é o gerente da fazenda da
  *    dona; na linha 'dono' o gerente chama primeiro e recebe a recusa igual, sem efeito, e depois a dona passa (2xx).
  *    Passar com o mesmo pedido prova que a recusa de cima foi de acesso, não de validação.
+ * A recusa igual do id de registro do corpo (a dona manda o id de outra fazenda e o que não existe) é do `RegistroNoCorpoTest`; aqui,
+ * a guarda de que toda chave `*_id` do pedido está declarada em `ids_no_corpo` (ou em `PUBLICOS_NO_CORPO`).
  * Uma recusa de validação não conta: esconderia a falta da conferência.
  *
  * Rota nova sem linha faz o teste falhar (`test_toda_rota_com_login_tem_linha_ou_motivo`), e linha de 'corpo' sem 'tipo'
@@ -85,6 +89,16 @@ class TodasAsRotasTest extends TestCase
     // posse (lote e anúncio) ficam com outra redação, que não muda: a mesma frase serve ao animal da própria fazenda que já saiu do
     // rebanho, e não diz se o animal existe.
     private const NAO_ENCONTRADO = '/não encontrad[oa]|não pertence|animais não são ativos desta fazenda|aceita animais ativos da própria Fazenda/u';
+
+    /**
+     * Chaves `*_id` do pedido que ficam fora de `ids_no_corpo`, cada uma com o motivo (DA23). A guarda do `conferir` falha
+     * para toda chave `*_id` ou `*_ids` do pedido base que não esteja nem declarada na linha nem aqui.
+     */
+    private const PUBLICOS_NO_CORPO = [
+        'anuncio_id' => 'o anúncio é vitrine pública: qualquer fazenda com KYC o vê',
+        'motorista_id' => 'o motorista é aprovado pela plataforma e igual para todas as fazendas',
+        'fazenda_compradora_id' => 'é a fazenda do pedido: passa pelo `Acesso` como o `fazenda_id`',
+    ];
 
     private const EMAIL_DONA = 'dona@elenco-rotas.test';
 
@@ -165,6 +179,12 @@ class TodasAsRotasTest extends TestCase
             array_filter($dados['linhas'], fn (array $l) => $l['fazenda'] === 'corpo' && ($l['tipo'] ?? null) === null && ! is_bool($l['registro_no_corpo'] ?? null)),
         ));
         $this->assertSame([], $semDeclarar, "linha de 'corpo' sem 'tipo' precisa dizer 'registro_no_corpo' => true (o pedido leva registro da dona) ou false");
+
+        $semIds = array_values(array_map(
+            fn (array $l) => $l['metodo'].' '.$l['caminho'],
+            array_filter($dados['linhas'], fn (array $l) => ($l['registro_no_corpo'] ?? false) === true && ! is_array($l['ids_no_corpo'] ?? null)),
+        ));
+        $this->assertSame([], $semIds, "linha com 'registro_no_corpo' => true sem 'ids_no_corpo': diga o caminho e o tipo de cada id do corpo (DA23)");
 
         $semAcesso = array_values(array_map(
             fn (array $l) => $l['metodo'].' '.$l['caminho'],
@@ -253,6 +273,7 @@ class TodasAsRotasTest extends TestCase
         $ids = array_map(fn (string $tipo) => $c->registro($tipo), $tipos);
         $uri = '/'.$this->preencher($linha['caminho'], $ids);
         $pedido = ($linha['pedido'])($c);
+        $this->conferirIdsDeclarados($nome, $linha, $pedido);
 
         // 1) outra fazenda, com a fazenda da dona: a recusa igual, sem número
         $this->quem = self::EMAIL_FORASTEIRO;
@@ -285,6 +306,30 @@ class TodasAsRotasTest extends TestCase
         // 3) quem pode, com o mesmo pedido, passa: prova que as recusas de cima foram de acesso, não de validação.
         $resposta = $this->enviar($linha, $uri, $pedido, $c->fazendaDaDona);
         $this->assertTrue($resposta->isSuccessful(), "{$nome}: ".($linha['acesso'] === 'dono' ? 'a dona' : 'o gerente')." deveria passar com o mesmo pedido, veio {$resposta->getStatusCode()}: ".$resposta->getContent());
+    }
+
+    /**
+     * A guarda da DA23: toda chave `*_id` ou `*_ids` do pedido base (menos o `fazenda_id`) está em `ids_no_corpo` da linha ou em
+     * `PUBLICOS_NO_CORPO`. O índice de uma lista não conta (`animal_ids.1` fica coberto por `animal_ids.0`).
+     *
+     * @param  array<string,mixed>  $linha
+     * @param  array<string,mixed>  $pedido
+     */
+    private function conferirIdsDeclarados(string $nome, array $linha, array $pedido): void
+    {
+        $semIndice = fn (string $caminho): string => preg_replace('/(\.\d+)+$/', '', $caminho);
+        $declarados = array_map($semIndice, array_keys($linha['ids_no_corpo'] ?? []));
+        foreach (array_keys(Arr::dot($pedido)) as $caminho) {
+            $chave = $semIndice((string) $caminho);
+            $folha = Str::afterLast($chave, '.');
+            if ($chave === 'fazenda_id' || ! preg_match('/_ids?$/', $folha)) {
+                continue;
+            }
+            $this->assertTrue(
+                in_array($chave, $declarados, true) || array_key_exists($folha, self::PUBLICOS_NO_CORPO),
+                "{$nome}: a chave '{$chave}' do pedido é um id de registro e não está em 'ids_no_corpo' (nem em PUBLICOS_NO_CORPO, com o motivo)",
+            );
+        }
     }
 
     /** @param list<int> $ids */
