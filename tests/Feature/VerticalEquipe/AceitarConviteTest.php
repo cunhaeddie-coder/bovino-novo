@@ -87,7 +87,7 @@ class AceitarConviteTest extends TestCase
         $efeitos = Efeitos::de(fn () => $this->consultar($token));
         $efeitos->nadaNovo('consultar');
         $efeitos->retorno->assertOk()->assertExactJson([
-            'fazenda' => ['nome' => 'Fazenda Boa Esperança', 'estado' => 'GO'],
+            'fazenda' => ['id' => $this->fazenda->id, 'nome' => 'Fazenda Boa Esperança', 'estado' => 'GO'],
             'vale_ate' => '2026-12-17',
             'convidado_por' => ['nome' => 'Ana Ribeiro'],
             'papel' => 'gerente',
@@ -98,6 +98,18 @@ class AceitarConviteTest extends TestCase
 
         $this->pessoa('Bruno Costa', 'bruno.costa@exemplo.test');
         $this->consultar($token)->assertOk()->assertJsonPath('conta_existe', true);
+    }
+
+    public function test_o_consultar_traz_o_id_da_fazenda_do_convite_mesmo_com_outra_fazenda_de_nome_igual(): void
+    {
+        $gemea = $this->fazendaDaDona($this->ana, 'Fazenda Boa Esperança', 'GO', '11144477735');
+        $this->assertNotSame($this->fazenda->id, $gemea->id);
+        $token = $this->tokenNovo();
+        $this->conviteGravado($gemea, $this->ana, 'bruno.costa@exemplo.test', $token);
+
+        $this->consultar($token)->assertOk()->assertJsonPath('fazenda.id', $gemea->id)->assertJsonPath('fazenda.nome', $this->fazenda->nome);
+
+        $this->consultar($this->tokenNovo())->assertStatus(422)->assertJsonPath('mensagem', self::MENSAGEM_DO_CONVITE_INVALIDO)->assertJsonMissingPath('fazenda');
     }
 
     public function test_o_vale_ate_do_consultar_e_o_dia_no_horario_da_fazenda_o_mesmo_do_email(): void

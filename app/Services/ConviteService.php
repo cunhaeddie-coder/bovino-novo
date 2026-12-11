@@ -154,7 +154,7 @@ class ConviteService
         $convite = $this->valido($this->porToken($token));
 
         return [
-            'fazenda' => ['nome' => $convite->fazenda->nome, 'estado' => $convite->fazenda->estado],
+            'fazenda' => ['id' => $convite->fazenda->id, 'nome' => $convite->fazenda->nome, 'estado' => $convite->fazenda->estado],
             'vale_ate' => HojeDaFazenda::de($convite->fazenda)->diaDe($convite->expira_em),
             'convidado_por' => ['nome' => $convite->convidadoPor->nome],
             'papel' => $convite->papel,
