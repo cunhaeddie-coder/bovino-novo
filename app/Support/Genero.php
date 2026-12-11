@@ -31,4 +31,18 @@ class Genero
             default => ucfirst($papel),
         };
     }
+
+    /** A menção geral ao papel, no meio de uma frase ("produtor", sem gênero; PR1 e PR2, 11/12/2026). */
+    public static function mencaoGeral(string $papel): string
+    {
+        return mb_strtolower(self::papel($papel, null));
+    }
+
+    /** "o único produtor" ou "a única produtora", pelo gênero de quem lê (PR2, 11/12/2026); sem gênero, o masculino. */
+    public static function unico(string $papel, ?string $genero): string
+    {
+        return $genero === self::FEMININO
+            ? 'a única '.mb_strtolower(self::papel($papel, self::FEMININO))
+            : 'o único '.self::mencaoGeral($papel);
+    }
 }

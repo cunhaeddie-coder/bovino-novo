@@ -57,6 +57,15 @@ class CompraService
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
+        return $this->registrarSemAcesso($usuarioId, $fazendaId, $fornecedorId, $valoresPorAnimal, $dataCompra, $chaveIdempotencia, $parcelas);
+    }
+
+    /**
+     * A compra sem a conferência do `Acesso`, só para a conclusão da negociação (P12 = a, DA21): quem confirmou o lado do comprador
+     * fica como autor mesmo que já tenha saído da equipe. Nenhum outro serviço chama este método.
+     */
+    public function registrarSemAcesso(int $usuarioId, int $fazendaId, int $fornecedorId, array $valoresPorAnimal, string $dataCompra, string $chaveIdempotencia, ?array $parcelas = null): array
+    {
         // Gate de Decisão de Domínio (27/08/2026) — chave_idempotencia vazia
         // recusada, mesma correção simétrica em VendaService. Não é sobre
         // formato: é que uma string vazia nunca foi gerada de propósito por

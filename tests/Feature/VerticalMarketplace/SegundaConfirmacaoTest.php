@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\VerticalMarketplace;
 
+use App\Exceptions\FazendaNaoEncontrada;
 use App\Models\Animal;
 use App\Models\Anuncio;
 use App\Models\Compra;
@@ -17,6 +18,7 @@ use App\Services\NegociacaoService;
 use App\Services\VendaService;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 /**
@@ -234,28 +236,122 @@ class SegundaConfirmacaoTest extends TestCase
         $this->assertSame(1, Compra::count());
     }
 
-    public function test_usuario_que_perdeu_a_relacao_entre_as_confirmacoes_nao_grava_nada(): void
+    // --- P12 = (a), 11/12/2026: a confirmação é da fazenda, e quem a fez fica como autor mesmo depois de sair da equipe.
+
+    private function gerente(string $nome, int $fazenda): int
     {
-        $negociacao = $this->aceita();
+        $usuario = Usuario::create(['nome' => $nome])->id;
+        Papel::create(['usuario_id' => $usuario, 'fazenda_id' => $fazenda, 'papel' => 'gerente']);
+
+        return $usuario;
+    }
+
+    /** O papel encerrado direto no banco, como no item 4 (a T51 ainda não existe). */
+    private function encerrarPapel(int $usuario, int $fazenda, string $motivo): void
+    {
+        Papel::where('usuario_id', $usuario)->where('fazenda_id', $fazenda)->firstOrFail()
+            ->forceFill(['ativo' => null, 'encerrado_em' => now(), 'motivo_encerramento' => $motivo])->save();
+    }
+
+    public function test_o_gerente_do_vendedor_tirado_depois_de_confirmar_nao_impede_a_conclusao_e_continua_como_autor(): void
+    {
+        $rui = $this->gerente('Rui Gerente', $this->vendedora);
+        $negociacao = $this->aceita('neg-p12-a', 52480.00);
         $servico = app(NegociacaoService::class);
-        $servico->confirmarComprador($this->maria, $negociacao->id);
 
-        // A Maria sai da fazenda compradora antes da 2ª confirmação (do João).
-        Papel::where('usuario_id', $this->maria)->delete();
+        $servico->confirmarVendedor($rui, $negociacao->id);
+        $this->encerrarPapel($rui, $this->vendedora, 'tirado');
 
-        try {
-            $servico->confirmarVendedor($this->joao, $negociacao->id);
-            $this->fail('devia recusar: quem confirmou o lado comprador já não tem relação com a fazenda');
-        } catch (DomainException) {
-            // esperado
+        $r = $servico->confirmarComprador($this->maria, $negociacao->id);
+
+        $this->assertArrayNotHasKey('cancelada', $r);
+        $fresca = $negociacao->fresh();
+        $this->assertSame('concluida', $fresca->status);
+        $this->assertSame($rui, (int) $fresca->confirmado_vendedor_por);
+        $this->assertEqualsWithDelta(52480.00, (float) $r['venda']->valor_bruto, 0.001);
+        $this->assertEqualsWithDelta(52480.00, (float) $r['compra']->valor_total, 0.001);
+
+        $this->assertSame($rui, (int) EventoDominio::where('tipo', 'venda_concluida')->where('fazenda_id', $this->vendedora)->sole()->usuario_id);
+        $this->assertSame($this->maria, (int) EventoDominio::where('tipo', 'compra_concluida')->where('fazenda_id', $this->compradora)->sole()->usuario_id);
+        $this->assertSame($this->maria, (int) EventoDominio::where('tipo', 'negociacao_concluida')->sole()->usuario_id);
+
+        // A venda mostra o nome de quem confirmou, mesmo tirado da equipe; a compra, o de quem a fez.
+        Sanctum::actingAs(Usuario::findOrFail($this->joao), ['*']);
+        $this->getJson("/api/vendas/{$r['venda']->id}?fazenda_id={$this->vendedora}")->assertOk()->assertJsonPath('registrado_por', 'Rui Gerente');
+        Sanctum::actingAs(Usuario::findOrFail($this->maria), ['*']);
+        $this->getJson("/api/compras/{$r['compra']->id}?fazenda_id={$this->compradora}")->assertOk()->assertJsonPath('registrado_por', 'Maria');
+    }
+
+    public function test_o_gerente_do_comprador_que_saiu_depois_de_confirmar_nao_impede_a_conclusao_e_continua_como_autor(): void
+    {
+        $lia = $this->gerente('Lia Gerente', $this->compradora);
+        $negociacao = $this->aceita('neg-p12-b', 47315.00);
+        $servico = app(NegociacaoService::class);
+
+        $servico->confirmarComprador($lia, $negociacao->id);
+        $this->encerrarPapel($lia, $this->compradora, 'saiu');
+
+        $r = $servico->confirmarVendedor($this->joao, $negociacao->id);
+
+        $fresca = $negociacao->fresh();
+        $this->assertSame('concluida', $fresca->status);
+        $this->assertSame($lia, (int) $fresca->confirmado_comprador_por);
+        $this->assertEqualsWithDelta(47315.00, (float) $r['compra']->valor_total, 0.001);
+
+        $this->assertSame($lia, (int) EventoDominio::where('tipo', 'compra_concluida')->where('fazenda_id', $this->compradora)->sole()->usuario_id);
+        $this->assertSame($this->joao, (int) EventoDominio::where('tipo', 'venda_concluida')->where('fazenda_id', $this->vendedora)->sole()->usuario_id);
+        $this->assertSame('vendido', $this->animal1->fresh()->status);
+        $this->assertSame(2, Animal::where('fazenda_id', $this->compradora)->where('status', 'ativo')->count());
+    }
+
+    public function test_quem_saiu_ou_foi_tirado_nao_confirma_nem_cancela_mais_nada(): void
+    {
+        $rui = $this->gerente('Rui Gerente', $this->vendedora);
+        $lia = $this->gerente('Lia Gerente', $this->compradora);
+        $negociacao = $this->aceita('neg-p12-c', 41890.00);
+        $this->encerrarPapel($rui, $this->vendedora, 'tirado');
+        $this->encerrarPapel($lia, $this->compradora, 'saiu');
+        $antes = [Negociacao::count(), EventoDominio::count(), Venda::count(), Compra::count()];
+
+        $servico = app(NegociacaoService::class);
+        foreach ([
+            'confirmar (vendedor)' => fn () => $servico->confirmarVendedor($rui, $negociacao->id),
+            'confirmar (comprador)' => fn () => $servico->confirmarComprador($lia, $negociacao->id),
+            'cancelar (vendedor)' => fn () => $servico->cancelar($rui, $negociacao->id),
+            'cancelar (comprador)' => fn () => $servico->cancelar($lia, $negociacao->id),
+        ] as $passo => $acao) {
+            try {
+                $acao();
+                $this->fail("{$passo}: devia recusar quem já não está na equipe");
+            } catch (FazendaNaoEncontrada) {
+                // a recusa uniforme
+            }
         }
 
         $fresca = $negociacao->fresh();
         $this->assertSame('aceita', $fresca->status);
-        $this->assertNull($fresca->confirmado_vendedor_em, 'a_confirmacao_do_vendedor_nao_ficou');
+        $this->assertNull($fresca->confirmado_vendedor_em);
+        $this->assertNull($fresca->confirmado_comprador_em);
+        $this->assertSame($antes, [Negociacao::count(), EventoDominio::count(), Venda::count(), Compra::count()]);
+    }
+
+    public function test_o_produtor_do_lado_que_perdeu_quem_confirmou_ainda_cancela_antes_da_segunda_confirmacao(): void
+    {
+        $rui = $this->gerente('Rui Gerente', $this->vendedora);
+        $negociacao = $this->aceita('neg-p12-d', 36725.00);
+        $servico = app(NegociacaoService::class);
+        $servico->confirmarVendedor($rui, $negociacao->id);
+        $this->encerrarPapel($rui, $this->vendedora, 'tirado');
+
+        $r = $servico->cancelar($this->joao, $negociacao->id);
+
+        $this->assertFalse($r['reenvio_detectado']);
+        $fresca = $negociacao->fresh();
+        $this->assertSame('cancelada', $fresca->status);
+        $this->assertSame($this->vendedora, (int) $fresca->cancelada_por_fazenda_id);
         $this->assertSame(0, Venda::count());
         $this->assertSame(0, Compra::count());
-        $this->assertSame('ativo', $this->animal1->fresh()->status);
+        $this->assertSame($this->joao, (int) EventoDominio::where('tipo', 'negociacao_cancelada')->sole()->usuario_id);
     }
 
     public function test_aceitar_recusa_anuncio_indisponivel(): void

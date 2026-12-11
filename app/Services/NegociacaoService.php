@@ -297,7 +297,8 @@ class NegociacaoService
         }
 
         $preco = (float) $negociacao->preco_proposto;
-        $venda = app(VendaService::class)->registrar(
+        // P12 = a (DA21): a confirmação é da fazenda; quem confirmou cada lado é o autor, mesmo que já tenha saído da equipe.
+        $venda = app(VendaService::class)->registrarSemAcesso(
             $negociacao->confirmado_vendedor_por,
             $anuncio->fazenda_id,
             $animalIds,
@@ -306,7 +307,7 @@ class NegociacaoService
             $negociacao->chave_idempotencia.':venda'
         )['venda'];
 
-        $compra = app(CompraService::class)->registrar(
+        $compra = app(CompraService::class)->registrarSemAcesso(
             $negociacao->confirmado_comprador_por,
             $negociacao->fazenda_compradora_id,
             $fornecedor->id,

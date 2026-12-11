@@ -31,6 +31,10 @@ use Tests\TestCase;
  * a guarda de que toda chave `*_id` do pedido está declarada em `ids_no_corpo` (ou em `PUBLICOS_NO_CORPO`).
  * Uma recusa de validação não conta: esconderia a falta da conferência.
  *
+ * Uma linha com `'fazenda' => 'caminho'` tem o `{fazenda}` no caminho e nenhum `fazenda_id` no pedido: o teste põe no `{fazenda}` a fazenda de cada
+ * passo, e os outros `{x}` seguem pelo `tipo`. `'fazenda_do_registro' => '<tipo>'` troca a fazenda da dona por uma nova, feita por esse tipo, nas
+ * linhas que mudam a própria fazenda (editar, apagar e sair; `Rotas/Equipe.php`).
+ *
  * Rota nova sem linha faz o teste falhar (`test_toda_rota_com_login_tem_linha_ou_motivo`), e linha de 'corpo' sem 'tipo'
  * que não diga 'registro_no_corpo' (true ou false) também, e a linha sem o 'acesso' (operar ou dono). As linhas ficam em
  * `Rotas/*.php`, um arquivo por grupo (formato em `Rotas/Leituras.php`). Linha `pendente` (só o código do achado
@@ -40,7 +44,7 @@ class TodasAsRotasTest extends TestCase
 {
     use MontaElenco, RefreshDatabase;
 
-    private const ARQUIVOS = ['Leituras', 'Dinheiro', 'Rebanho', 'Campo', 'Negocios'];
+    private const ARQUIVOS = ['Leituras', 'Dinheiro', 'Rebanho', 'Campo', 'Negocios', 'Equipe'];
 
     /** Com login, mas sem fazenda no pedido: cada uma com o motivo de ficar fora da tabela de acesso. */
     private const FORA_DA_TABELA = [
@@ -57,6 +61,7 @@ class TodasAsRotasTest extends TestCase
         'POST api/termos/aceitar' => 'conta: grava o aceite dos termos da própria conta; a versão é a atual ou recusa (TermosTest). O teste chama com o token, sem a origem do site, e o porteiro não o alcança',
         'POST api/conta/pedido-exclusao' => 'conta: grava o pedido de exclusão da própria conta; um `usuario_id` no corpo é ignorado (PedidoExclusaoTest)',
         'POST api/fazendas' => 'cria a fazenda de quem pede: não recebe fazenda; o documento de outra conta é recusado no `TitularNoCadastroTest` (DA10)',
+        'POST api/convites/aceitar' => 'o token do convite, só para o e-mail da própria conta (`AceitarConviteTest`)',
         'GET api/animais/racas' => 'catálogo de raças, igual para todos: não tem dado de fazenda',
         'GET api/motoristas' => 'catálogo de motoristas aprovados da plataforma: não tem dado de fazenda',
     ];
@@ -74,6 +79,8 @@ class TodasAsRotasTest extends TestCase
         'POST api/auth/reenviar-confirmacao' => 'pede de novo o link de confirmação sem login (DA7): a resposta é a mesma com ou sem conta',
         'POST api/auth/esqueci-senha' => 'pede o link de senha nova sem login (DA7): a resposta é a mesma com ou sem conta',
         'POST api/auth/redefinir-senha' => 'cria a senha nova pelo link de uma hora (DA7): quem perdeu a senha não tem sessão; não abre sessão',
+        'POST api/convites/consultar' => 'consulta o convite pelo token do e-mail (DA14): quem recebeu o link não tem conta nem sessão; o convite que não vale responde sempre igual (`AceitarConviteTest`)',
+        'POST api/convites/aceitar-criando-conta' => 'cria a conta do e-mail do convite pelo token (DA14): quem recebeu o link não tem conta; só do endereço do site, e abre a sessão (`AceitarConviteTest`)',
         'GET storage/{path}' => 'arquivos públicos do disco local',
         'PUT storage/{path}' => 'envio assinado para o disco local',
     ];
@@ -99,6 +106,9 @@ class TodasAsRotasTest extends TestCase
         'motorista_id' => 'o motorista é aprovado pela plataforma e igual para todas as fazendas',
         'fazenda_compradora_id' => 'é a fazenda do pedido: passa pelo `Acesso` como o `fazenda_id`',
     ];
+
+    /** O lugar do `{fazenda}` no caminho das linhas de 'caminho' até o passo dizer qual fazenda vai. */
+    private const MARCA_DA_FAZENDA = '@@fazenda@@';
 
     private const EMAIL_DONA = 'dona@elenco-rotas.test';
 
@@ -230,8 +240,9 @@ class TodasAsRotasTest extends TestCase
             $conferidas + count($pendentes) + count($dados['a_preencher']) + count(self::FORA_DA_TABELA),
             'conferidas + pendentes + a preencher + fora da tabela devem somar as rotas com login',
         );
-        // Sinal positivo do gerente: cada linha conferida ou passou com ele (operar) ou o recusou (dono). A de `dono` pode ser zero até a T52.
+        // Sinal positivo do gerente: cada linha conferida ou passou com ele (operar) ou o recusou (dono); as duas têm de existir.
         $this->assertGreaterThan(0, $this->gerentePassou, 'o gerente não passou em nenhuma linha de operar');
+        $this->assertGreaterThan(0, $this->gerenteRecusado, 'o gerente não foi recusado em nenhuma linha de dono');
         $this->assertSame($conferidas, $this->gerentePassou + $this->gerenteRecusado, 'as linhas em que o gerente passou e as em que foi recusado devem somar as conferidas');
         $this->assertSame(
             count(array_filter($dados['linhas'], fn (array $l) => $l['pendente'] === null && $l['acesso'] === 'dono')),
@@ -271,13 +282,15 @@ class TodasAsRotasTest extends TestCase
         $nome = $linha['metodo'].' '.$linha['caminho'].' ('.$linha['arquivo'].')';
         $tipos = (array) ($linha['tipo'] ?? []);
         $ids = array_map(fn (string $tipo) => $c->registro($tipo), $tipos);
-        $uri = '/'.$this->preencher($linha['caminho'], $ids);
+        $uri = '/'.$this->preencher(str_replace('{fazenda}', self::MARCA_DA_FAZENDA, $linha['caminho']), $ids);
         $pedido = ($linha['pedido'])($c);
         $this->conferirIdsDeclarados($nome, $linha, $pedido);
+        // A fazenda da linha: a da dona, ou a nova que o tipo de `fazenda_do_registro` cria (editar, apagar e sair).
+        $fazendaDaLinha = isset($linha['fazenda_do_registro']) ? $c->registro($linha['fazenda_do_registro']) : $c->fazendaDaDona;
 
         // 1) outra fazenda, com a fazenda da dona: a recusa igual, sem número
         $this->quem = self::EMAIL_FORASTEIRO;
-        $efeitos = Efeitos::de(fn () => $this->enviar($linha, $uri, $pedido, $c->fazendaDaDona));
+        $efeitos = Efeitos::de(fn () => $this->enviar($linha, $uri, $pedido, $fazendaDaLinha));
         $this->assertRecusaIgual($efeitos->retorno, "{$nome}: a pessoa de outra fazenda, com a fazenda da dona");
         $efeitos->nadaNovo("{$nome}: recusa de acesso");
 
@@ -291,7 +304,7 @@ class TodasAsRotasTest extends TestCase
         if ($linha['acesso'] === 'dono') {
             // O gerente da fazenda da dona, numa ação de dono, recebe a mesma recusa e nada muda (DA12); depois a dona passa.
             $this->quem = self::EMAIL_GERENTE;
-            $efeitos = Efeitos::de(fn () => $this->enviar($linha, $uri, $pedido, $c->fazendaDaDona));
+            $efeitos = Efeitos::de(fn () => $this->enviar($linha, $uri, $pedido, $fazendaDaLinha));
             $this->assertRecusaIgual($efeitos->retorno, "{$nome}: o gerente numa ação de dono");
             $efeitos->nadaNovo("{$nome}: o gerente numa ação de dono");
             $this->gerenteRecusado++;
@@ -304,7 +317,7 @@ class TodasAsRotasTest extends TestCase
         }
 
         // 3) quem pode, com o mesmo pedido, passa: prova que as recusas de cima foram de acesso, não de validação.
-        $resposta = $this->enviar($linha, $uri, $pedido, $c->fazendaDaDona);
+        $resposta = $this->enviar($linha, $uri, $pedido, $fazendaDaLinha);
         $this->assertTrue($resposta->isSuccessful(), "{$nome}: ".($linha['acesso'] === 'dono' ? 'a dona' : 'o gerente')." deveria passar com o mesmo pedido, veio {$resposta->getStatusCode()}: ".$resposta->getContent());
     }
 
@@ -346,12 +359,14 @@ class TodasAsRotasTest extends TestCase
     /** @param array<string,mixed> $linha @param array<string,mixed> $pedido */
     private function enviar(array $linha, string $uri, array $pedido, int $fazendaId): TestResponse
     {
-        $dados = ['fazenda_id' => $fazendaId] + $pedido;
+        $caminho = $linha['fazenda'] === 'caminho';
+        $uri = str_replace(self::MARCA_DA_FAZENDA, (string) $fazendaId, $uri);
+        $dados = $caminho ? $pedido : ['fazenda_id' => $fazendaId] + $pedido;
         app('session.store')->flush();
         app('auth')->forgetGuards();
         $this->withToken($this->tokens[$this->quem]);
-        if ($linha['fazenda'] === 'query') {
-            return $this->json($linha['metodo'], $uri.'?'.http_build_query($dados));
+        if ($linha['fazenda'] === 'query' || ($caminho && $linha['metodo'] === 'GET')) {
+            return $this->json($linha['metodo'], $dados === [] ? $uri : $uri.'?'.http_build_query($dados));
         }
 
         return $this->json($linha['metodo'], $uri, $dados);
