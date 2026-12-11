@@ -7,10 +7,42 @@ use App\Services\FazendaService;
 use DomainException;
 use Illuminate\Http\Request;
 
-/** Criar a fazenda (DA10, item 3). Controller fino: valida a entrada e delega ao FazendaService. */
+/** Criar (DA10, item 3), editar e apagar a fazenda (DA14 e DA15, item 5). Controller fino: valida a entrada e delega ao FazendaService. */
 class FazendaController extends Controller
 {
     public function __construct(private readonly FazendaService $fazendas) {}
+
+    public function update(Request $request, int $fazenda)
+    {
+        $dados = $request->validate([
+            'nome' => ['required', 'string', 'min:2', 'max:80'],
+            'estado' => ['required', 'string'],
+            'fuso' => ['nullable', 'string'],
+        ], [
+            'nome.*' => 'Informe um nome de 2 a 80 letras.',
+            'estado.*' => 'Escolha o estado.',
+            'fuso.*' => 'Escolha o horário da fazenda.',
+        ]);
+
+        $resultado = $this->fazendas->editar(
+            $request->user()->id, $fazenda, trim($dados['nome']), strtoupper(trim($dados['estado'])), $dados['fuso'] ?? null
+        );
+        $editada = $resultado['fazenda'];
+
+        return response()->json([
+            'fazenda' => ['id' => $editada->id, 'nome' => $editada->nome, 'estado' => $editada->estado, 'fuso' => $editada->fuso],
+            'horario_mudou' => $resultado['horario_mudou'],
+        ]);
+    }
+
+    public function apagar(Request $request, int $fazenda)
+    {
+        $nome = $request->input('nome_confirmacao');
+
+        $this->fazendas->apagar($request->user()->id, $fazenda, is_string($nome) ? $nome : '');
+
+        return response()->json(['sucesso' => true]);
+    }
 
     public function store(Request $request)
     {

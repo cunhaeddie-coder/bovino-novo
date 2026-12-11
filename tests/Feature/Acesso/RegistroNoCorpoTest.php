@@ -28,8 +28,6 @@ class RegistroNoCorpoTest extends TestCase
 {
     use MontaElenco, RefreshDatabase;
 
-    private const ARQUIVOS = ['Leituras', 'Dinheiro', 'Rebanho', 'Campo', 'Negocios'];
-
     private const ID_QUE_NAO_EXISTE = 987654321;
 
     private const MARCA = '#ID#';
@@ -45,7 +43,7 @@ class RegistroNoCorpoTest extends TestCase
     {
         $linhas = [];
         $registros = [];
-        foreach (self::ARQUIVOS as $arquivo) {
+        foreach (TodasAsRotasTest::ARQUIVOS as $arquivo) {
             $grupo = require __DIR__."/Rotas/{$arquivo}.php";
             $registros += $grupo['registros'];
             foreach ($grupo['linhas'] as $linha) {

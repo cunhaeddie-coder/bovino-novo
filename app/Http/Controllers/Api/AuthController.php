@@ -2,8 +2,8 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Api\Concerns\AbreSessaoDoSite;
 use App\Http\Controllers\Controller;
-use App\Http\Middleware\SessaoComPrazoAbsoluto;
 use App\Services\Acesso;
 use App\Services\AuthService;
 use App\Services\TermosService;
@@ -16,6 +16,8 @@ use Illuminate\Support\Facades\Auth;
  */
 class AuthController extends Controller
 {
+    use AbreSessaoDoSite;
+
     public function __construct(private readonly AuthService $auth, private readonly TermosService $termos) {}
 
     public function login(Request $request)
@@ -29,13 +31,11 @@ class AuthController extends Controller
 
         // DA11 (A12): sem token. A chave de acesso é o cookie de sessão
         // httpOnly; só o endereço do site (SANCTUM_STATEFUL_DOMAINS) tem sessão.
-        if (! $request->hasSession()) {
-            return response()->json(['mensagem' => 'Origem não autorizada para abrir sessão.'], 403);
+        if ($recusa = $this->recusaDeOrigem($request)) {
+            return $recusa;
         }
 
-        Auth::guard('web')->login($usuario);
-        $request->session()->regenerate();
-        $request->session()->put(SessaoComPrazoAbsoluto::CHAVE, now()->timestamp);
+        $this->abrirSessao($request, $usuario);
 
         return response()->json(['usuario' => $usuario->carregarPapeisAtivos()]);
     }

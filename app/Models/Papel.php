@@ -23,7 +23,7 @@ class Papel extends Model
 
     protected $table = 'papeis';
 
-    protected $fillable = ['usuario_id', 'fazenda_id', 'papel', 'concedido_por_id', 'encerrado_em', 'encerrado_por_id', 'motivo_encerramento', 'ativo'];
+    protected $fillable = ['usuario_id', 'fazenda_id', 'papel', 'concedido_por_id', 'encerrado_em', 'encerrado_por_id', 'motivo_encerramento', 'ativo', 'convite_id'];
 
     protected $casts = [
         'encerrado_em' => 'datetime',
@@ -69,5 +69,11 @@ class Papel extends Model
     public function fazenda(): BelongsTo
     {
         return $this->belongsTo(Fazenda::class);
+    }
+
+    /** O convite que deu origem ao papel (nulo: o papel não veio de convite). */
+    public function convite(): BelongsTo
+    {
+        return $this->belongsTo(Convite::class);
     }
 }

@@ -76,6 +76,14 @@ final class HorarioDaFazenda
         return self::POR_ESTADO[$estado] ?? throw new DomainException('Escolha o estado.');
     }
 
+    /** Os dois horários marcam a mesma hora agora (MS e MT: nomes diferentes, mesma hora). Compara a hora, não o nome. */
+    public static function mesmaHora(string $horario, string $outro): bool
+    {
+        $agora = Carbon::now();
+
+        return $agora->copy()->setTimezone($horario)->utcOffset() === $agora->copy()->setTimezone($outro)->utcOffset();
+    }
+
     /** Chamado pelo `saving` do modelo Fazenda: a última barreira (Princípio 4b). */
     public static function acertar(Fazenda $fazenda): void
     {

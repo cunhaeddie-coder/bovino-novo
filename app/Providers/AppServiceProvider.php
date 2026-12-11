@@ -48,9 +48,24 @@ class AppServiceProvider extends ServiceProvider
                 'mensagem' => 'Muitos cadastros em pouco tempo. Tente de novo mais tarde.',
             ], 429, $headers);
 
-            return [
+            // O aceitar criando a conta (DA5c) sem convite que vale conta só por endereço: não há e-mail para contar.
+            return array_filter([
                 Limit::perHour(5)->by('criar-conta-ip|'.$request->ip())->response($resposta),
-                Limit::perHour(3)->by('criar-conta-email|'.sha1($email))->response($resposta),
+                $email === '' ? null : Limit::perHour(3)->by('criar-conta-email|'.sha1($email))->response($resposta),
+            ]);
+        });
+
+        // DA5 (item 5): convidar e reenviar convite, na mesma contagem: 10 por hora por conta e 20 por dia por fazenda.
+        RateLimiter::for('convidar', function (Request $request) {
+            return [
+                Limit::perHour(10)->by('convidar-conta|'.$request->user()?->getAuthIdentifier())
+                    ->response(fn (Request $request, array $headers) => response()->json([
+                        'mensagem' => 'Muitos convites em pouco tempo. Tente de novo mais tarde.',
+                    ], 429, $headers)),
+                Limit::perDay(20)->by('convidar-fazenda|'.(int) $request->route('fazenda'))
+                    ->response(fn (Request $request, array $headers) => response()->json([
+                        'mensagem' => 'Esta fazenda já enviou muitos convites hoje. Tente amanhã.',
+                    ], 429, $headers)),
             ];
         });
 

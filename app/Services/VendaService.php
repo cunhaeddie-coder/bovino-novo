@@ -74,6 +74,16 @@ class VendaService
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
+        return $this->registrarSemAcesso($usuarioId, $fazendaId, $animalIds, $valorBruto, $dataVenda, $chaveIdempotencia, $parcelas);
+    }
+
+    /**
+     * A venda sem a conferência do `Acesso`, só para a conclusão da negociação (P12 = a, DA21): a confirmação é da fazenda, e quem
+     * confirmou o lado fica como autor mesmo que já tenha saído da equipe. O `Acesso` de quem faz a segunda confirmação fica no
+     * `NegociacaoService::confirmar`. Nenhum outro serviço chama este método.
+     */
+    public function registrarSemAcesso(int $usuarioId, int $fazendaId, array $animalIds, float $valorBruto, string $dataVenda, string $chaveIdempotencia, ?array $parcelas = null): array
+    {
         // Gate de Decisão de Domínio do Vertical Compra (27/08/2026) —
         // correção simétrica: a mesma lacuna (chave vazia aceita
         // silenciosamente) existia aqui também, nunca testada.

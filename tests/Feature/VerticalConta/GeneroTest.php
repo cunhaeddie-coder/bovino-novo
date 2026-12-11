@@ -153,6 +153,17 @@ class GeneroTest extends TestCase
         }
     }
 
+    public function test_a_mencao_geral_e_o_unico_do_papel_seguem_o_genero(): void
+    {
+        $this->assertSame('produtor', Genero::mencaoGeral('dono'));
+        $this->assertSame('gerente', Genero::mencaoGeral('gerente'));
+
+        $this->assertSame('o único produtor', Genero::unico('dono', 'masculino'));
+        $this->assertSame('a única produtora', Genero::unico('dono', 'feminino'));
+        $this->assertSame('o único produtor', Genero::unico('dono', null), 'sem gênero, o masculino');
+        $this->assertSame('o único gerente', Genero::unico('gerente', 'masculino'));
+    }
+
     public function test_o_nome_do_papel_e_o_rotulo(): void
     {
         $this->assertSame('Produtor', Genero::papel('dono', 'masculino'));

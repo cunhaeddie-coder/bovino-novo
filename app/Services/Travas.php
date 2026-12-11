@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Anuncio;
+use App\Models\Convite;
 use App\Models\Fazenda;
 use App\Models\Fornecedor;
 use App\Models\Lote;
@@ -124,6 +125,22 @@ class Travas
             ->get()
             ->reject(fn (Negociacao $negociacao) => (int) $negociacao->id === $exceto)
             ->values();
+    }
+
+    /**
+     * A fazenda, só pela chave, exclusiva: a primeira consulta de toda ação de equipe ou de dados da fazenda (DA14).
+     * Quem registra algo na fazenda pega a compartilhada (a chave estrangeira, DA13) e fica na fila atrás desta.
+     * Depois dela só se trava papel e convite; nenhuma gravação trava os dois.
+     */
+    public function fazendaExclusiva(int $id): ?Fazenda
+    {
+        return Fazenda::where('id', $id)->lockForUpdate()->first();
+    }
+
+    /** O convite, só pela chave (exclusiva), depois da fazenda: a ordem é fazenda, papéis, convites (DA14). */
+    public function convite(int $id): ?Convite
+    {
+        return Convite::where('id', $id)->lockForUpdate()->first();
     }
 
     /** O fornecedor, só pela chave (compartilhada, DA3). */

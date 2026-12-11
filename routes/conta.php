@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CadastroController;
+use App\Http\Controllers\Api\ConviteController;
 use App\Http\Controllers\Api\MinhaContaController;
 use App\Http\Controllers\Api\RecuperacaoController;
 use App\Http\Controllers\Api\TermosController;
@@ -28,9 +29,17 @@ Route::post('/auth/reenviar-confirmacao', [RecuperacaoController::class, 'reenvi
 Route::post('/auth/esqueci-senha', [RecuperacaoController::class, 'esqueciSenha'])->middleware('throttle:esqueci-senha');
 Route::post('/auth/redefinir-senha', [RecuperacaoController::class, 'redefinirSenha'])->middleware('throttle:usar-link');
 
+// DA14 (item 5): o convite sem login. O `aceitar-criando-conta` só vale do endereço do site, como o login, e conta também no
+// `criar-conta` (no controller, só com os campos completos, DA5c).
+Route::post('/convites/consultar', [ConviteController::class, 'consultar'])->middleware('throttle:usar-link');
+Route::post('/convites/aceitar-criando-conta', [ConviteController::class, 'aceitarCriandoConta'])->middleware('throttle:usar-link');
+
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/auth/logout', [AuthController::class, 'logout']);
     Route::get('/auth/eu', [AuthController::class, 'eu']);
+
+    // DA14 (item 5): aceitar o convite com a conta logada (o e-mail da conta é o do convite).
+    Route::post('/convites/aceitar', [ConviteController::class, 'aceitar'])->middleware('throttle:usar-link');
 
     // DA8 (item 3): aceitar a versão dos termos. Livre do porteiro dos termos, como todo este grupo.
     Route::post('/termos/aceitar', [TermosController::class, 'aceitar']);

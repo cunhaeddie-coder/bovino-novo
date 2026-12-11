@@ -9,6 +9,18 @@ namespace App\Support;
  */
 class DocumentoBrasileiro
 {
+    /** O documento como se lê: 529.982.247-25 (CPF) ou 11.222.333/0001-81 (CNPJ). Outro tamanho volta como veio. */
+    public static function formatar(string $documento): string
+    {
+        $digitos = preg_replace('/\D/', '', $documento) ?? '';
+
+        return match (strlen($digitos)) {
+            11 => preg_replace('/^(\d{3})(\d{3})(\d{3})(\d{2})$/', '$1.$2.$3-$4', $digitos),
+            14 => preg_replace('/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/', '$1.$2.$3/$4-$5', $digitos),
+            default => $documento,
+        };
+    }
+
     public static function cpfValido(string $cpf): bool
     {
         if (strlen($cpf) !== 11 || ! ctype_digit($cpf) || preg_match('/^(\d)\1{10}$/', $cpf) === 1) {

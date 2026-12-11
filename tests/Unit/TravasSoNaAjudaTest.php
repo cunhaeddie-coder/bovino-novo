@@ -5,7 +5,7 @@ namespace Tests\Unit;
 use PHPUnit\Framework\TestCase;
 
 /**
- * DAp15 (PG16a), regra 1: toda trava de linha da Pastagem e da negociação (DA23) mora na ajuda
+ * DAp15 (PG16a), regra 1: toda trava de linha da Pastagem, da negociação (DA23) e da equipe e do convite (DA14) mora na ajuda
  * `App\Services\Travas`. Nenhum outro arquivo da Pastagem, do lote ou do piquete
  * chama `lockForUpdate(`: a forma e a ordem das travas ficam num lugar só.
  */
@@ -16,7 +16,7 @@ class TravasSoNaAjudaTest extends TestCase
         $raiz = dirname(__DIR__, 2).'/app/Services';
         $arquivos = array_merge(
             glob($raiz.'/Pastagem/*.php') ?: [],
-            [$raiz.'/PiqueteService.php', $raiz.'/LoteService.php', $raiz.'/NegociacaoService.php'],
+            [$raiz.'/PiqueteService.php', $raiz.'/LoteService.php', $raiz.'/NegociacaoService.php', $raiz.'/ConviteService.php', $raiz.'/EquipeService.php'],
         );
         $this->assertNotEmpty($arquivos);
 
