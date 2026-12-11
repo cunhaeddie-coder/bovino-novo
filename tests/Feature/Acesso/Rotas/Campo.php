@@ -41,7 +41,8 @@ $loteComAnimais = fn (string $nome, float $custo): Closure => function (Cenario 
     return $lote;
 };
 
-$linha = fn (string $metodo, string $caminho, string|array|null $tipo, Closure $pedido, ?bool $corpo = null): array => [
+$linha = fn (string $metodo, string $caminho, string|array|null $tipo, Closure $pedido, ?bool $corpo = null, array $ids = []): array => [
+    'ids_no_corpo' => $ids,
     'metodo' => $metodo,
     'caminho' => $caminho,
     'fazenda' => 'corpo',
@@ -51,9 +52,40 @@ $linha = fn (string $metodo, string $caminho, string|array|null $tipo, Closure $
     'acesso' => 'operar',
 ] + ($corpo === null ? [] : ['registro_no_corpo' => $corpo]);
 
-$acao = fn (string $metodo, string $caminho, string|array|null $tipo, array $extra = []): array => $linha(
-    $metodo, $caminho, $tipo, fn (Cenario $c): array => ['chave_idempotencia' => $c->chave('campo')] + $extra, corpo: false,
+$acao = fn (string $metodo, string $caminho, string|array|null $tipo, array $extra = [], array $ids = []): array => $linha(
+    $metodo, $caminho, $tipo, fn (Cenario $c): array => ['chave_idempotencia' => $c->chave('campo')] + $extra, corpo: false, ids: $ids,
 );
+
+// O pedido de um movimento (ou da prévia) com a seleção e o destino dados, todos da dona: cada pedido leva registros novos.
+$pedidoDeMovimento = fn (Cenario $c, array $selecao, int $destino): array => [
+    'data' => '2026-09-05', 'chave_idempotencia' => $c->chave('campo'), 'selecao' => $selecao, 'destinos' => [['piquete_id' => $destino]],
+];
+
+// Os pedidos que usam o que o pedido base não manda: os animais escolhidos um a um e o piquete de onde saem.
+$movimentoPorAnimais = fn (Cenario $c) => $pedidoDeMovimento($c, [
+    'tipo' => 'animais',
+    'animal_ids' => [Animal::create(['fazenda_id' => $c->fazendaDaDona, 'lote_id' => null, 'status' => 'ativo', 'custo_aquisicao' => 2610.00, 'categoria' => 'adulto', 'sexo' => 'macho'])->id],
+], $piquete('Piquete destino por animais '.$c->chave('p'))($c));
+
+$movimentoDeUmPiquete = function (Cenario $c) use ($piquete, $loteComAnimais, $pedidoDeMovimento): array {
+    $origem = $piquete('Piquete de origem '.$c->chave('p'))($c);
+    $lote = $loteComAnimais('Lote do piquete de origem '.$c->chave('l'), 2710.00)($c);
+    app(MovimentoPastagemService::class)->mover($c->donaId, $c->fazendaDaDona, [
+        'data' => '2026-09-01', 'chave_idempotencia' => $c->chave('campo-mov'),
+        'selecao' => ['tipo' => 'lote', 'lote_id' => $lote, 'de_piquete_id' => null, 'de_sem_piquete' => false],
+        'destinos' => [['piquete_id' => $origem]],
+    ]);
+
+    return $pedidoDeMovimento($c, ['tipo' => 'lote', 'lote_id' => $lote, 'de_piquete_id' => $origem, 'de_sem_piquete' => false], $piquete('Piquete destino de origem '.$c->chave('p'))($c));
+};
+
+// Os mesmos três campos do movimento e da prévia (a prévia só não grava).
+$idsDoMovimento = [
+    'selecao.lote_id' => 'campo_lote_mover',
+    'destinos.0.piquete_id' => 'campo_piquete_destino_mover',
+    'selecao.animal_ids.0' => ['tipo' => 'animal', 'pedido' => $movimentoPorAnimais],
+    'selecao.de_piquete_id' => ['tipo' => 'campo_piquete_destino_mover', 'pedido' => $movimentoDeUmPiquete],
+];
 
 return [
     'registros' => [
@@ -97,8 +129,17 @@ return [
         $acao('POST', 'api/configuracoes/tipos-pastagem/{tipo}/arquivar', 'campo_tipo_arquivar'),
         $acao('POST', 'api/configuracoes/tipos-pastagem/{tipo}/reativar', 'campo_tipo_reativar'),
         $acao('PUT', 'api/configuracoes/pastagem', null, ['unidade_area' => 'alqueire_paulista']),
-        $acao('POST', 'api/piquetes', null, ['nome' => 'Piquete criado pelo elenco', 'tamanho' => 12.5, 'dias_descanso' => 31]),
-        $acao('PUT', 'api/piquetes/{piquete}', 'campo_piquete_editar', ['nome' => 'Piquete editado', 'tamanho' => 7.25, 'dias_descanso' => 28]),
+        $acao('POST', 'api/piquetes', null, ['nome' => 'Piquete criado pelo elenco', 'tamanho' => 12.5, 'dias_descanso' => 31], [
+            // O tipo de pastagem é opcional: o pedido que o usa leva um tipo da dona.
+            'tipo_pastagem_id' => ['tipo' => 'campo_tipo_renomear', 'pedido' => fn (Cenario $c): array => [
+                'nome' => 'Piquete com tipo '.$c->chave('p'), 'dias_descanso' => 33, 'tipo_pastagem_id' => $c->registro('campo_tipo_renomear'), 'chave_idempotencia' => $c->chave('campo'),
+            ]],
+        ]),
+        $acao('PUT', 'api/piquetes/{piquete}', 'campo_piquete_editar', ['nome' => 'Piquete editado', 'tamanho' => 7.25, 'dias_descanso' => 28], [
+            'tipo_pastagem_id' => ['tipo' => 'campo_tipo_renomear', 'pedido' => fn (Cenario $c): array => [
+                'nome' => 'Piquete editado com tipo', 'dias_descanso' => 29, 'tipo_pastagem_id' => $c->registro('campo_tipo_renomear'), 'chave_idempotencia' => $c->chave('campo'),
+            ]],
+        ]),
         $acao('POST', 'api/piquetes/{piquete}/arquivar', 'campo_piquete_arquivar'),
         $acao('POST', 'api/piquetes/{piquete}/reativar', 'campo_piquete_reativar'),
         $acao('POST', 'api/piquetes/{piquete}/excluir', 'campo_piquete_excluir'),
@@ -106,17 +147,22 @@ return [
         // O piquete vai no corpo: o segundo passo (fazenda de quem pede, piquete da dona) também vale.
         $linha('POST', 'api/incendios', 'campo_piquete_incendio', fn (Cenario $c): array => [
             'piquete_id' => $c->registro('campo_piquete_incendio'), 'data_incendio' => '2026-08-20', 'chave_idempotencia' => $c->chave('campo'),
-        ]),
+        ], ids: ['piquete_id' => 'campo_piquete_incendio']),
         $linha('POST', 'api/insumos/{insumo}/unidade', 'campo_insumo_sem_unidade', fn (Cenario $c): array => ['unidade' => 'saco']),
         $linha('POST', 'api/pastagem/movimentos', 'campo_lote_mover', fn (Cenario $c): array => [
             'data' => '2026-09-03', 'chave_idempotencia' => $c->chave('campo'),
             'selecao' => ['tipo' => 'lote', 'lote_id' => $c->registro('campo_lote_mover'), 'de_piquete_id' => null, 'de_sem_piquete' => false],
             'destinos' => [['piquete_id' => $c->registro('campo_piquete_destino_mover')]],
-        ]),
+        ], ids: $idsDoMovimento),
         $linha('POST', 'api/pastagem/movimentos/previa', 'campo_lote_previa', fn (Cenario $c): array => [
             'data' => '2026-09-04', 'chave_idempotencia' => $c->chave('campo'),
             'selecao' => ['tipo' => 'lote', 'lote_id' => $c->registro('campo_lote_previa'), 'de_piquete_id' => null, 'de_sem_piquete' => false],
             'destinos' => [['piquete_id' => $c->registro('campo_piquete_destino_previa')]],
+        ], ids: [
+            'selecao.lote_id' => 'campo_lote_previa',
+            'destinos.0.piquete_id' => 'campo_piquete_destino_previa',
+            'selecao.animal_ids.0' => $idsDoMovimento['selecao.animal_ids.0'],
+            'selecao.de_piquete_id' => $idsDoMovimento['selecao.de_piquete_id'],
         ]),
         $acao('POST', 'api/pastagem/movimentos/{movimento}/desfazer', 'campo_movimento_desfazer'),
     ],

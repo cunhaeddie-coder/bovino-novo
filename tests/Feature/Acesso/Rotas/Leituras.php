@@ -21,13 +21,19 @@ use Tests\Feature\Acesso\Cenario;
  *   'pedido'   => fn (Cenario $c): array, SEM o fazenda_id: a consulta ou o corpo. Rota que grava leva pedido
  *                 válido e diferente de todas as outras (R3), com a chave de `$c->chave()`
  *   'acesso'   => 'operar' (dono e gerente passam) | 'dono' (só o dono; o gerente recebe a recusa igual). Obrigatório em toda linha
+ *   'ids_no_corpo' => (DA23) cada id de registro do corpo ou da consulta, que a `RegistroNoCorpoTest` troca pelo de outra fazenda e pelo que não
+ *                 existe. Chave: o caminho no pedido ('animal_ids.0', 'selecao.lote_id'); valor: o tipo do registro (de 'registros'),
+ *                 ou ['tipo' => ..., 'pedido' => fn (Cenario $c): array] quando o pedido base não manda o campo (o opcional): o 'pedido'
+ *                 é o pedido completo que o usa, válido, SEM o fazenda_id. Toda chave `*_id` ou `*_ids` do pedido base está aqui ou em
+ *                 `PUBLICOS_NO_CORPO` do `TodasAsRotasTest`; linha com 'registro_no_corpo' => true declara ao menos um.
  *   'pendente' => null, ou SÓ o código do achado de vazamento (DOP3). A linha pendente é pulada; a descrição
  *                 fica no arquivo privado, nunca aqui nem no registro público.
  *
  * 'registros': tipo => fn (Cenario $c): int, que cria o registro na fazenda da dona e devolve o id.
  */
 
-$linha = fn (string $caminho, ?string $tipo = null): array => [
+$linha = fn (string $caminho, ?string $tipo = null, array $ids = []): array => [
+    'ids_no_corpo' => $ids,
     'metodo' => 'GET',
     'caminho' => $caminho,
     'fazenda' => 'query',
@@ -67,7 +73,10 @@ return [
         )['piquete']['id'],
     ],
     'linhas' => [
-        $linha('api/animais'),
+        $linha('api/animais', null, [
+            'lote_id' => ['tipo' => 'lote', 'pedido' => fn (Cenario $c): array => ['lote_id' => $c->registro('lote')]],
+            'piquete_id' => ['tipo' => 'piquete', 'pedido' => fn (Cenario $c): array => ['piquete_id' => $c->registro('piquete')]],
+        ]),
         $linha('api/anuncios'),
         $linha('api/arrendamentos'),
         $linha('api/compras'),
@@ -90,7 +99,11 @@ return [
         $linha('api/pagos-e-recebidos'),
         $linha('api/painel'),
         $linha('api/pastagem/avisos'),
-        $linha('api/pastagem/movimentos'),
+        $linha('api/pastagem/movimentos', null, [
+            'piquete_id' => ['tipo' => 'piquete', 'pedido' => fn (Cenario $c): array => ['piquete_id' => $c->registro('piquete')]],
+            'lote_id' => ['tipo' => 'lote', 'pedido' => fn (Cenario $c): array => ['lote_id' => $c->registro('lote')]],
+            'animal_id' => ['tipo' => 'animal', 'pedido' => fn (Cenario $c): array => ['animal_id' => $c->registro('animal')]],
+        ]),
         $linha('api/patrimonio-inicial'),
         $linha('api/piquetes'),
         $linha('api/producoes-leiteiras'),

@@ -12,6 +12,9 @@ use PHPUnit\Framework\Assert;
  */
 final class Cenario
 {
+    /** Tipos de registro da plataforma (não de uma fazenda): o cenário espelhado usa os mesmos da dona. */
+    private const DA_PLATAFORMA = ['frete_motorista'];
+
     private int $chaves = 0;
 
     /** @var array<string,int> */
@@ -37,6 +40,22 @@ final class Cenario
         }
 
         return $this->registros[$tipo] ??= ($this->construtores[$tipo])($this);
+    }
+
+    /**
+     * O cenário espelhado (DA23): a pessoa de fora no papel de dona, na fazenda dela, com um registro de cada tipo que ela
+     * mesma cria. Os registros da plataforma (o motorista) são os mesmos nos dois cenários.
+     */
+    public function espelho(): self
+    {
+        $espelho = new self($this->forasteiroId, $this->fazendaDoForasteiro, $this->donaId, $this->fazendaDaDona, $this->gerenteId, $this->construtores);
+        foreach (self::DA_PLATAFORMA as $tipo) {
+            if (isset($this->construtores[$tipo])) {
+                $espelho->registros[$tipo] = $this->registro($tipo);
+            }
+        }
+
+        return $espelho;
     }
 
     /** Chave de idempotência nova, para cada pedido ser único. */
