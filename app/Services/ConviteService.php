@@ -80,7 +80,7 @@ class ConviteService
                 ], $usuarioId);
 
                 return [$convite, true];
-            });
+            }, 3);
         } catch (QueryException $erro) {
             // A UNIQUE (fazenda, chave): a mesma chave ao mesmo tempo devolve o convite que o outro pedido criou.
             if ($erro->getCode() === '23000' && ($existente = $this->porChave($fazendaId, $chave))) {
@@ -122,7 +122,7 @@ class ConviteService
             ], $usuarioId);
 
             return $convite;
-        });
+        }, 3);
 
         return ['email_enviado' => $this->enviarEmail($convite, $token), 'convite' => EquipeService::apresentarConvite($convite->fresh())];
     }
@@ -141,7 +141,7 @@ class ConviteService
             $this->registrarEvento('convite_cancelado', $fazendaId, "convite-{$convite->id}-cancelado", [
                 'tipo' => 'convite_cancelado', 'convite_id' => $convite->id, 'motivo' => 'cancelado_a_mao',
             ], $usuarioId);
-        });
+        }, 3);
     }
 
     /**
@@ -189,7 +189,7 @@ class ConviteService
             $this->conferirContaDoConvite($usuario, $convite);
 
             return $this->entrar($usuario, $convite, $fazenda);
-        });
+        }, 3);
     }
 
     /**
@@ -217,7 +217,7 @@ class ConviteService
                 $this->historico->registrar($conta, $conta, 'email_confirmado', ['email' => $conta->email]);
 
                 return ['usuario' => $conta] + $this->entrar($conta, $convite, $fazenda);
-            });
+            }, 3);
         } catch (QueryException $erro) {
             // A UNIQUE do e-mail: duas contas ao mesmo tempo, a segunda cai no caminho de "já tem conta".
             if ($erro->getCode() === '23000') {

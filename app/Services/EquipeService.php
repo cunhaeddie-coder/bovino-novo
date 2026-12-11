@@ -106,7 +106,7 @@ class EquipeService
             $this->registrarEvento('membro_tirado', $fazendaId, "papel-{$alvo->id}-tirado", [
                 'tipo' => 'membro_tirado', 'papel_id' => $alvo->id, 'usuario_id' => $alvo->usuario_id, 'papel' => $alvo->papel,
             ], $usuarioId);
-        });
+        }, 3);
     }
 
     /** Tornar produtor o gerente: o papel de gerente se encerra com `papel_alterado` e nasce o de dono. Ninguém muda o próprio. */
@@ -136,7 +136,7 @@ class EquipeService
                 'tipo' => 'papel_alterado', 'usuario_id' => $antigo->usuario_id, 'papel_id_antigo' => $antigo->id, 'papel_id_novo' => $novo->id,
                 'de' => 'gerente', 'para' => 'dono',
             ], $usuarioId);
-        });
+        }, 3);
     }
 
     /**
@@ -168,7 +168,7 @@ class EquipeService
             $this->registrarEvento('membro_saiu', $fazendaId, "papel-{$meu->id}-saiu", [
                 'tipo' => 'membro_saiu', 'papel_id' => $meu->id, 'usuario_id' => $usuarioId, 'papel' => $meu->papel,
             ], $usuarioId);
-        });
+        }, 3);
     }
 
     /** A primeira consulta da transação: a fazenda, exclusiva. Depois dela, o `Acesso` de novo (DA14). */

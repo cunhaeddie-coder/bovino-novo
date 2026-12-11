@@ -95,7 +95,7 @@ class NegociacaoService
                 ]);
 
                 return ['reenvio_detectado' => false, 'negociacao' => $negociacao];
-            });
+            }, 3);
         } catch (QueryException $e) {
             if ($this->violacaoDeUnicidade($e)) {
                 return ['reenvio_detectado' => true, 'negociacao' => Negociacao::where('fazenda_compradora_id', $fazendaCompradoraId)->where('chave_idempotencia', $chaveIdempotencia)->firstOrFail()];

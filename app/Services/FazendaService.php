@@ -177,7 +177,7 @@ class FazendaService
             }
 
             return ['fazenda' => $fazenda->fresh(), 'horario_mudou' => $horarioMudou];
-        });
+        }, 3);
     }
 
     /**
@@ -221,7 +221,7 @@ class FazendaService
             }
 
             $fazenda->forceFill(['apagada_em' => $agora, 'apagada_por_id' => $usuarioId, 'titular_id' => null, 'ativo' => false])->save();
-        });
+        }, 3);
     }
 
     /**
