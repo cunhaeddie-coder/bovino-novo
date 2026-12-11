@@ -280,7 +280,7 @@ class EquipeTest extends TestCase
 
         $jaDono = Efeitos::de(fn () => $this->como($this->ana)->acao("/equipe/{$papelDeCarla->id}/tornar-dono"));
         $jaDono->nadaNovo('tornar dono quem já é');
-        $jaDono->retorno->assertStatus(422);
+        $jaDono->retorno->assertStatus(422)->assertJsonPath('mensagem', 'Esta pessoa já tem o papel de '.Genero::mencaoGeral('dono').'.');
         $this->assertTrue($papelDeCarla->fresh()->ativo);
     }
 

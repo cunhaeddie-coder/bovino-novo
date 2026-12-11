@@ -62,7 +62,7 @@ class AppServiceProvider extends ServiceProvider
                     ->response(fn (Request $request, array $headers) => response()->json([
                         'mensagem' => 'Muitos convites em pouco tempo. Tente de novo mais tarde.',
                     ], 429, $headers)),
-                Limit::perDay(20)->by('convidar-fazenda|'.$request->route('fazenda'))
+                Limit::perDay(20)->by('convidar-fazenda|'.(int) $request->route('fazenda'))
                     ->response(fn (Request $request, array $headers) => response()->json([
                         'mensagem' => 'Esta fazenda já enviou muitos convites hoje. Tente amanhã.',
                     ], 429, $headers)),

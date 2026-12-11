@@ -9,6 +9,7 @@ use App\Models\Fazenda;
 use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -153,7 +154,8 @@ class ConviteService
         $convite = $this->valido($this->porToken($token));
 
         return [
-            'fazenda' => ['nome' => $convite->fazenda->nome],
+            'fazenda' => ['nome' => $convite->fazenda->nome, 'estado' => $convite->fazenda->estado],
+            'vale_ate' => HojeDaFazenda::de($convite->fazenda)->diaDe($convite->expira_em),
             'convidado_por' => ['nome' => $convite->convidadoPor->nome],
             'papel' => $convite->papel,
             'email' => $convite->email,
@@ -290,7 +292,7 @@ class ConviteService
             throw new FazendaNaoEncontrada;
         }
         if ($convite->situacao !== Convite::PENDENTE) {
-            throw new DomainException('Este convite já não está pendente.');
+            throw new DomainException($convite->situacao === Convite::ACEITO ? 'Este convite já foi aceito.' : 'Este convite já foi cancelado.');
         }
 
         return $convite;

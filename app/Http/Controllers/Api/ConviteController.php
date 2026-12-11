@@ -147,7 +147,7 @@ class ConviteController extends Controller
     {
         $fazenda = $resultado['fazenda'];
 
-        return ['id' => $fazenda->id, 'nome' => $fazenda->nome, 'estado' => $fazenda->estado, 'papel' => $resultado['papel']];
+        return ['id' => $fazenda->id, 'nome' => $fazenda->nome, 'estado' => $fazenda->estado, 'fuso' => $fazenda->fuso, 'papel' => $resultado['papel']];
     }
 
     private function texto(Request $request, string $campo): string

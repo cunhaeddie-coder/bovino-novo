@@ -37,9 +37,19 @@ class AceitarConviteTest extends TestCase
         parent::setUp();
         Carbon::setTestNow('2026-12-10 12:00:00');
         Mail::fake();
-        config(['sanctum.stateful' => ['homolog.bovino.agr.br']]);
+        // O driver `database` como na homologação: o `comoSite($cookies)` esquece o driver `array` e perderia a sessão aberta.
+        config(['session.driver' => 'database', 'sanctum.stateful' => ['homolog.bovino.agr.br']]);
         $this->ana = $this->gente('Ana Ribeiro', 'ana.ribeiro@exemplo.test', Genero::FEMININO);
         $this->fazenda = $this->fazendaDaDona($this->ana);
+    }
+
+    /** @param  array<string,mixed>  $lista */
+    private function chavesOrdenadas(array $lista): array
+    {
+        $chaves = array_keys($lista);
+        sort($chaves);
+
+        return $chaves;
     }
 
     private function consultar(string $token)
@@ -77,7 +87,8 @@ class AceitarConviteTest extends TestCase
         $efeitos = Efeitos::de(fn () => $this->consultar($token));
         $efeitos->nadaNovo('consultar');
         $efeitos->retorno->assertOk()->assertExactJson([
-            'fazenda' => ['nome' => 'Fazenda Boa Esperança'],
+            'fazenda' => ['nome' => 'Fazenda Boa Esperança', 'estado' => 'GO'],
+            'vale_ate' => '2026-12-17',
             'convidado_por' => ['nome' => 'Ana Ribeiro'],
             'papel' => 'gerente',
             'email' => 'bruno.costa@exemplo.test',
@@ -87,6 +98,17 @@ class AceitarConviteTest extends TestCase
 
         $this->pessoa('Bruno Costa', 'bruno.costa@exemplo.test');
         $this->consultar($token)->assertOk()->assertJsonPath('conta_existe', true);
+    }
+
+    public function test_o_vale_ate_do_consultar_e_o_dia_no_horario_da_fazenda_o_mesmo_do_email(): void
+    {
+        // 17/12 às 04:00 UTC é 17/12 em Brasília e 16/12 às 23:00 no Acre.
+        Carbon::setTestNow('2026-12-10 04:00:00');
+        $acre = $this->fazendaDaDona($this->ana, 'Fazenda do Acre', 'AC', '11144477735');
+        $token = $this->tokenNovo();
+        $this->conviteGravado($acre, $this->ana, 'bruno.costa@exemplo.test', $token);
+
+        $this->consultar($token)->assertOk()->assertJsonPath('fazenda.estado', 'AC')->assertJsonPath('vale_ate', '2026-12-16');
     }
 
     public function test_consultar_o_convite_de_produtor_traz_o_papel_dono_sem_genero(): void
@@ -173,6 +195,8 @@ class AceitarConviteTest extends TestCase
         $efeitos = Efeitos::de(fn () => $this->como($bruno)->aceitar($token));
         $efeitos->exatamente(['papeis' => 1], ['membro_entrou'], 'aceitar logado');
         $efeitos->retorno->assertOk()->assertJsonPath('fazenda.id', $this->fazenda->id)->assertJsonPath('fazenda.papel', 'gerente');
+        $this->assertSame(['estado', 'fuso', 'id', 'nome', 'papel'], $this->chavesOrdenadas($efeitos->retorno->json('fazenda')), 'as chaves do POST /api/fazendas');
+        $this->assertSame('America/Sao_Paulo', $efeitos->retorno->json('fazenda.fuso'));
 
         $papel = Papel::where('usuario_id', $bruno->id)->sole();
         $this->assertSame($this->fazenda->id, $papel->fazenda_id);
@@ -277,6 +301,7 @@ class AceitarConviteTest extends TestCase
         $efeitos = Efeitos::de(fn () => $this->criarConta($token, ['nome' => $nome, 'genero' => $genero, 'senha' => $senha, 'senha_confirmacao' => $senha]));
         $efeitos->exatamente(['aceites_termos' => 1, 'eventos_conta' => 3, 'papeis' => 1, 'usuarios' => 1], ['membro_entrou'], 'aceitar criando a conta');
         $resposta = $efeitos->retorno->assertCreated()->assertJsonPath('fazenda.id', $this->fazenda->id)->assertJsonPath('fazenda.papel', 'gerente');
+        $this->assertSame(['estado', 'fuso', 'id', 'nome', 'papel'], $this->chavesOrdenadas($resposta->json('fazenda')), 'as chaves do POST /api/fazendas');
 
         $conta = Usuario::where('email', $email)->sole();
         $this->assertSame($nome, $conta->nome);
@@ -300,12 +325,7 @@ class AceitarConviteTest extends TestCase
         $cookie = $resposta->getCookie(config('session.cookie'), false);
         $this->assertNotNull($cookie, 'aceitar criando a conta abre a sessão em cookie');
         $cookies = [config('session.cookie') => CookieValuePrefix::remove(app('encrypter')->decrypt($cookie->getValue(), false))];
-        // Como no `SessaoCookieTest`: só zera o que o Store e o guard guardam em memória. O `comoSite` esquece o driver da sessão e, com o
-        // driver `array` dos testes, perderia a sessão que acabou de abrir.
-        app('session.store')->flush();
-        app('auth')->forgetGuards();
-        $eu = $this->withCredentials()->withHeaders(['Origin' => self::SITE, 'Referer' => self::SITE.'/entrar'])
-            ->withCookie(config('session.cookie'), $cookies[config('session.cookie')])->getJson('/api/auth/eu')->assertOk();
+        $eu = $this->comoSite($cookies)->getJson('/api/auth/eu')->assertOk();
         $this->assertSame($email, $eu->json('usuario.email'));
         $this->assertSame([$this->fazenda->id], array_column($eu->json('fazendas'), 'id'));
     }

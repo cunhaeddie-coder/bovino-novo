@@ -24,8 +24,6 @@ class RegistroInexistenteTest extends TestCase
 {
     use MontaElenco, RefreshDatabase;
 
-    private const ARQUIVOS = ['Leituras', 'Dinheiro', 'Rebanho', 'Campo', 'Negocios'];
-
     private const ID_QUE_NAO_EXISTE = 987654321;
 
     private const MARCA = '#ID#';
@@ -44,7 +42,7 @@ class RegistroInexistenteTest extends TestCase
     {
         $grupos = [];
         $registros = [];
-        foreach (self::ARQUIVOS as $arquivo) {
+        foreach (TodasAsRotasTest::ARQUIVOS as $arquivo) {
             $grupo = require __DIR__."/Rotas/{$arquivo}.php";
             $registros += $grupo['registros'];
             foreach ($grupo['linhas'] as $linha) {
@@ -68,6 +66,7 @@ class RegistroInexistenteTest extends TestCase
         $c = new Cenario($this->donoId, $this->fazendaId, $forasteiro, $fazendaDeFora, $gerente, $registros);
 
         $conferidas = 0;
+        $doCaminho = 0;
         $comAFazendaDeQuemPede = 0;
         $semIdNoCaminho = [];
         $falhas = [];
@@ -84,8 +83,11 @@ class RegistroInexistenteTest extends TestCase
             }
             $ids = array_map(fn (string $tipo) => $c->registro($tipo), $tipos);
             $pedido = ($linha['pedido'])($c);
-            $uriReal = '/'.$this->preencher($linha['caminho'], $ids);
-            $uriFalsa = '/'.$this->preencher($linha['caminho'], array_fill(0, count($ids), self::ID_QUE_NAO_EXISTE));
+            // A linha de 'caminho' (a equipe) tem o `{fazenda}` no caminho e nenhum `fazenda_id` no pedido: a marca vira a fazenda de cada rodada.
+            $caminho = str_replace('{fazenda}', TodasAsRotasTest::MARCA_DA_FAZENDA, $linha['caminho']);
+            $uriReal = '/'.$this->preencher($caminho, $ids);
+            $uriFalsa = '/'.$this->preencher($caminho, array_fill(0, count($ids), self::ID_QUE_NAO_EXISTE));
+            $doCaminho += $linha['fazenda'] === 'caminho' ? 1 : 0;
             // A guarda: nenhum par compara o pedido com ele mesmo.
             $this->assertNotSame($uriReal, $uriFalsa, "{$nome}: o par compara o pedido com ele mesmo");
 
@@ -120,6 +122,7 @@ class RegistroInexistenteTest extends TestCase
 
         $this->assertSame(array_keys(self::SEM_ID_NO_CAMINHO), array_keys($semIdNoCaminho), 'linha sem {x} no caminho que não está na lista conhecida (SEM_ID_NO_CAMINHO)');
         $this->assertSame($conferidas, $comAFazendaDeQuemPede, 'a segunda rodada não conferiu todas as linhas');
+        $this->assertSame(4, $doCaminho, 'as 4 linhas da equipe com registro no caminho (reenviar, cancelar, tirar e tornar dono) têm de rodar');
 
         $this->assertGreaterThan(10, $conferidas, 'o laço quase não rodou');
         $this->assertSame([], $falhas, "rotas em que o id que não existe responde diferente do registro de outra fazenda:\n".implode("\n", $falhas));
@@ -175,7 +178,8 @@ class RegistroInexistenteTest extends TestCase
     /** @param array<string,mixed> $linha @param array<string,mixed> $pedido */
     private function enviar(array $linha, string $uri, array $pedido, int $fazendaId): TestResponse
     {
-        $dados = ['fazenda_id' => $fazendaId] + $pedido;
+        $uri = str_replace(TodasAsRotasTest::MARCA_DA_FAZENDA, (string) $fazendaId, $uri);
+        $dados = $linha['fazenda'] === 'caminho' ? $pedido : ['fazenda_id' => $fazendaId] + $pedido;
         app('session.store')->flush();
         app('auth')->forgetGuards();
         $this->withToken($this->tokens['fora']);

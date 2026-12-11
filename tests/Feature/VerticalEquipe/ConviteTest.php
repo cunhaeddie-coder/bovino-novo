@@ -24,6 +24,10 @@ class ConviteTest extends TestCase
 {
     use AjudaDaConta, ApoioDaEquipe, RefreshDatabase;
 
+    private const MUITOS_CONVITES = 'Muitos convites em pouco tempo. Tente de novo mais tarde.';
+
+    private const MUITOS_NO_DIA = 'Esta fazenda já enviou muitos convites hoje. Tente amanhã.';
+
     private Usuario $ana;
 
     private Usuario $beto;
@@ -174,6 +178,21 @@ class ConviteTest extends TestCase
         Mail::assertNothingSent();
     }
 
+    public function test_cada_campo_invalido_do_convidar_tem_a_sua_frase(): void
+    {
+        $this->como($this->ana);
+        $casos = [
+            'nome' => [['nome' => ''], 'Informe um nome de 2 a 80 letras.'],
+            'email' => [['email' => 'isto-nao-e-email'], 'Informe um e-mail válido.'],
+            'papel' => [['papel' => 'vaqueiro'], 'Escolha o papel.'],
+            'chave_idempotencia' => [['chave_idempotencia' => ''], 'Pedido inválido. Recarregue a página e tente de novo.'],
+        ];
+
+        foreach ($casos as $campo => [$troca, $frase]) {
+            $this->convidar(troca: $troca)->assertStatus(422)->assertJsonPath("errors.{$campo}.0", $frase);
+        }
+    }
+
     public function test_convite_pendente_repetido_recusa_mesmo_com_outra_chave_e_outro_papel(): void
     {
         $this->como($this->ana);
@@ -287,6 +306,63 @@ class ConviteTest extends TestCase
         Mail::assertSent(EmailDoConvite::class, 1);
     }
 
+    public function test_o_cancelar_grava_o_convite_cancelado_com_o_motivo_da_mao(): void
+    {
+        $this->como($this->ana)->convidar()->assertCreated();
+        $convite = Convite::sole();
+
+        $this->postJson("/api/fazendas/{$this->fazenda->id}/convites/{$convite->id}/cancelar")->assertOk();
+
+        $evento = EventoDominio::where('tipo', 'convite_cancelado')->sole();
+        $this->assertSame(['tipo' => 'convite_cancelado', 'convite_id' => $convite->id, 'motivo' => 'cancelado_a_mao'], $evento->payload);
+    }
+
+    public function test_reenviar_e_cancelar_o_convite_aceito_ou_cancelado_recusam_com_a_frase_da_situacao(): void
+    {
+        $aceito = $this->conviteGravado($this->fazenda, $this->ana, 'carla.dias@exemplo.test', $this->tokenNovo(), ['situacao' => 'aceito', 'aceito_por_id' => $this->beto->id, 'aceito_em' => '2026-12-02 09:00:00']);
+        $cancelado = $this->conviteGravado($this->fazenda, $this->ana, 'diego.melo@exemplo.test', $this->tokenNovo(), ['situacao' => 'cancelado', 'cancelado_por_id' => $this->ana->id, 'cancelado_em' => '2026-12-03 09:00:00']);
+        $this->como($this->ana);
+
+        foreach ([[$aceito, 'Este convite já foi aceito.'], [$cancelado, 'Este convite já foi cancelado.']] as [$convite, $frase]) {
+            foreach (['reenviar', 'cancelar'] as $acao) {
+                $efeitos = Efeitos::de(fn () => $this->postJson("/api/fazendas/{$this->fazenda->id}/convites/{$convite->id}/{$acao}"));
+                $efeitos->nadaNovo("{$acao} o convite {$convite->situacao}");
+                $efeitos->retorno->assertStatus(422)->assertJsonPath('mensagem', $frase);
+            }
+        }
+        Mail::assertNothingSent();
+    }
+
+    public function test_o_convite_vencido_continua_pendente_recusa_convidar_e_o_reenviar_renova_os_7_dias(): void
+    {
+        $this->como($this->ana)->convidar()->assertCreated();
+        $antigo = $this->tokenDoEmail(EmailDoConvite::class, 'bruno.costa@exemplo.test');
+        $convite = Convite::sole();
+
+        // 8 dias depois o convite venceu, mas segue pendente (DA2): a equipe o lista com `vencido: true`.
+        Carbon::setTestNow('2026-12-18 12:00:00');
+        $this->assertSame('pendente', $convite->fresh()->situacao);
+        $listado = collect($this->getJson("/api/fazendas/{$this->fazenda->id}/equipe")->assertOk()->json('convites'))->sole();
+        $this->assertSame([$convite->id, true], [$listado['id'], $listado['vencido']]);
+        $this->consultar($antigo)->assertStatus(422)->assertJsonPath('mensagem', self::MENSAGEM_DO_CONVITE_INVALIDO);
+
+        // Convidar o mesmo e-mail recusa: o caminho é reenviar ou cancelar.
+        $efeitos = Efeitos::de(fn () => $this->convidar(troca: ['chave_idempotencia' => 'convite-bruno-2']));
+        $efeitos->nadaNovo('convidar o e-mail do convite vencido');
+        $efeitos->retorno->assertStatus(422)->assertJsonPath('mensagem', 'Já existe um convite pendente para este e-mail.');
+
+        $reenvio = $this->postJson("/api/fazendas/{$this->fazenda->id}/convites/{$convite->id}/reenviar")->assertOk();
+        $reenvio->assertJsonPath('convite.vencido', false);
+        $this->assertSame('2026-12-25 12:00:00', $convite->fresh()->expira_em->format('Y-m-d H:i:s'));
+        $this->consultar($antigo)->assertStatus(422);
+        $this->consultar($this->ultimoTokenPara('bruno.costa@exemplo.test'))->assertOk();
+
+        // Um segundo convite vencido se fecha pelo cancelar.
+        $outro = $this->conviteGravado($this->fazenda, $this->ana, 'carla.dias@exemplo.test', $this->tokenNovo(), ['expira_em' => '2026-12-12 12:00:00']);
+        $this->postJson("/api/fazendas/{$this->fazenda->id}/convites/{$outro->id}/cancelar")->assertOk();
+        $this->assertSame('cancelado', $outro->fresh()->situacao);
+    }
+
     // --- os limites (DA5: 20 por dia por fazenda, 10 por hora por conta)
 
     public function test_o_limite_por_conta_e_de_10_convites_por_hora(): void
@@ -298,7 +374,7 @@ class ConviteTest extends TestCase
 
         $efeitos = Efeitos::de(fn () => $this->convidar(troca: ['email' => 'convidado11@exemplo.test', 'chave_idempotencia' => 'lote-11']));
         $efeitos->nadaNovo('o 11º convite na hora');
-        $efeitos->retorno->assertStatus(429)->assertHeader('Retry-After');
+        $efeitos->retorno->assertStatus(429)->assertHeader('Retry-After')->assertJsonPath('mensagem', self::MUITOS_CONVITES);
         $this->assertSame(10, Convite::count());
 
         // Uma hora depois a conta convida de novo.
@@ -315,8 +391,8 @@ class ConviteTest extends TestCase
         $convite = Convite::first();
         $this->postJson("/api/fazendas/{$this->fazenda->id}/convites/{$convite->id}/reenviar")->assertOk();
 
-        $this->postJson("/api/fazendas/{$this->fazenda->id}/convites/{$convite->id}/reenviar")->assertStatus(429);
-        $this->convidar(troca: ['email' => 'pessoa10@exemplo.test', 'chave_idempotencia' => 'reenvio-10'])->assertStatus(429);
+        $this->postJson("/api/fazendas/{$this->fazenda->id}/convites/{$convite->id}/reenviar")->assertStatus(429)->assertJsonPath('mensagem', self::MUITOS_CONVITES);
+        $this->convidar(troca: ['email' => 'pessoa10@exemplo.test', 'chave_idempotencia' => 'reenvio-10'])->assertStatus(429)->assertJsonPath('mensagem', self::MUITOS_CONVITES);
     }
 
     public function test_o_limite_por_fazenda_e_de_20_convites_por_dia(): void
@@ -335,10 +411,30 @@ class ConviteTest extends TestCase
         Carbon::setTestNow('2026-12-10 14:05:00');
         $efeitos = Efeitos::de(fn () => $this->como($this->ana)->convidar(troca: ['email' => 'vigesimo.primeiro@exemplo.test', 'chave_idempotencia' => 'vinte-e-um']));
         $efeitos->nadaNovo('o 21º convite do dia');
-        $efeitos->retorno->assertStatus(429);
+        $efeitos->retorno->assertStatus(429)->assertJsonPath('mensagem', self::MUITOS_NO_DIA);
 
         // No dia seguinte a fazenda convida de novo.
         Carbon::setTestNow('2026-12-11 12:30:00');
         $this->como($this->ana)->convidar(troca: ['email' => 'vigesimo.primeiro@exemplo.test', 'chave_idempotencia' => 'vinte-e-um'])->assertCreated();
+    }
+
+    public function test_o_limite_por_fazenda_conta_pelo_numero_da_fazenda_e_nao_pelo_texto_do_caminho(): void
+    {
+        $this->como($this->ana);
+        foreach (range(1, 10) as $n) {
+            $this->convidar(troca: ['email' => "manha{$n}@exemplo.test", 'chave_idempotencia' => "manha-{$n}"])->assertCreated();
+        }
+        Carbon::setTestNow('2026-12-10 13:05:00');
+        foreach (range(1, 10) as $n) {
+            $this->convidar(troca: ['email' => "tarde{$n}@exemplo.test", 'chave_idempotencia' => "tarde-{$n}"])->assertCreated();
+        }
+        $this->assertSame(20, Convite::count());
+
+        // Às 14:10 o limite da hora da conta voltou; o do dia da fazenda não, mesmo com um zero à esquerda no caminho.
+        Carbon::setTestNow('2026-12-10 14:10:00');
+        $efeitos = Efeitos::de(fn () => $this->postJson("/api/fazendas/0{$this->fazenda->id}/convites", $this->corpo(['email' => 'vigesimo.primeiro@exemplo.test', 'chave_idempotencia' => 'vinte-e-um'])));
+        $efeitos->nadaNovo('o 21º convite do dia, pelo caminho com zero à esquerda');
+        $efeitos->retorno->assertStatus(429)->assertJsonPath('mensagem', self::MUITOS_NO_DIA);
+        $this->assertSame(20, Convite::count());
     }
 }

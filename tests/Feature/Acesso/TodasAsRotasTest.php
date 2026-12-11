@@ -44,7 +44,8 @@ class TodasAsRotasTest extends TestCase
 {
     use MontaElenco, RefreshDatabase;
 
-    private const ARQUIVOS = ['Leituras', 'Dinheiro', 'Rebanho', 'Campo', 'Negocios', 'Equipe'];
+    /** A lista única dos arquivos de rotas: o `RegistroInexistenteTest` e o `RegistroNoCorpoTest` a usam. Arquivo novo entra aqui, e nos três de uma vez. */
+    public const ARQUIVOS = ['Leituras', 'Dinheiro', 'Rebanho', 'Campo', 'Negocios', 'Equipe'];
 
     /** Com login, mas sem fazenda no pedido: cada uma com o motivo de ficar fora da tabela de acesso. */
     private const FORA_DA_TABELA = [
@@ -108,7 +109,7 @@ class TodasAsRotasTest extends TestCase
     ];
 
     /** O lugar do `{fazenda}` no caminho das linhas de 'caminho' até o passo dizer qual fazenda vai. */
-    private const MARCA_DA_FAZENDA = '@@fazenda@@';
+    public const MARCA_DA_FAZENDA = '@@fazenda@@';
 
     private const EMAIL_DONA = 'dona@elenco-rotas.test';
 
