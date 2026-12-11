@@ -141,7 +141,32 @@ class RegistroNoCorpoTest extends TestCase
 
     private function comMarca(TestResponse $resposta, int $id): string
     {
-        return preg_replace('/(?<![0-9])'.$id.'(?![0-9])/', self::MARCA, json_encode($resposta->json(), JSON_UNESCAPED_UNICODE));
+        return json_encode(self::marcar($resposta->json(), $id), JSON_UNESCAPED_UNICODE);
+    }
+
+    /**
+     * Troca o número pedido pela marca só dentro de texto (a frase da recusa) e nos campos de id
+     * (`id`, `*_id`, `*_ids`). Um `total` ou uma quantidade que por acaso tenha o mesmo valor
+     * fica como está, senão duas respostas diferentes pareceriam iguais (revisão do #107).
+     */
+    private static function marcar(mixed $valor, int $id, ?string $chave = null): mixed
+    {
+        if (is_string($valor)) {
+            return preg_replace('/(?<![0-9])'.$id.'(?![0-9])/', self::MARCA, $valor);
+        }
+        if ($valor === $id && $chave !== null && preg_match('/(^id|_id|_ids)$/', $chave)) {
+            return self::MARCA;
+        }
+        if (is_array($valor)) {
+            $saida = [];
+            foreach ($valor as $k => $v) {
+                $saida[$k] = self::marcar($v, $id, is_int($k) ? $chave : (string) $k);
+            }
+
+            return $saida;
+        }
+
+        return $valor;
     }
 
     private function assertSinalPositivo(string $nome, TestResponse $resposta): void

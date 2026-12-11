@@ -124,12 +124,38 @@ class RegistroInexistenteTest extends TestCase
     /** O JSON da resposta com os números pedidos trocados por uma marca. @param list<int> $ids */
     private function comMarca(TestResponse $resposta, array $ids): string
     {
-        $texto = json_encode($resposta->json(), JSON_UNESCAPED_UNICODE);
-        foreach (array_unique($ids) as $id) {
-            $texto = preg_replace('/(?<![0-9])'.$id.'(?![0-9])/', self::MARCA, $texto);
+        return json_encode(self::marcar($resposta->json(), array_values(array_unique($ids))), JSON_UNESCAPED_UNICODE);
+    }
+
+    /**
+     * Troca o número pedido pela marca só dentro de texto (a frase da recusa) e nos campos de id
+     * (`id`, `*_id`, `*_ids`). Um `total` ou uma quantidade que por acaso tenha o mesmo valor
+     * fica como está, senão duas respostas diferentes pareceriam iguais (revisão do #107).
+     *
+     * @param  list<int>  $ids
+     */
+    private static function marcar(mixed $valor, array $ids, ?string $chave = null): mixed
+    {
+        if (is_string($valor)) {
+            foreach ($ids as $id) {
+                $valor = preg_replace('/(?<![0-9])'.$id.'(?![0-9])/', self::MARCA, $valor);
+            }
+
+            return $valor;
+        }
+        if (is_int($valor) && in_array($valor, $ids, true) && $chave !== null && preg_match('/(^id|_id|_ids)$/', $chave)) {
+            return self::MARCA;
+        }
+        if (is_array($valor)) {
+            $saida = [];
+            foreach ($valor as $k => $v) {
+                $saida[$k] = self::marcar($v, $ids, is_int($k) ? $chave : (string) $k);
+            }
+
+            return $saida;
         }
 
-        return $texto;
+        return $valor;
     }
 
     /** @param list<int> $ids */
