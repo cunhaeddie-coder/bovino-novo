@@ -2,8 +2,11 @@
 
 namespace Tests\Feature\VerticalMovimentoPastagem\Concerns;
 
+use App\Models\Anuncio;
+use App\Models\Fornecedor;
 use App\Models\Lote;
 use App\Models\MovimentoPastagem;
+use App\Models\Negociacao;
 use App\Services\Travas;
 use Illuminate\Support\Collection;
 
@@ -19,6 +22,9 @@ class TravasQueAnotam extends Travas
     public array $lista = [];
 
     public bool $dentro = false;
+
+    /** @var array<int, array{0: string, 1: array<int, mixed>}> o método e os argumentos de cada trava, na ordem */
+    public array $chamadas = [];
 
     public function lote(int $fazendaId, int $loteId): ?Lote
     {
@@ -45,8 +51,39 @@ class TravasQueAnotam extends Travas
         return $this->anotando('movimento', fn () => parent::movimento($id));
     }
 
-    private function anotando(string $metodo, callable $trava): mixed
+    // As travas do Marketplace (DA23, decisão 4). Os argumentos ficam em `$chamadas` para o teste conferir.
+    public function anuncio(int $id, bool $compartilhada = false): ?Anuncio
     {
+        return $this->anotando('anuncio', fn () => parent::anuncio($id, $compartilhada), [$id, $compartilhada]);
+    }
+
+    public function negociacao(int $id): ?Negociacao
+    {
+        return $this->anotando('negociacao', fn () => parent::negociacao($id), [$id]);
+    }
+
+    public function negociacoesAbertasDoAnuncio(int $anuncioId, int $exceto): Collection
+    {
+        return $this->anotando('negociacoesAbertasDoAnuncio', fn () => parent::negociacoesAbertasDoAnuncio($anuncioId, $exceto), [$anuncioId, $exceto]);
+    }
+
+    public function fornecedor(int $id): ?Fornecedor
+    {
+        return $this->anotando('fornecedor', fn () => parent::fornecedor($id), [$id]);
+    }
+
+    public function fazendas(array $ids): Collection
+    {
+        $fazendas = $this->anotando('fazendas', fn () => parent::fazendas($ids), [$ids]);
+        // O que ficou travado, na ordem em que a consulta devolveu (a ordem de id é da `Travas`, não de quem chama).
+        $this->chamadas[array_key_last($this->chamadas)][1] = [$fazendas->pluck('id')->all()];
+
+        return $fazendas;
+    }
+
+    private function anotando(string $metodo, callable $trava, array $argumentos = []): mixed
+    {
+        $this->chamadas[] = [$metodo, $argumentos];
         $this->lista[] = "trava:{$metodo}";
         $this->dentro = true;
         try {

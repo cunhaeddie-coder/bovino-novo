@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Exceptions\FazendaNaoEncontrada;
-use App\Models\Animal;
 use App\Models\Anuncio;
 use App\Models\Fazenda;
 use App\Models\Fornecedor;
@@ -14,6 +13,7 @@ use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\DivisaoIgual;
 use App\Support\HojeDaFazenda;
 use DomainException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -62,34 +62,40 @@ class NegociacaoService
             return ['reenvio_detectado' => true, 'negociacao' => $existente];
         }
 
-        // SCHEMA-CONTRATO-MARKETPLACE.md §5 (INV-023) — a checagem correta é
-        // contra o estado real, sempre vivo: o status do Anúncio E o dos
-        // animais dele (um animal vendido por outro canal tira o Anúncio do
-        // mercado — conferência das invariantes, 27/10/2026).
-        $anuncio = Anuncio::disponiveis()->where('id', $anuncioId)->first();
-        if (! $anuncio) {
-            throw new DomainException("Anúncio #{$anuncioId} não encontrado ou não está mais disponível.");
-        }
-
-        // R14 (§11) — a fazenda não negocia o próprio anúncio.
-        if ($anuncio->fazenda_id === $fazendaCompradoraId) {
-            throw new DomainException('Operação recusada: a Fazenda não pode negociar o próprio anúncio.');
-        }
-
-        if ($precoProposto <= 0) {
-            throw new DomainException("Negociação exige preco_proposto positivo (recebido: {$precoProposto}).");
-        }
-
         try {
-            $negociacao = Negociacao::create([
-                'anuncio_id' => $anuncioId,
-                'fazenda_compradora_id' => $fazendaCompradoraId,
-                'preco_proposto' => $precoProposto,
-                'status' => 'proposta',
-                'chave_idempotencia' => $chaveIdempotencia,
-            ]);
+            return DB::transaction(function () use ($anuncioId, $fazendaCompradoraId, $precoProposto, $chaveIdempotencia) {
+                // DA23: o anúncio é a primeira trava (compartilhada: a proposta só precisa que ele não mude), e a
+                // conferência de disponibilidade vem sob a trava, antes do insert.
+                $travado = app(Travas::class)->anuncio($anuncioId, true);
 
-            return ['reenvio_detectado' => false, 'negociacao' => $negociacao];
+                // SCHEMA-CONTRATO-MARKETPLACE.md §5 (INV-023) — a checagem correta é
+                // contra o estado real, sempre vivo: o status do Anúncio E o dos
+                // animais dele (um animal vendido por outro canal tira o Anúncio do
+                // mercado — conferência das invariantes, 27/10/2026).
+                $anuncio = $travado ? Anuncio::disponiveis()->where('id', $anuncioId)->first() : null;
+                if (! $anuncio) {
+                    throw new DomainException("Anúncio #{$anuncioId} não encontrado ou não está mais disponível.");
+                }
+
+                // R14 (§11) — a fazenda não negocia o próprio anúncio.
+                if ($anuncio->fazenda_id === $fazendaCompradoraId) {
+                    throw new DomainException('Operação recusada: a Fazenda não pode negociar o próprio anúncio.');
+                }
+
+                if ($precoProposto <= 0) {
+                    throw new DomainException("Negociação exige preco_proposto positivo (recebido: {$precoProposto}).");
+                }
+
+                $negociacao = Negociacao::create([
+                    'anuncio_id' => $anuncioId,
+                    'fazenda_compradora_id' => $fazendaCompradoraId,
+                    'preco_proposto' => $precoProposto,
+                    'status' => 'proposta',
+                    'chave_idempotencia' => $chaveIdempotencia,
+                ]);
+
+                return ['reenvio_detectado' => false, 'negociacao' => $negociacao];
+            });
         } catch (QueryException $e) {
             if ($this->violacaoDeUnicidade($e)) {
                 return ['reenvio_detectado' => true, 'negociacao' => Negociacao::where('fazenda_compradora_id', $fazendaCompradoraId)->where('chave_idempotencia', $chaveIdempotencia)->firstOrFail()];
@@ -103,8 +109,10 @@ class NegociacaoService
         $negociacao = Negociacao::with('anuncio')->find($negociacaoId);
         app(Acesso::class)->garantirOperarRegistro($usuarioId, $negociacao?->anuncio->fazenda_id);
 
-        return DB::transaction(function () use ($negociacaoId) {
-            [$anuncio, $negociacao] = $this->travar($negociacaoId);
+        $anuncioId = $negociacao->anuncio_id;
+
+        return DB::transaction(function () use ($anuncioId, $negociacaoId) {
+            [$anuncio, $negociacao] = $this->travar($anuncioId, $negociacaoId);
 
             if ($negociacao->status !== 'proposta') {
                 throw new DomainException("Negociação #{$negociacaoId} só pode ser aceita a partir de status=proposta (atual: {$negociacao->status}).");
@@ -141,8 +149,10 @@ class NegociacaoService
         $negociacao = Negociacao::with('anuncio')->find($negociacaoId);
         app(Acesso::class)->garantirOperarRegistro($usuarioId, $negociacao?->anuncio->fazenda_id);
 
-        return DB::transaction(function () use ($usuarioId, $negociacaoId) {
-            [, $negociacao] = $this->travar($negociacaoId);
+        $anuncioId = $negociacao->anuncio_id;
+
+        return DB::transaction(function () use ($usuarioId, $anuncioId, $negociacaoId) {
+            [, $negociacao] = $this->travar($anuncioId, $negociacaoId);
 
             if ($negociacao->status === 'recusada') {
                 return ['reenvio_detectado' => true, 'negociacao' => $negociacao];
@@ -187,8 +197,10 @@ class NegociacaoService
 
         $motivo = ($motivo !== null && trim($motivo) !== '') ? mb_substr(trim($motivo), 0, 255) : "cancelada pelo {$quem}";
 
-        return DB::transaction(function () use ($usuarioId, $negociacaoId, $fazendaQueCancela, $motivo) {
-            [, $negociacao] = $this->travar($negociacaoId);
+        $anuncioId = $negociacao->anuncio_id;
+
+        return DB::transaction(function () use ($usuarioId, $anuncioId, $negociacaoId, $fazendaQueCancela, $motivo) {
+            [, $negociacao] = $this->travar($anuncioId, $negociacaoId);
 
             if ($negociacao->status === 'cancelada') {
                 return ['reenvio_detectado' => true, 'negociacao' => $negociacao];
@@ -207,8 +219,11 @@ class NegociacaoService
     /**
      * SCHEMA-CONTRATO-MARKETPLACE.md §11 — "Tudo na 2ª confirmação". Cada lado
      * confirma quando quiser; a venda e a compra nascem juntas na 2ª, na mesma
-     * transação, depois de reconferir os animais. Ordem das travas: anúncio,
-     * negociação, animais (lotes dentro de VendaService).
+     * transação, depois de reconferir os animais. Ordem (DA23, decisão 4):
+     * antes da transação, a prévia, o Acesso, o horário das duas fazendas, os ids
+     * dos animais do anúncio e o fornecedor-ponte; na transação, as travas (anúncio,
+     * negociação, outras negociações abertas, animais, fornecedor, fazendas) e só
+     * depois todas as gravações.
      */
     private function confirmar(int $usuarioId, int $negociacaoId, string $lado): array
     {
@@ -221,13 +236,22 @@ class NegociacaoService
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaDoLado);
 
         $outro = $lado === 'vendedor' ? 'comprador' : 'vendedor';
+        $anuncioId = $previa->anuncio_id;
+        $vendedoraId = $previa->anuncio->fazenda_id;
+        $compradoraId = $previa->fazenda_compradora_id;
 
         // Cada lado tem o horário da própria fazenda (DAr13, FU5), lido antes da transação.
-        $horarioDoVendedor = HojeDaFazenda::de($previa->anuncio->fazenda_id);
-        $horarioDoComprador = HojeDaFazenda::de($previa->fazenda_compradora_id);
+        $horarioDoVendedor = HojeDaFazenda::de($vendedoraId);
+        $horarioDoComprador = HojeDaFazenda::de($compradoraId);
 
-        return DB::transaction(function () use ($usuarioId, $negociacaoId, $lado, $outro, $horarioDoVendedor, $horarioDoComprador) {
-            [$anuncio, $negociacao] = $this->travar($negociacaoId);
+        // O pivô dos animais não muda depois de publicado, e o fornecedor-ponte (um por fazenda vendedora,
+        // sempre reaproveitado) é achado ou criado fora da transação: o `catch` relê sem a foto velha.
+        $animalIds = $previa->anuncio->animais()->pluck('animais.id')->map(fn ($id) => (int) $id)->all();
+        sort($animalIds);
+        $fornecedorId = $this->buscarOuCriarFornecedorParaFazenda($vendedoraId, $previa->anuncio->fazenda->nome)->id;
+
+        return DB::transaction(function () use ($usuarioId, $anuncioId, $negociacaoId, $lado, $outro, $animalIds, $fornecedorId, $vendedoraId, $compradoraId, $horarioDoVendedor, $horarioDoComprador) {
+            [$anuncio, $negociacao] = $this->travar($anuncioId, $negociacaoId);
 
             if ($negociacao->{"confirmado_{$lado}_em"} !== null) {
                 return ['reenvio_detectado' => true, 'negociacao' => $negociacao];
@@ -237,25 +261,34 @@ class NegociacaoService
                 throw new DomainException("Confirmação do {$lado} exige status=aceita (atual: {$negociacao->status}).");
             }
 
+            $conclui = $negociacao->{"confirmado_{$outro}_em"} !== null;
+
+            // Todas as travas que faltam vêm antes da primeira gravação (DA23, decisão 4, passos 3 a 6).
+            if ($conclui) {
+                $travas = app(Travas::class);
+                $outras = $travas->negociacoesAbertasDoAnuncio($anuncioId, $negociacaoId);
+                $animais = $travas->animais($animalIds);
+                $fornecedor = $travas->fornecedor($fornecedorId) ?? throw (new ModelNotFoundException)->setModel(Fornecedor::class, [$fornecedorId]);
+                $travas->fazendas([$vendedoraId, $compradoraId, ...$outras->pluck('fazenda_compradora_id')->all()]);
+            }
+
             $negociacao->update(["confirmado_{$lado}_em" => now(), "confirmado_{$lado}_por" => $usuarioId]);
 
-            if ($negociacao->{"confirmado_{$outro}_em"} === null) {
+            if (! $conclui) {
                 return ['reenvio_detectado' => false, 'negociacao' => $negociacao->fresh()];
             }
 
-            return $this->concluir($usuarioId, $negociacao, $anuncio, $horarioDoVendedor, $horarioDoComprador);
+            return $this->concluir($usuarioId, $negociacao, $anuncio, $animais, $outras, $fornecedor, $horarioDoVendedor, $horarioDoComprador);
         });
     }
 
-    // 2ª confirmação: reconfere os animais (travados) e cria venda e compra.
-    private function concluir(int $usuarioId, Negociacao $negociacao, Anuncio $anuncio, HojeDaFazenda $horarioDoVendedor, HojeDaFazenda $horarioDoComprador): array
+    // 2ª confirmação: reconfere os animais (já travados) e cria venda e compra.
+    private function concluir(int $usuarioId, Negociacao $negociacao, Anuncio $anuncio, Collection $animais, Collection $outras, Fornecedor $fornecedor, HojeDaFazenda $horarioDoVendedor, HojeDaFazenda $horarioDoComprador): array
     {
-        $animalIds = $anuncio->animais()->pluck('animais.id')->all();
-        sort($animalIds);
-
-        $animais = Animal::whereIn('id', $animalIds)->orderBy('id')->lockForUpdate()->get();
-        $todosNoRebanho = $animais->count() === count($animalIds)
-            && $animais->every(fn (Animal $a) => $a->status === 'ativo' && $a->fazenda_id === $anuncio->fazenda_id);
+        $animalIds = $animais->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $esperados = $anuncio->animais()->count();
+        $todosNoRebanho = $animais->count() === $esperados
+            && $animais->every(fn (object $a) => $a->status === 'ativo' && (int) $a->fazenda_id === $anuncio->fazenda_id);
 
         if (! $todosNoRebanho) {
             $this->cancelarNegociacao($negociacao, null, 'os animais saíram do rebanho do vendedor', null);
@@ -272,8 +305,6 @@ class NegociacaoService
             $horarioDoVendedor->agora(),
             $negociacao->chave_idempotencia.':venda'
         )['venda'];
-
-        $fornecedor = $this->buscarOuCriarFornecedorParaFazenda($anuncio->fazenda_id, $anuncio->fazenda->nome);
 
         $compra = app(CompraService::class)->registrar(
             $negociacao->confirmado_comprador_por,
@@ -301,13 +332,7 @@ class NegociacaoService
             'compra_id' => $compra->id,
         ], $usuarioId);
 
-        Negociacao::where('anuncio_id', $anuncio->id)
-            ->where('id', '!=', $negociacao->id)
-            ->whereIn('status', ['proposta', 'aceita'])
-            ->orderBy('id')
-            ->lockForUpdate()
-            ->get()
-            ->each(fn (Negociacao $outra) => $this->cancelarNegociacao($outra, null, 'anúncio vendido em outra negociação', null));
+        $outras->each(fn (Negociacao $outra) => $this->cancelarNegociacao($outra, null, 'anúncio vendido em outra negociação', null));
 
         return [
             'reenvio_detectado' => false,
@@ -336,15 +361,15 @@ class NegociacaoService
 
     /**
      * Ordem de travas de confirmar, recusar, cancelar e aceitar: anúncio, depois
-     * negociação (§11). Só vale dentro de uma transação.
+     * negociação (§11, DA23). Só vale dentro de uma transação, sem leitura comum antes.
      *
      * @return array{0: Anuncio, 1: Negociacao}
      */
-    private function travar(int $negociacaoId): array
+    private function travar(int $anuncioId, int $negociacaoId): array
     {
-        $anuncioId = Negociacao::findOrFail($negociacaoId)->anuncio_id;
-        $anuncio = Anuncio::with('fazenda')->lockForUpdate()->findOrFail($anuncioId);
-        $negociacao = Negociacao::lockForUpdate()->findOrFail($negociacaoId);
+        $travas = app(Travas::class);
+        $anuncio = $travas->anuncio($anuncioId) ?? throw (new ModelNotFoundException)->setModel(Anuncio::class, [$anuncioId]);
+        $negociacao = $travas->negociacao($negociacaoId) ?? throw (new ModelNotFoundException)->setModel(Negociacao::class, [$negociacaoId]);
 
         return [$anuncio, $negociacao];
     }
@@ -353,12 +378,12 @@ class NegociacaoService
      * DA9 — a compradora recebe cada animal com o que ele é (sexo, categoria e
      * raça do anúncio); a origem é "comprado", gravada pela Compra.
      *
-     * @param  Collection<int,Animal>  $animais  na ordem do id
+     * @param  Collection<int,object>  $animais  as linhas travadas, na ordem do id
      * @param  list<float>  $valores
      */
-    private function itensDaCompra($animais, array $valores): array
+    private function itensDaCompra(Collection $animais, array $valores): array
     {
-        return $animais->values()->map(fn (Animal $a, int $i) => [
+        return $animais->values()->map(fn (object $a, int $i) => [
             'valor' => $valores[$i],
             'sexo' => $a->sexo,
             'categoria' => $a->categoria,
