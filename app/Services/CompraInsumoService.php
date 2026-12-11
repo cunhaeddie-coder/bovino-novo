@@ -12,6 +12,7 @@ use App\Services\Concerns\ConfereFornecedorDaGravacao;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\UnidadeDoInsumo;
 use DomainException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
@@ -159,6 +160,15 @@ class CompraInsumoService
                 // estrangeira confundido com reenvio.
                 $this->fornecedorDaGravacao($fornecedorId, $fazendaId, true);
 
+                // DA23, decisão 5: os insumos que já existem, travados num pedido só da fazenda, em ordem de id,
+                // depois do fornecedor e antes de gravar a compra (a chave estrangeira dela já pega a trava
+                // compartilhada da fazenda). É a ordem do DesfazerCompraInsumoService. Sem isso, duas compras com
+                // os mesmos insumos em ordem trocada fechavam um ciclo. O insumo que falta recebe a recusa de sempre.
+                $idsExistentes = collect($itens)->pluck('insumo_id')->filter()->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
+                $travados = $idsExistentes === []
+                    ? collect()
+                    : Insumo::where('fazenda_id', $fazendaId)->whereIn('id', $idsExistentes)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+
                 $valorTotal = round(array_sum(array_map(
                     fn (array $item) => $item['quantidade'] * $item['valor_unitario'],
                     $itens
@@ -188,17 +198,11 @@ class CompraInsumoService
                             'valor_referencia' => 0,
                         ]);
                     } else {
-                        // Achado real (Spike 007, extensão, Ataque K, MySQL
-                        // real): sem lockForUpdate(), duas Compras concorrentes
-                        // repondo o mesmo Insumo perdiam incremento (lost
-                        // update) — SELECT sem lock não bloqueia, cada
-                        // transação computava a soma sobre o valor lido no
-                        // início, e a última a commitar sobrescrevia a
-                        // primeira. Refutado 100→150 em vez de 180 antes desta
-                        // correção. lockForUpdate() força a segunda transação
-                        // a esperar a primeira commitar e ler o valor já
-                        // atualizado.
-                        $insumo = Insumo::where('id', $item['insumo_id'])->where('fazenda_id', $fazendaId)->lockForUpdate()->firstOrFail();
+                        // Achado real (Spike 007, extensão, Ataque K, MySQL real): sem a trava, duas
+                        // Compras concorrentes repondo o mesmo Insumo perdiam incremento (lost update).
+                        // A trava agora é a de cima, antes das gravações (DA23); aqui só se usa a linha travada.
+                        $insumo = $travados[(int) $item['insumo_id']]
+                            ?? throw (new ModelNotFoundException)->setModel(Insumo::class, [$item['insumo_id']]);
                     }
 
                     // SCHEMA-CONTRATO-COMPRA-INSUMO.md §5 — núcleo obrigatório:

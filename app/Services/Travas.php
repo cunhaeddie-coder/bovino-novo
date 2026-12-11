@@ -2,8 +2,12 @@
 
 namespace App\Services;
 
+use App\Models\Anuncio;
+use App\Models\Fazenda;
+use App\Models\Fornecedor;
 use App\Models\Lote;
 use App\Models\MovimentoPastagem;
+use App\Models\Negociacao;
 use App\Models\Piquete;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -20,7 +24,19 @@ use Illuminate\Support\Facades\DB;
  * A ordem de uso, em toda ação: lote, animais, movimento, piquetes e, por último, a
  * trava compartilhada da fazenda, que o `RegistraEventoDominio` pega ao gravar o evento (DA13);
  * nenhuma leitura comum antes da última trava (a foto do REPEATABLE READ nasce depois de todas).
- * Depois do primeiro `registrarEvento` da transação, nenhuma trava nova (DAp15, DA13).
+ * Depois da primeira gravação que aponta para a fazenda, ou do primeiro `registrarEvento`, nenhuma trava nova
+ * (DAp15, DA13, DA23). O motivo: a chave estrangeira para `fazendas` já pega a trava compartilhada da linha dela
+ * na primeira gravação (M11 do `run_pastagem.php`).
+ *
+ * A negociação (DA23, decisão 4): anúncio, negociação, as outras negociações abertas do anúncio, animais, fornecedor
+ * e, por último, as fazendas (compartilhada, em ordem de id), tudo antes da primeira gravação. A trava das outras
+ * negociações é por índice forçado (`anuncio_id`, `id`), e só vale porque roda sob a trava do anúncio, que todo escritor de
+ * negociação do anúncio pega antes. Por isso o índice é forçado (o plano não fica por conta do otimizador). Sobra uma
+ * trava de intervalo no primeiro registro depois do anúncio: ela só briga com inserção nesse intervalo.
+ *
+ * Invariante que segura a DA14: quem trava a fazenda de forma exclusiva (a ação do item 5) trava depois só papéis e
+ * convites, e nenhuma gravação trava papel nem convite (o `Acesso` lê sem trava). Assim, quem segura uma fazenda
+ * nunca pede outra coisa.
  * Só este arquivo chama `lockForUpdate`: o teste TravasSoNaAjudaTest garante.
  */
 class Travas
@@ -74,6 +90,59 @@ class Travas
     public function movimento(int $id): ?MovimentoPastagem
     {
         return MovimentoPastagem::where('id', $id)->lockForUpdate()->first();
+    }
+
+    /** O anúncio, só pela chave: exclusiva, ou compartilhada para o propor (a negociação só precisa que ele não mude). */
+    public function anuncio(int $id, bool $compartilhada = false): ?Anuncio
+    {
+        $consulta = Anuncio::where('id', $id);
+
+        return ($compartilhada ? $consulta->sharedLock() : $consulta->lockForUpdate())->first();
+    }
+
+    /** A negociação, só pela chave (exclusiva). */
+    public function negociacao(int $id): ?Negociacao
+    {
+        return Negociacao::where('id', $id)->lockForUpdate()->first();
+    }
+
+    /**
+     * As outras negociações abertas (proposta ou aceita) do anúncio, em ordem de id, exclusivas. A única trava por
+     * índice: só com a trava do anúncio já em mãos. O índice (anuncio_id, id) é forçado e o `id` da própria negociação
+     * não filtra no SQL (sai no PHP, e a trava dela já é desta transação): com `id !=` e `order by id` o MySQL
+     * varria o PRIMARY e travava linhas de outros anúncios (1213 no O5, 11/12/2026).
+     *
+     * @return Collection<int, Negociacao>
+     */
+    public function negociacoesAbertasDoAnuncio(int $anuncioId, int $exceto): Collection
+    {
+        return Negociacao::where('anuncio_id', $anuncioId)
+            ->forceIndex('negociacoes_anuncio_id_id_index')
+            ->whereIn('status', ['proposta', 'aceita'])
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get()
+            ->reject(fn (Negociacao $negociacao) => (int) $negociacao->id === $exceto)
+            ->values();
+    }
+
+    /** O fornecedor, só pela chave (compartilhada, DA3). */
+    public function fornecedor(int $id): ?Fornecedor
+    {
+        return Fornecedor::where('id', $id)->sharedLock()->first();
+    }
+
+    /**
+     * As fazendas, só pela chave, compartilhada, em ordem de id (a mesma ordem em toda ação que cruza fazendas).
+     *
+     * @param  array<int, int>  $ids
+     * @return Collection<int, Fazenda>
+     */
+    public function fazendas(array $ids): Collection
+    {
+        $ids = $this->ids($ids);
+
+        return $ids === [] ? collect() : Fazenda::whereIn('id', $ids)->orderBy('id')->sharedLock()->get();
     }
 
     /** @return array<int, int> ids únicos, inteiros, em ordem */

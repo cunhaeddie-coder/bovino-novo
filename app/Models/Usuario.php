@@ -84,13 +84,4 @@ class Usuario extends Authenticatable
             ->whereIn('fazenda_id', Fazenda::naoApagadas()->select('id'))
             ->with('fazenda')]);
     }
-
-    // SCHEMA-CONTRATO-CARTEIRA.md §6 — Titular não tem Papel próprio; a
-    // relação sempre passa por pelo menos uma Fazenda daquele Titular.
-    public function temRelacaoComTitular(int $titularId): bool
-    {
-        return Fazenda::naoApagadas()->where('titular_id', $titularId)
-            ->whereIn('id', $this->papeis()->ativos()->pluck('fazenda_id'))
-            ->exists();
-    }
 }
