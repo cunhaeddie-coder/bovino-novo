@@ -258,6 +258,30 @@ class OrdemDasTravasDaNegociacaoTest extends TestCase
         $this->assertLessThan($primeiraGravacao, $ultimaTrava, 'a última trava vem antes da 1ª gravação: '.implode(' > ', $dentro));
     }
 
+    public function test_a_trava_das_outras_negociacoes_forca_o_indice_e_nao_filtra_o_id(): void
+    {
+        $this->anunciarComTresPropostas('indice-1');
+        $sqls = [];
+        DB::listen(function ($consulta) use (&$sqls) {
+            $sqls[] = strtolower($consulta->sql);
+        });
+
+        $espia = $this->confirmarOsDoisLados('comprador');
+
+        // A consulta da trava: as negociações do anúncio por status, em ordem de id.
+        $trava = array_values(array_filter($sqls, fn ($sql) => str_contains($sql, 'from "negociacoes"') && str_contains($sql, '"anuncio_id" = ?') && str_contains($sql, 'order by "id"')));
+        $this->assertCount(1, $trava, 'uma consulta de trava das outras negociações: '.implode(' > ', $sqls));
+        $this->assertStringContainsString('indexed by negociacoes_anuncio_id_id_index', $trava[0], 'o índice (anuncio_id, id) é forçado');
+        $this->assertStringNotContainsString('!=', $trava[0], 'o id da própria negociação não filtra no SQL');
+        $this->assertStringNotContainsString('<>', $trava[0]);
+        $this->assertStringContainsString('"status" in', $trava[0]);
+
+        // A que está sendo concluída fica de fora da lista das canceladas.
+        $this->assertSame('concluida', $this->daCompradora->fresh()->status);
+        $this->assertSame(['cancelada', 'cancelada'], Negociacao::where('anuncio_id', $this->anuncio->id)->where('id', '!=', $this->daCompradora->id)->orderBy('id')->pluck('status')->all());
+        $this->assertSame(self::SEQUENCIA_DA_CONCLUSAO, $this->travas($espia));
+    }
+
     // ---- o fornecedor-ponte --------------------------------------------------------------
 
     public function test_o_fornecedor_ponte_nasce_antes_da_transacao_e_a_segunda_conclusao_nao_cria_outro(): void

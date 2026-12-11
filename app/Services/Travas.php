@@ -30,8 +30,9 @@ use Illuminate\Support\Facades\DB;
  *
  * A negociação (DA23, decisão 4): anúncio, negociação, as outras negociações abertas do anúncio, animais, fornecedor
  * e, por último, as fazendas (compartilhada, em ordem de id), tudo antes da primeira gravação. A trava das outras
- * negociações é por índice (`anuncio_id`), e só vale porque roda sob a trava do anúncio, que todo escritor de
- * negociação do anúncio pega antes.
+ * negociações é por índice forçado (`anuncio_id`, `id`), e só vale porque roda sob a trava do anúncio, que todo escritor de
+ * negociação do anúncio pega antes. Por isso o índice é forçado (o plano não fica por conta do otimizador). Sobra uma
+ * trava de intervalo no primeiro registro depois do anúncio: ela só briga com inserção nesse intervalo.
  *
  * Invariante que segura a DA14: quem trava a fazenda de forma exclusiva (a ação do item 5) trava depois só papéis e
  * convites, e nenhuma gravação trava papel nem convite (o `Acesso` lê sem trava). Assim, quem segura uma fazenda
@@ -107,18 +108,22 @@ class Travas
 
     /**
      * As outras negociações abertas (proposta ou aceita) do anúncio, em ordem de id, exclusivas. A única trava por
-     * índice: só com a trava do anúncio já em mãos.
+     * índice: só com a trava do anúncio já em mãos. O índice (anuncio_id, id) é forçado e o `id` da própria negociação
+     * não filtra no SQL (sai no PHP, e a trava dela já é desta transação): com `id !=` e `order by id` o MySQL
+     * varria o PRIMARY e travava linhas de outros anúncios (1213 no O5, 11/12/2026).
      *
      * @return Collection<int, Negociacao>
      */
     public function negociacoesAbertasDoAnuncio(int $anuncioId, int $exceto): Collection
     {
         return Negociacao::where('anuncio_id', $anuncioId)
-            ->where('id', '!=', $exceto)
+            ->forceIndex('negociacoes_anuncio_id_id_index')
             ->whereIn('status', ['proposta', 'aceita'])
             ->orderBy('id')
             ->lockForUpdate()
-            ->get();
+            ->get()
+            ->reject(fn (Negociacao $negociacao) => (int) $negociacao->id === $exceto)
+            ->values();
     }
 
     /** O fornecedor, só pela chave (compartilhada, DA3). */
