@@ -71,18 +71,17 @@ final class Efeitos
     /**
      * @param  array<string,int>  $linhas
      * @param  list<string>  $eventos
-     * @param  list<string>|null  $eventosConta
+     * @param  list<string>  $eventosConta  sem a lista, o passo não pode ter gravado evento da conta
      * @param  list<string>|null  $emails  "Classe > destinatário" (a classe sem o namespace), em ordem alfabética
      */
-    public function exatamente(array $linhas, array $eventos, string $passo, ?array $eventosConta = null, ?array $emails = null): self
+    public function exatamente(array $linhas, array $eventos, string $passo, array $eventosConta = [], ?array $emails = null): self
     {
         ksort($linhas);
         Assert::assertSame($linhas, $this->linhas, "{$passo}: linhas novas no banco diferentes do esperado");
         Assert::assertSame($eventos, $this->eventos, "{$passo}: eventos de domínio diferentes do esperado");
-        // `null` = o passo não confere a lista (as suítes antigas); a jornada da etapa 3 passa sempre as duas.
-        if ($eventosConta !== null) {
-            Assert::assertSame($eventosConta, $this->eventosConta, "{$passo}: eventos da conta diferentes do esperado");
-        }
+        // Sem a lista, nenhum evento da conta: a mesma prova de quando `eventos_conta` entrava na contagem de linhas
+        // (revisão R4 do #112). Os e-mails, `null` = o passo não confere (as suítes antigas nunca conferiram).
+        Assert::assertSame($eventosConta, $this->eventosConta, "{$passo}: eventos da conta diferentes do esperado");
         if ($emails !== null) {
             Assert::assertSame($emails, $this->emails, "{$passo}: e-mails enviados diferentes do esperado");
         }
