@@ -27,7 +27,7 @@ class KycService
 
         $fazenda = Fazenda::with('titular')->findOrFail($fazendaId);
         if ($fazenda->titular_id === null) {
-            throw new DomainException("Fazenda {$fazendaId} sem Titular vinculado — vincule antes de submeter KYC.");
+            throw new DomainException("{$fazenda->nomeNaFrase()} sem Titular vinculado — vincule antes de submeter KYC.");
         }
 
         $titular = $fazenda->titular;

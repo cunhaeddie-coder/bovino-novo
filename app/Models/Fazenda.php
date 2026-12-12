@@ -31,6 +31,12 @@ class Fazenda extends Model
         $consulta->whereNull('apagada_em');
     }
 
+    /** O nome para uma frase: "Fazenda Boa Esperança"; quem já se chama "Fazenda Alegria" não repete a palavra. */
+    public function nomeNaFrase(): string
+    {
+        return preg_match('/^fazenda\b/iu', $this->nome) ? $this->nome : "Fazenda {$this->nome}";
+    }
+
     public function titular(): BelongsTo
     {
         return $this->belongsTo(Titular::class);

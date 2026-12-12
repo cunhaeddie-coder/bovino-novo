@@ -130,6 +130,24 @@ class SuporteSugestoesAdminDominioTest extends TestCase
         $this->assertNull($notificacao->usuario_id);
     }
 
+    public function test_avisos_ao_administrador_trazem_o_nome_da_fazenda_certa(): void
+    {
+        $outra = Fazenda::create(['nome' => 'Boa Esperança']);
+        Papel::create(['usuario_id' => $this->usuarioId, 'fazenda_id' => $outra->id, 'papel' => 'dono']);
+
+        $sugestao = $this->sugestaoService->criar($this->usuarioId, $this->fazendaId, 'Melhorar', 'chave-1')['sugestao'];
+        $sugestaoOutra = $this->sugestaoService->criar($this->usuarioId, $outra->id, 'Outra ideia', 'chave-2')['sugestao'];
+        $conversa = $this->conversaSuporteService->abrir($this->usuarioId, $this->fazendaId, 'Ajuda', 'chave-3')['conversa'];
+        $conversaOutra = $this->conversaSuporteService->abrir($this->usuarioId, $outra->id, 'Socorro', 'chave-4')['conversa'];
+
+        app(OutboxService::class)->processarPendentes();
+
+        $this->assertSame('Nova sugestão da Fazenda Alegria: Melhorar', Notificacao::where('sugestao_id', $sugestao->id)->where('tipo', 'sugestao_criada')->value('mensagem'));
+        $this->assertSame('Nova sugestão da Fazenda Boa Esperança: Outra ideia', Notificacao::where('sugestao_id', $sugestaoOutra->id)->where('tipo', 'sugestao_criada')->value('mensagem'));
+        $this->assertSame('Nova conversa de suporte da Fazenda Alegria: Ajuda', Notificacao::where('conversa_suporte_id', $conversa->id)->where('tipo', 'conversa_suporte_aberta')->value('mensagem'));
+        $this->assertSame('Nova conversa de suporte da Fazenda Boa Esperança: Socorro', Notificacao::where('conversa_suporte_id', $conversaOutra->id)->where('tipo', 'conversa_suporte_aberta')->value('mensagem'));
+    }
+
     public function test_responder_sugestao_gera_notificacao_para_o_produtor(): void
     {
         $sugestao = $this->sugestaoService->criar($this->usuarioId, $this->fazendaId, 'x', 'chave-1')['sugestao'];

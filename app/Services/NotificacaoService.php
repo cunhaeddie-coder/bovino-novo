@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ConversaSuporte;
 use App\Models\EventoDominio;
+use App\Models\Fazenda;
 use App\Models\Notificacao;
 use App\Models\Sugestao;
 use Illuminate\Database\QueryException;
@@ -17,6 +18,11 @@ use Illuminate\Database\QueryException;
  */
 class NotificacaoService
 {
+    private function nomeDaFazenda(int $fazendaId): string
+    {
+        return Fazenda::findOrFail($fazendaId)->nomeNaFrase();
+    }
+
     public function processarSugestaoCriada(EventoDominio $evento): void
     {
         $sugestao = Sugestao::find($evento->payload['sugestao_id']);
@@ -28,7 +34,7 @@ class NotificacaoService
             'usuario_id' => null,
             'para_administrador' => true,
             'tipo' => 'sugestao_criada',
-            'mensagem' => "Nova sugestão da Fazenda #{$sugestao->fazenda_id}: {$sugestao->mensagem}",
+            'mensagem' => "Nova sugestão da {$this->nomeDaFazenda($sugestao->fazenda_id)}: {$sugestao->mensagem}",
             'sugestao_id' => $sugestao->id,
         ]);
     }
@@ -60,7 +66,7 @@ class NotificacaoService
             'usuario_id' => null,
             'para_administrador' => true,
             'tipo' => 'conversa_suporte_aberta',
-            'mensagem' => "Nova conversa de suporte da Fazenda #{$conversa->fazenda_id}: {$conversa->mensagem}",
+            'mensagem' => "Nova conversa de suporte da {$this->nomeDaFazenda($conversa->fazenda_id)}: {$conversa->mensagem}",
             'conversa_suporte_id' => $conversa->id,
         ]);
     }

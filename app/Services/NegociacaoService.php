@@ -416,12 +416,12 @@ class NegociacaoService
     {
         $fazenda = Fazenda::findOrFail($fazendaId);
         if ($fazenda->titular_id === null) {
-            throw new DomainException("Operação recusada: Fazenda {$fazendaId} sem Titular vinculado — não pode propor Negociação.");
+            throw new DomainException("Operação recusada: {$fazenda->nomeNaFrase()} sem Titular vinculado — não pode propor Negociação.");
         }
 
         $aprovado = Kyc::where('titular_id', $fazenda->titular_id)->where('status', 'aprovado')->exists();
         if (! $aprovado) {
-            throw new DomainException("Operação recusada: Fazenda {$fazendaId} não tem KYC aprovado — não pode propor Negociação.");
+            throw new DomainException("Operação recusada: {$fazenda->nomeNaFrase()} não tem KYC aprovado — não pode propor Negociação.");
         }
     }
 
