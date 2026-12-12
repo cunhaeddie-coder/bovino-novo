@@ -14,8 +14,11 @@ use App\Services\AuthService;
 use App\Services\OutboxService;
 use App\Services\VendaService;
 use DomainException;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Event;
+use Tests\Feature\VerticalVenda\Concerns\VendeNoMarketplace;
 use Tests\TestCase;
 
 /**
@@ -31,6 +34,7 @@ use Tests\TestCase;
 class CorrecaoVendaTest extends TestCase
 {
     use RefreshDatabase;
+    use VendeNoMarketplace;
 
     private VendaService $vendas;
 
@@ -194,6 +198,85 @@ class CorrecaoVendaTest extends TestCase
             'novo_valor_bruto' => 3000,
             'chave_idempotencia' => 'correcao-http-2',
         ])->assertStatus(422)->assertJsonPath('mensagem', fn (string $m) => str_contains($m, 'acabou de ser corrigida'));
+    }
+
+    /** CV2 (DE10) — a correção que deixaria a venda sem animal é recusada pelo serviço, sem efeito: quem quer zero anula. */
+    public function test_correcao_com_zero_animais_e_recusada_sem_efeito(): void
+    {
+        $original = $this->venderOsCinco();
+        app(OutboxService::class)->processarPendentes();
+
+        try {
+            $this->vendas->corrigir($this->jose, $original->id, [], 2750.00, 'correcao-zero');
+            $this->fail('Corrigir para zero animais era para ser recusado.');
+        } catch (DomainException $e) {
+            $this->assertSame('A correção mantém ao menos 1 animal na venda.', $e->getMessage());
+        }
+
+        $this->assertSame(1, Venda::where('fazenda_id', $this->fazenda)->count());
+        $this->assertSame(5, Animal::whereIn('id', $this->animais)->where('status', 'vendido')->count());
+        $this->assertSame([$original->id], Venda::atuais()->where('fazenda_id', $this->fazenda)->pluck('id')->all());
+    }
+
+    /** CV1 (DE10) — a venda do Marketplace não se corrige: recusa com a frase aprovada, sem efeito. */
+    public function test_correcao_da_venda_do_marketplace_e_recusada_com_a_frase(): void
+    {
+        $venda = $this->vendaDoMarketplace($this->fazenda, $this->jose, $this->animais, 4876.35, 'neg-corrigir');
+        $vendas = Venda::count();
+
+        try {
+            $this->vendas->corrigir($this->jose, $venda->id, array_slice($this->animais, 0, 4), 3900.00, 'correcao-mkt');
+            $this->fail('Corrigir a venda do Marketplace era para ser recusado.');
+        } catch (DomainException $e) {
+            $this->assertSame('Feita no Marketplace: não se corrige nem se anula por aqui.', $e->getMessage());
+        }
+
+        $this->assertSame($vendas, Venda::count(), 'nenhuma_versao_nova');
+        $this->assertSame(5, Animal::whereIn('id', $this->animais)->where('status', 'vendido')->count());
+        $this->assertEqualsWithDelta(4876.35, (float) $venda->fresh()->valor_bruto, 0.001);
+    }
+
+    /** CV1 (DE10) — o mesmo pela rota: 422 com a frase. */
+    public function test_a_rota_recusa_a_correcao_da_venda_do_marketplace(): void
+    {
+        $usuario = app(AuthService::class)->registrar('Maria', 'maria@fazenda.com', null, 'senha123');
+        Papel::create(['usuario_id' => $usuario->id, 'fazenda_id' => $this->fazenda, 'papel' => 'gerente']);
+        $token = Usuario::where('email', 'maria@fazenda.com')->firstOrFail()->createToken('teste')->plainTextToken;
+        $venda = $this->vendaDoMarketplace($this->fazenda, $this->jose, $this->animais, 4412.90, 'neg-corrigir-http');
+
+        $this->withHeader('Authorization', "Bearer {$token}")->postJson("/api/vendas/{$venda->id}/corrigir", [
+            'novos_animal_ids' => array_slice($this->animais, 0, 3),
+            'novo_valor_bruto' => 3300,
+            'chave_idempotencia' => 'correcao-mkt-http',
+        ])->assertStatus(422)->assertJsonPath('mensagem', 'Feita no Marketplace: não se corrige nem se anula por aqui.');
+    }
+
+    /**
+     * C6 (DE10, G4 2.3) — o reenvio simultâneo da mesma correção. O primeiro envio termina entre a conferência de
+     * fora da transação e a abertura da transação do segundo: o segundo reconhece o registro gravado (dentro da
+     * transação, com trava, antes das recusas) em vez de recusar com "acabou de ser corrigida".
+     */
+    public function test_reenvio_simultaneo_da_correcao_devolve_o_registro_em_vez_de_recusar(): void
+    {
+        $original = $this->venderOsCinco();
+        $primeira = null;
+        $feito = false;
+        Event::listen(TransactionBeginning::class, function () use (&$feito, &$primeira, $original) {
+            if ($feito) {
+                return;
+            }
+            $feito = true;
+            $primeira = $this->vendas->corrigir($this->jose, $original->id, array_slice($this->animais, 0, 4), 3987.45, 'correcao-simultanea');
+        });
+
+        $segunda = $this->vendas->corrigir($this->jose, $original->id, array_slice($this->animais, 0, 4), 3987.45, 'correcao-simultanea');
+
+        $this->assertNotNull($primeira, 'o_primeiro_envio_aconteceu');
+        $this->assertTrue($segunda['reenvio_detectado']);
+        $this->assertSame($primeira['correcao']->id, $segunda['venda']->id);
+        $this->assertSame(2, Venda::where('fazenda_id', $this->fazenda)->count(), 'a_correcao_nasceu_uma_vez_so');
+        app(OutboxService::class)->processarPendentes();
+        $this->assertEqualsWithDelta(3987.45, $this->saldoDaCarteira(), 0.01);
     }
 
     private function venderOsCinco(): Venda

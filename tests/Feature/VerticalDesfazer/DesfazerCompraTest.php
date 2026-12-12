@@ -1,0 +1,354 @@
+<?php
+
+namespace Tests\Feature\VerticalDesfazer;
+
+use App\Models\Animal;
+use App\Models\Lancamento;
+use App\Models\Lote;
+use App\Models\ObrigacaoFinanceira;
+use App\Services\MarcacaoCioService;
+use App\Services\MorteService;
+use App\Services\OutboxService;
+use App\Services\PesagemService;
+use App\Services\TransferenciaFazendaService;
+use App\Services\VendaService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Tests\Feature\VerticalDesfazer\Concerns\PreparaCompraDesfazivel;
+use Tests\TestCase;
+
+/**
+ * Etapa 4, pacote 1 (DE3, DE5, DE11): desfazer a compra de animais lançada por engano
+ * (`POST /api/compras/{compra}/desfazer`). A compra original não muda (INV-026): o desfazer é um
+ * fato novo. Os animais e a cria ao pé ficam `desfeito`, o pago na data da compra volta como
+ * recebido na mesma data, as parcelas pendentes ficam canceladas, e cada fato que segura (DE5)
+ * recusa com a frase do desenho 1, sem nenhum efeito. Valores diferentes em tudo (R3).
+ */
+class DesfazerCompraTest extends TestCase
+{
+    use PreparaCompraDesfazivel;
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->prepararFazenda();
+    }
+
+    // ---- os efeitos -----------------------------------------------------------------
+
+    public function test_efeitos_exatos_de_desfazer_a_compra_a_vista(): void
+    {
+        Carbon::setTestNow('2026-12-08 15:00:00');
+        $c = $this->comprarGarrotes();
+        $lugar = $this->porNoLoteENoPiquete($c['animais']);
+        $compraAntes = (array) DB::table('compras')->where('id', $c['compra'])->first();
+        $itensAntes = DB::table('compra_itens')->where('compra_id', $c['compra'])->orderBy('id')->get()->all();
+        $vistaAntes = (array) DB::table('formas_pagamento')->orderBy('id')->first();
+        $antes = $this->retrato();
+
+        $resposta = $this->desfazerCompra($c['compra'], 'desfaz-compra-1');
+
+        $resposta->assertStatus(201);
+        $resposta->assertJsonPath('reenvio_detectado', false);
+        $resposta->assertJsonPath('compra.id', $c['compra']);
+
+        // os cinco animais saem do rebanho no dia do desfazer e guardam o lote e o piquete (DE4)
+        $animais = DB::table('animais')->whereIn('id', $c['animais'])->orderBy('id')->get();
+        $this->assertCount(5, $animais);
+        foreach ($animais as $animal) {
+            $this->assertSame('desfeito', $animal->status);
+            $this->assertSame($lugar['lote'], (int) $animal->lote_id);
+            $this->assertSame($lugar['piquete'], (int) $animal->piquete_id);
+            $this->assertSame('2026-12-08', substr((string) $animal->data_saida, 0, 10));
+        }
+        $this->assertSame(['2700.00', '2800.00', '2850.00', '2900.00', '3000.00'], $animais->pluck('custo_aquisicao')->map(fn ($v) => number_format((float) $v, 2, '.', ''))->all(), 'o custo não muda');
+
+        // a compra e os itens não mudam (INV-026)
+        $this->assertSame($compraAntes, (array) DB::table('compras')->where('id', $c['compra'])->first());
+        $this->assertEquals($itensAntes, DB::table('compra_itens')->where('compra_id', $c['compra'])->orderBy('id')->get()->all());
+        $this->assertSame($vistaAntes, (array) DB::table('formas_pagamento')->orderBy('id')->first(), 'o pagamento da compra não muda');
+
+        // o pago na data da compra volta como recebido na mesma data
+        $desfazer = DB::table('desfazeres')->sole();
+        $obrigacao = ObrigacaoFinanceira::where('desfazer_id', $desfazer->id)->sole();
+        $this->assertSame('a_receber', $obrigacao->direcao);
+        $this->assertEquals(14250, $obrigacao->valor);
+        $this->assertNull($obrigacao->compra_id);
+        $this->assertSame($this->fazenda, (int) $obrigacao->fazenda_id);
+        $forma = DB::table('formas_pagamento')->where('obrigacao_financeira_id', $obrigacao->id)->sole();
+        $this->assertSame('à vista', $forma->nome);
+        $this->assertSame('dinheiro', $forma->unidade);
+        $this->assertEquals(14250, $forma->valor);
+        $this->assertEquals(14250, $forma->valor_liquidado_reais);
+        $this->assertSame('2026-12-03', substr((string) $forma->data, 0, 10), 'na data da compra');
+        $this->assertSame('2026-12-03', substr((string) $forma->vencimento, 0, 10));
+        $this->assertSame('2026-12-03', substr((string) $forma->pago_em, 0, 10));
+        $this->assertDatabaseHas('eventos_dominio', ['tipo' => 'forma_pagamento_liquidada', 'chave_idempotencia' => "forma-pagamento-{$forma->id}:evento", 'usuario_id' => $this->usuarioId]);
+
+        // as contagens: uma linha, uma obrigação, uma forma e dois eventos; nada mais nasce nem some
+        $depois = $this->retrato();
+        $this->assertSame($antes['desfazeres'] + 1, $depois['desfazeres']);
+        $this->assertSame($antes['obrigacoes_financeiras'] + 1, $depois['obrigacoes_financeiras']);
+        $this->assertSame($antes['formas_pagamento'] + 1, $depois['formas_pagamento']);
+        $this->assertSame($antes['eventos_dominio'] + 2, $depois['eventos_dominio']);
+        foreach (['compras', 'compra_itens', 'animais', 'vendas', 'mortes', 'lotes'] as $tabela) {
+            $this->assertSame($antes[$tabela], $depois[$tabela], $tabela);
+        }
+        $this->assertNull(Lote::findOrFail($lugar['lote'])->desfeito_em, 'o lote não é desfeito');
+    }
+
+    public function test_a_carteira_recebe_o_dinheiro_de_volta_na_data_da_compra(): void
+    {
+        Carbon::setTestNow('2026-12-08 15:00:00');
+        $c = $this->comprarGarrotes();
+        $this->desfazerCompra($c['compra'], 'desfaz-carteira')->assertStatus(201);
+
+        app(OutboxService::class)->processarPendentes();
+
+        $saida = Lancamento::where('tipo', 'saida')->sole();
+        $entrada = Lancamento::where('tipo', 'entrada')->sole();
+        $this->assertEquals(14250, $saida->valor);
+        $this->assertEquals(14250, $entrada->valor);
+        $this->assertSame('2026-12-03', substr((string) $saida->data_lancamento, 0, 10));
+        $this->assertSame('2026-12-03', substr((string) $entrada->data_lancamento, 0, 10), 'o dinheiro volta na data da compra, não no dia do desfazer');
+    }
+
+    public function test_a_cria_ao_pe_fica_desfeita_junto_com_a_mae(): void
+    {
+        $c = $this->comprarGarrotes('2026-12-03', 'compra-com-cria', [
+            ['quantidade' => 1, 'sexo' => 'femea', 'categoria' => 'adulto', 'raca' => 'Nelore', 'preco_por_cabeca' => '4200.00',
+                'cria' => ['sexo' => 'macho', 'raca' => 'Nelore', 'preco_por_cabeca' => '1800.00']],
+            ['quantidade' => 1, 'sexo' => 'femea', 'categoria' => 'adulto', 'raca' => 'Gir', 'preco_por_cabeca' => '4350.00',
+                'cria' => ['sexo' => 'femea', 'raca' => 'Gir', 'preco_por_cabeca' => '1910.00']],
+        ]);
+        $this->assertCount(4, $c['animais']);
+
+        $this->desfazerCompra($c['compra'], 'desfaz-cria')->assertStatus(201);
+
+        $this->assertSame(['desfeito'], DB::table('animais')->whereIn('id', $c['animais'])->pluck('status')->unique()->all());
+        $this->assertSame(0, Animal::where('fazenda_id', $this->fazenda)->where('status', 'ativo')->count());
+        $this->assertEquals(12260, ObrigacaoFinanceira::whereNotNull('desfazer_id')->sole()->valor);
+    }
+
+    public function test_a_compra_parcelada_devolve_so_o_pago_na_data_e_cancela_as_pendentes(): void
+    {
+        Carbon::setTestNow('2026-12-08 15:00:00');
+        $c = $this->comprarGarrotesParcelados();
+        $this->assertSame(2, $this->auth()->getJson("/api/painel?fazenda_id={$this->fazenda}")->json('avisos.0.quantidade'), 'antes: as duas parcelas pendentes aparecem no Painel');
+        [$entrada, $segunda, $terceira] = $c['parcelas'];
+        $antes = $this->retrato();
+
+        $this->desfazerCompra($c['compra'], 'desfaz-parcelada')->assertStatus(201);
+
+        // só os 6.000 da entrada, paga na data da compra, voltam; os pendentes não foram pagos
+        $obrigacao = ObrigacaoFinanceira::whereNotNull('desfazer_id')->sole();
+        $this->assertSame('a_receber', $obrigacao->direcao);
+        $this->assertEquals(6000, $obrigacao->valor);
+        $volta = DB::table('formas_pagamento')->where('obrigacao_financeira_id', $obrigacao->id)->sole();
+        $this->assertEquals(6000, $volta->valor_liquidado_reais);
+        $this->assertSame('2026-12-03', substr((string) $volta->pago_em, 0, 10));
+
+        // as pendentes ficam canceladas e sem pagamento; a entrada paga não é tocada
+        foreach ([$segunda => 4750, $terceira => 3500] as $id => $valor) {
+            $forma = DB::table('formas_pagamento')->where('id', $id)->sole();
+            $this->assertNotNull($forma->cancelada_em, "a parcela {$id} fica cancelada");
+            $this->assertNull($forma->pago_em);
+            $this->assertEquals($valor, $forma->valor, 'o valor da parcela não muda');
+        }
+        $paga = DB::table('formas_pagamento')->where('id', $entrada)->sole();
+        $this->assertNull($paga->cancelada_em);
+        $this->assertSame('2026-12-03', substr((string) $paga->pago_em, 0, 10));
+
+        // as parcelas canceladas somem das contas pendentes do Painel
+        $avisos = $this->auth()->getJson("/api/painel?fazenda_id={$this->fazenda}")->json('avisos');
+        $this->assertSame([], array_values(array_filter($avisos, fn ($a) => $a['tipo'] === 'contas_pendentes')));
+        $this->assertSame($antes['eventos_dominio'] + 2, $this->retrato()['eventos_dominio'], 'só a entrada gera o evento de liquidada');
+    }
+
+    public function test_lista_e_detalhe_mostram_a_compra_desfeita_com_o_dia_e_quem_desfez(): void
+    {
+        $c = $this->comprarGarrotes('2026-12-03', 'compra-para-ler');
+        $this->auth()->getJson("/api/compras?fazenda_id={$this->fazenda}")->assertJsonPath('compras.0.desfeita', null);
+        Carbon::setTestNow('2026-12-08 15:00:00');
+        $this->desfazerCompra($c['compra'], 'desfaz-ler')->assertStatus(201);
+
+        $lista = $this->auth()->getJson("/api/compras?fazenda_id={$this->fazenda}");
+        $detalhe = $this->auth()->getJson("/api/compras/{$c['compra']}?fazenda_id={$this->fazenda}");
+
+        $lista->assertStatus(200)->assertJsonPath('compras.0.desfeita.em', '2026-12-08')->assertJsonPath('compras.0.desfeita.por', 'Bruno Costa');
+        $detalhe->assertStatus(200)->assertJsonPath('compra.desfeita.em', '2026-12-08')->assertJsonPath('compra.desfeita.por', 'Bruno Costa');
+        $this->assertSame(['desfeito'], collect($detalhe->json('compra.animais'))->pluck('situacao.tipo')->unique()->all());
+    }
+
+    public function test_o_imposto_da_compra_desfeita_e_lido_como_zero(): void
+    {
+        $c = $this->comprarGarrotes();
+        $antes = (array) DB::table('compras')->where('id', $c['compra'])->first();
+
+        $this->desfazerCompra($c['compra'], 'desfaz-imposto')->assertStatus(201);
+
+        $this->assertEquals(0, $antes['deducao_fiscal'], 'a compra grava a dedução sempre 0 (CompraService::calcularDeducaoFiscal)');
+        $this->assertSame($antes, (array) DB::table('compras')->where('id', $c['compra'])->first());
+        $this->assertSame(0, DB::table('lancamentos_fiscais')->count(), 'nenhum imposto nasce com o desfazer');
+        $this->auth()->getJson("/api/compras?fazenda_id={$this->fazenda}")->assertJsonPath('compras.0.deducao_fiscal', '0.00');
+    }
+
+    // ---- o que não segura ------------------------------------------------------------
+
+    public function test_o_lote_e_o_piquete_nao_seguram_o_desfazer(): void
+    {
+        $c = $this->comprarGarrotes();
+        $lugar = $this->porNoLoteENoPiquete($c['animais']);
+
+        $this->desfazerCompra($c['compra'], 'desfaz-lugar')->assertStatus(201);
+
+        $this->assertSame(5, DB::table('animais')->where('lote_id', $lugar['lote'])->where('status', 'desfeito')->count());
+        $this->assertSame(5, DB::table('animais')->where('piquete_id', $lugar['piquete'])->where('status', 'desfeito')->count());
+    }
+
+    public function test_o_fato_de_um_animal_de_outra_compra_nao_segura(): void
+    {
+        $c = $this->comprarGarrotes('2026-12-03', 'compra-a-desfazer');
+        $outra = $this->comprarGarrotes('2026-12-04', 'compra-que-fica', [
+            ['quantidade' => 1, 'sexo' => 'macho', 'categoria' => 'jovem', 'raca' => 'Nelore', 'preco_por_cabeca' => '3333.00'],
+        ]);
+        $this->vacinar($outra['animais'], '2026-12-05');
+
+        $this->desfazerCompra($c['compra'], 'desfaz-sem-fato')->assertStatus(201);
+
+        $this->assertSame('ativo', DB::table('animais')->where('id', $outra['animais'][0])->value('status'), 'o animal da outra compra fica como estava');
+    }
+
+    // ---- as recusas, com a frase do desenho 1 ---------------------------------------------
+
+    /** @param  array{tipo: string, id: int, animal_id: ?int, data: string}  $fato */
+    private function recusadoSemEfeito(int $compra, string $frase, array $fato): void
+    {
+        $antes = $this->retrato();
+
+        $resposta = $this->desfazerCompra($compra, 'desfaz-recusado');
+
+        $resposta->assertStatus(422);
+        $resposta->assertJsonPath('mensagem', $frase);
+        $resposta->assertJsonPath('fato.tipo', $fato['tipo']);
+        $resposta->assertJsonPath('fato.id', $fato['id']);
+        $resposta->assertJsonPath('fato.animal_id', $fato['animal_id']);
+        $resposta->assertJsonPath('fato.data', $fato['data']);
+        $this->assertSame($antes, $this->retrato(), 'a recusa não muda nada');
+        $this->assertSame(0, DB::table('desfazeres')->count());
+    }
+
+    public function test_recusa_a_vacina_com_a_frase_do_desenho_1(): void
+    {
+        $c = $this->comprarGarrotes();
+        $animal = $c['animais'][2];
+        $evento = $this->vacinar([$animal], '2026-12-05');
+
+        $this->recusadoSemEfeito($c['compra'], "Não dá para desfazer: o garrote nº {$animal} tomou Vacina contra aftosa em 05/12/2026. Desfaça a vacina antes.", [
+            'tipo' => 'evento_saude', 'id' => $evento, 'animal_id' => $animal, 'data' => '2026-12-05',
+        ]);
+    }
+
+    public function test_recusa_a_pesagem(): void
+    {
+        $c = $this->comprarGarrotes();
+        $animal = $c['animais'][1];
+        $pesagem = app(PesagemService::class)->registrar($this->usuarioId, $this->fazenda, $animal, 452.5, '2026-12-05', 'pesagem-1')['pesagem'];
+
+        $this->recusadoSemEfeito($c['compra'], "Não dá para desfazer: o garrote nº {$animal} foi pesado em 05/12/2026. Desfaça a pesagem antes.", [
+            'tipo' => 'pesagem', 'id' => $pesagem->id, 'animal_id' => $animal, 'data' => '2026-12-05',
+        ]);
+    }
+
+    public function test_recusa_o_cio_marcado(): void
+    {
+        $c = $this->comprarGarrotes('2026-12-03', 'compra-vacas', [
+            ['quantidade' => 1, 'sexo' => 'femea', 'categoria' => 'adulto', 'raca' => 'Nelore', 'preco_por_cabeca' => '4180.00'],
+            ['quantidade' => 1, 'sexo' => 'femea', 'categoria' => 'adulto', 'raca' => 'Nelore', 'preco_por_cabeca' => '4290.00'],
+        ]);
+        $vaca = $c['animais'][1];
+        $touro = Animal::create(['fazenda_id' => $this->fazenda, 'custo_aquisicao' => 9100, 'status' => 'ativo', 'sexo' => 'macho', 'categoria' => 'reprodutor'])->id;
+        $marcacao = app(MarcacaoCioService::class)->registrar($this->usuarioId, $this->fazenda, $vaca, $touro, '2026-12-06', 'cio-1')['marcacao'];
+
+        $this->recusadoSemEfeito($c['compra'], "Não dá para desfazer: a vaca nº {$vaca} teve cio marcado em 06/12/2026. Desfaça a marcação antes.", [
+            'tipo' => 'marcacao_cio', 'id' => $marcacao->id, 'animal_id' => $vaca, 'data' => '2026-12-06',
+        ]);
+    }
+
+    public function test_recusa_a_venda(): void
+    {
+        $c = $this->comprarGarrotes();
+        $animal = $c['animais'][3];
+        $venda = app(VendaService::class)->registrar($this->usuarioId, $this->fazenda, [$animal], 3510.75, '2026-12-06', 'venda-1')['venda'];
+
+        $this->recusadoSemEfeito($c['compra'], "Não dá para desfazer: o garrote nº {$animal} foi vendido em 06/12/2026. Anule a venda antes.", [
+            'tipo' => 'venda', 'id' => $venda->id, 'animal_id' => $animal, 'data' => '2026-12-06',
+        ]);
+    }
+
+    public function test_recusa_a_morte(): void
+    {
+        $c = $this->comprarGarrotes();
+        $animal = $c['animais'][4];
+        $morte = app(MorteService::class)->registrar($this->usuarioId, $this->fazenda, [$animal], 'raio', '2026-12-06', 'morte-1')['morte'];
+
+        $this->recusadoSemEfeito($c['compra'], "Não dá para desfazer: o garrote nº {$animal} morreu em 06/12/2026. Desfaça a morte antes.", [
+            'tipo' => 'morte', 'id' => $morte->id, 'animal_id' => $animal, 'data' => '2026-12-06',
+        ]);
+    }
+
+    public function test_recusa_a_transferencia(): void
+    {
+        Carbon::setTestNow('2026-12-06 15:00:00');
+        $c = $this->comprarGarrotes();
+        $animal = $c['animais'][0];
+        $destino = $this->outraFazendaDoTitular();
+        $transferencia = app(TransferenciaFazendaService::class)->transferir($this->usuarioId, $this->fazenda, $destino, [$animal], 'transferencia-1')['transferencia'];
+
+        $this->recusadoSemEfeito($c['compra'], "Não dá para desfazer: o garrote nº {$animal} foi transferido em 06/12/2026. Desfaça a transferência antes.", [
+            'tipo' => 'transferencia', 'id' => $transferencia->id, 'animal_id' => $animal, 'data' => '2026-12-06',
+        ]);
+    }
+
+    public function test_recusa_a_parcela_paga_noutro_dia(): void
+    {
+        $c = $this->comprarGarrotesParcelados();
+        Carbon::setTestNow('2026-12-05 15:00:00');
+        $this->auth()->postJson("/api/formas-pagamento/{$c['parcelas'][1]}/liquidar", [])->assertStatus(200);
+        Carbon::setTestNow('2026-12-08 15:00:00');
+
+        $this->recusadoSemEfeito($c['compra'], 'Não dá para desfazer: a 2ª parcela da compra foi paga em 05/12/2026, depois da data da compra. Desfaça o pagamento antes.', [
+            'tipo' => 'forma_pagamento', 'id' => $c['parcelas'][1], 'animal_id' => null, 'data' => '2026-12-05',
+        ]);
+    }
+
+    public function test_com_dois_fatos_a_frase_cita_o_primeiro_pela_data(): void
+    {
+        $c = $this->comprarGarrotes();
+        $tardio = $c['animais'][0];
+        $cedo = $c['animais'][4];
+        $this->vacinar([$tardio], '2026-12-07');
+        $pesagem = app(PesagemService::class)->registrar($this->usuarioId, $this->fazenda, $cedo, 410.25, '2026-12-05', 'pesagem-cedo')['pesagem'];
+
+        $this->recusadoSemEfeito($c['compra'], "Não dá para desfazer: o garrote nº {$cedo} foi pesado em 05/12/2026. Desfaça a pesagem antes.", [
+            'tipo' => 'pesagem', 'id' => $pesagem->id, 'animal_id' => $cedo, 'data' => '2026-12-05',
+        ]);
+    }
+
+    public function test_a_compra_de_outra_fazenda_e_a_que_nao_existe_dao_a_mesma_recusa(): void
+    {
+        $c = $this->comprarGarrotes();
+        $outra = $this->outraFazendaDoTitular();
+        $antes = $this->retrato();
+
+        $daOutraFazenda = $this->desfazerCompra($c['compra'], 'desfaz-fazenda-errada', [], $outra);
+        $inexistente = $this->desfazerCompra(987654, 'desfaz-inexistente');
+
+        $daOutraFazenda->assertStatus(422);
+        $inexistente->assertStatus(422);
+        $this->assertSame($inexistente->json('mensagem'), $daOutraFazenda->json('mensagem'), 'a compra de outra fazenda e a que não existe dão a mesma resposta');
+        $this->assertSame($antes, $this->retrato());
+    }
+}
