@@ -37,7 +37,15 @@ return new class extends Migration
         // o dropUnique falha com 1553 (prova T57, spike 007; a suíte em SQLite não pega).
         Schema::table('formas_pagamento', function (Blueprint $table) {
             $table->dropForeign(['diferenca_de_forma_pagamento_id']);
-            $table->dropUnique(['diferenca_de_forma_pagamento_id']);
+            // Com a migração 2026_12_15_100002 no ar, o índice é o composto com `diferenca_do_pagamento`
+            // (E4, LC9) e o simples não existe: cai o que existir.
+            $indices = array_column(Schema::getIndexes('formas_pagamento'), 'name');
+            if (in_array('formas_pagamento_diferenca_pagamento_unique', $indices, true)) {
+                $table->dropUnique('formas_pagamento_diferenca_pagamento_unique');
+            }
+            if (in_array('formas_pagamento_diferenca_de_forma_pagamento_id_unique', $indices, true)) {
+                $table->dropUnique(['diferenca_de_forma_pagamento_id']);
+            }
             $table->dropColumn(['diferenca_de_forma_pagamento_id', 'valor_troca']);
         });
     }

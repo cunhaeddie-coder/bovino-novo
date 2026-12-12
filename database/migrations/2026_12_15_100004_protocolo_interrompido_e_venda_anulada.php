@@ -10,7 +10,8 @@ use Illuminate\Support\Facades\Schema;
 // protocolo (`interrompido_em`); o desfazer da saída reabre só as etapas fechadas por ela,
 // por isso o índice em `(saida_tipo, saida_id)`. `vendas.anulacao` marca a versão de venda
 // que anulou a venda (zero animais, R$ 0,00). O down() PARA, sem apagar nada, se houver
-// venda anulada: o estado não cabe sem a coluna.
+// venda anulada ou etapa `nao_feita_em` ou protocolo `interrompido_em` (LC30): sem a coluna,
+// a etapa fechada parece aberta e se faria num animal que saiu (INV-072, FD1).
 return new class extends Migration
 {
     public function up(): void
@@ -37,6 +38,15 @@ return new class extends Migration
         $anuladas = DB::table('vendas')->where('anulacao', true)->count();
         if ($anuladas > 0) {
             throw new RuntimeException("Não dá para descer: {$anuladas} venda(s) anulada(s), e esse estado não cabe sem a coluna anulacao. Nada foi apagado.");
+        }
+
+        $fechadas = DB::table('etapas_protocolo')->whereNotNull('nao_feita_em')->count();
+        if ($fechadas > 0) {
+            throw new RuntimeException("Não dá para descer: {$fechadas} etapa(s) de protocolo fechada(s) por uma saída (nao_feita_em), e sem a coluna ela pareceria aberta. Nada foi apagado.");
+        }
+        $interrompidos = DB::table('protocolos_reprodutivos')->whereNotNull('interrompido_em')->count();
+        if ($interrompidos > 0) {
+            throw new RuntimeException("Não dá para descer: {$interrompidos} protocolo(s) interrompido(s) por uma saída (interrompido_em), e esse estado não cabe sem a coluna. Nada foi apagado.");
         }
 
         Schema::table('vendas', function (Blueprint $table) {

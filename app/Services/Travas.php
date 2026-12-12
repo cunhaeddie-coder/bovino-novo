@@ -38,7 +38,17 @@ use Illuminate\Support\Facades\DB;
  * Invariante que segura a DA14: quem trava a fazenda de forma exclusiva (a ação do item 5) trava depois só papéis e
  * convites, e nenhuma gravação trava papel nem convite (o `Acesso` lê sem trava). Assim, quem segura uma fazenda
  * nunca pede outra coisa.
- * Só este arquivo chama `lockForUpdate`: o teste TravasSoNaAjudaTest garante.
+ *
+ * As travas da etapa 4 (DE5, DE6, DE9, DE10, DE11), na mesma ordem de sempre (lote, animais, movimento, piquetes, a trava
+ * compartilhada da fazenda por último):
+ *  - os animais nos serviços de fato (saúde, leite, protocolo, cio, prenhez, pesagem, a mãe do nascimento): travam as linhas
+ *    pelo `animais()` e conferem sob a trava a `PresencaNoRebanho` (a data) e, no desfazer, o `FatoQueSegura`; assim o desfazer
+ *    e o fato se enfileiram;
+ *  - o desfazer da compra: a compra primeiro, depois os animais dela em ordem de id (lidos fora da transação para saber quais
+ *    são, nota D3), depois as parcelas em ordem de id;
+ *  - a parcela, no `liquidar` e no desfazer do pagamento: a linha da parcela por id, e o estado (paga, cancelada, número do
+ *    pagamento) se confere sob a trava, nas linhas que vêm atuais; o anular da venda trava a versão e as parcelas dela.
+ * Nenhuma trava nova depois do primeiro `registrarEvento` (DA13). Só este arquivo chama `lockForUpdate`: o teste TravasSoNaAjudaTest garante.
  */
 class Travas
 {

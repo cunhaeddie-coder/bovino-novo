@@ -143,7 +143,13 @@ class MigracaoDesfazerTest extends TestCase
         $this->assertTrue($reenvio['unique']);
         $this->assertSame(['fazenda_id', 'chave_idempotencia'], $reenvio['columns']);
 
-        $this->assertTrue(Schema::hasColumns('formas_pagamento', ['numero_pagamento', 'cancelada_em']));
+        $this->assertTrue(Schema::hasColumns('formas_pagamento', ['numero_pagamento', 'cancelada_em', 'diferenca_do_pagamento']));
+        // LC9: o UNIQUE da diferença é o composto; o simples não existe mais.
+        $diferenca = $this->indice('formas_pagamento', 'formas_pagamento_diferenca_pagamento_unique');
+        $this->assertNotNull($diferenca);
+        $this->assertTrue($diferenca['unique']);
+        $this->assertSame(['diferenca_de_forma_pagamento_id', 'diferenca_do_pagamento'], $diferenca['columns']);
+        $this->assertNull($this->indice('formas_pagamento', 'formas_pagamento_diferenca_de_forma_pagamento_id_unique'));
         $this->assertTrue(Schema::hasColumn('animais', 'data_entrada'));
         $this->assertTrue(Schema::hasColumns('etapas_protocolo', ['nao_feita_em', 'saida_tipo', 'saida_id']));
         $this->assertTrue(Schema::hasColumn('protocolos_reprodutivos', 'interrompido_em'));
@@ -188,6 +194,9 @@ class MigracaoDesfazerTest extends TestCase
         $this->assertFalse(Schema::hasColumn('obrigacoes_financeiras', 'desfazer_id'));
         $this->assertFalse(Schema::hasColumn('formas_pagamento', 'numero_pagamento'));
         $this->assertFalse(Schema::hasColumn('formas_pagamento', 'cancelada_em'));
+        $this->assertFalse(Schema::hasColumn('formas_pagamento', 'diferenca_do_pagamento'));
+        $this->assertNotNull($this->indice('formas_pagamento', 'formas_pagamento_diferenca_de_forma_pagamento_id_unique'), 'o UNIQUE simples volta');
+        $this->assertNull($this->indice('formas_pagamento', 'formas_pagamento_diferenca_pagamento_unique'));
         $this->assertFalse(Schema::hasColumn('animais', 'data_entrada'));
         $this->assertFalse(Schema::hasColumn('etapas_protocolo', 'saida_tipo'));
         $this->assertFalse(Schema::hasColumn('protocolos_reprodutivos', 'interrompido_em'));
@@ -340,7 +349,7 @@ class MigracaoDesfazerTest extends TestCase
         $this->assertNotNull($semCompra);
     }
 
-    public function test_down_do_protocolo_para_com_venda_anulada_e_desce_com_etapas_fechadas(): void
+    public function test_down_do_protocolo_para_com_venda_anulada_etapa_fechada_ou_protocolo_interrompido_e_desce_sem_eles(): void
     {
         $fazenda = $this->fazenda();
         $protocolo = DB::table('protocolos_reprodutivos')->insertGetId([
@@ -351,9 +360,6 @@ class MigracaoDesfazerTest extends TestCase
             'fazenda_id' => $fazenda->id, 'protocolo_reprodutivo_id' => $protocolo, 'tipo' => 'iatf',
             'data_prevista' => '2026-12-09 00:00:00', 'created_at' => now(), 'updated_at' => now(),
         ]);
-        DB::table('etapas_protocolo')->where('id', $etapa)->update(['nao_feita_em' => '2026-12-05', 'saida_tipo' => 'venda', 'saida_id' => 42]);
-        DB::table('protocolos_reprodutivos')->where('id', $protocolo)->update(['interrompido_em' => '2026-12-05']);
-
         $venda = DB::table('vendas')->insertGetId([
             'fazenda_id' => $fazenda->id, 'chave_idempotencia' => 'v-1', 'animal_ids' => json_encode([]),
             'valor_bruto' => 0, 'cpv' => 0, 'deducao_fiscal' => 0, 'fiscal_e_premissa' => true, 'receita_liquida' => 0,
@@ -362,12 +368,27 @@ class MigracaoDesfazerTest extends TestCase
 
         $this->recusaDescer('protocolo', '1 venda');
         $this->assertTrue(Schema::hasColumn('vendas', 'anulacao'));
-        $this->assertSame('2026-12-05', DB::table('etapas_protocolo')->where('id', $etapa)->value('nao_feita_em'));
-
         DB::table('vendas')->where('id', $venda)->update(['anulacao' => false]);
+
+        // LC30: a etapa fechada por uma saída parece aberta sem a coluna, e se faria num animal que saiu.
+        DB::table('etapas_protocolo')->where('id', $etapa)->update(['nao_feita_em' => '2026-12-05', 'saida_tipo' => 'venda', 'saida_id' => 42]);
+        $this->recusaDescer('protocolo', '1 etapa');
+        $this->assertTrue(Schema::hasColumn('etapas_protocolo', 'nao_feita_em'));
+        $this->assertSame('2026-12-05', DB::table('etapas_protocolo')->where('id', $etapa)->value('nao_feita_em'), 'parar não apaga nada');
+        DB::table('etapas_protocolo')->where('id', $etapa)->update(['nao_feita_em' => null, 'saida_tipo' => null, 'saida_id' => null]);
+
+        // O protocolo interrompido também segura, mesmo sem etapa fechada.
+        DB::table('protocolos_reprodutivos')->where('id', $protocolo)->update(['interrompido_em' => '2026-12-05']);
+        $this->recusaDescer('protocolo', '1 protocolo');
+        $this->assertTrue(Schema::hasColumn('protocolos_reprodutivos', 'interrompido_em'));
+        $this->assertSame('2026-12-05', DB::table('protocolos_reprodutivos')->where('id', $protocolo)->value('interrompido_em'));
+        DB::table('protocolos_reprodutivos')->where('id', $protocolo)->update(['interrompido_em' => null]);
+
+        // Controle negativo: sem venda anulada, etapa fechada nem protocolo interrompido, desce, sem apagar nada.
         $this->migracao('protocolo')->down();
         $this->assertFalse(Schema::hasColumn('vendas', 'anulacao'));
         $this->assertFalse(Schema::hasColumn('etapas_protocolo', 'saida_tipo'));
+        $this->assertFalse(Schema::hasColumn('protocolos_reprodutivos', 'interrompido_em'));
         $this->assertNull($this->indice('etapas_protocolo', 'etapas_protocolo_saida_index'));
         $this->assertSame(1, DB::table('etapas_protocolo')->count());
         $this->assertSame(1, DB::table('protocolos_reprodutivos')->count());
@@ -378,7 +399,7 @@ class MigracaoDesfazerTest extends TestCase
         $this->assertSame(0, (int) DB::table('vendas')->where('id', $venda)->value('anulacao'));
     }
 
-    public function test_down_dos_desfazeres_derruba_a_chave_antes_da_tabela_e_nao_apaga_obrigacao(): void
+    public function test_down_dos_desfazeres_para_com_linha_registrada_ou_obrigacao_com_desfazer_e_nao_apaga_nada(): void
     {
         $fazenda = $this->fazenda();
         $obrigacao = $this->obrigacao($fazenda, $this->compra($fazenda, '2026-11-20', 'c-1'));
@@ -386,8 +407,26 @@ class MigracaoDesfazerTest extends TestCase
             'fazenda_id' => $fazenda->id, 'tipo' => 'compra', 'registro_id' => 1, 'usuario_id' => $this->usuario()->id,
             'chave_idempotencia' => 'd-1', 'created_at' => now(),
         ]);
-        DB::table('obrigacoes_financeiras')->where('id', $obrigacao)->update(['desfazer_id' => $desfazer]);
 
+        // LC30: descer apagaria o registro de um desfazer cujo efeito ficou.
+        $this->recusaDescer('desfazeres', '1 desfazer');
+        $this->assertTrue(Schema::hasTable('desfazeres'));
+        $this->assertSame(1, DB::table('desfazeres')->count(), 'parar não apaga nada');
+
+        // A obrigação que nasceu de um desfazer também segura, mesmo que a tabela esteja vazia.
+        $recebimento = DB::table('obrigacoes_financeiras')->insertGetId([
+            'fazenda_id' => $fazenda->id, 'desfazer_id' => $desfazer, 'direcao' => 'a_receber', 'valor' => 450,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        // Só para isolar a segunda parada: o SQLite deixa a conferência da chave para o fim da transação.
+        DB::statement('PRAGMA defer_foreign_keys = ON');
+        DB::table('desfazeres')->delete();
+        $this->recusaDescer('desfazeres', '1 obrigação');
+        $this->assertTrue(Schema::hasColumn('obrigacoes_financeiras', 'desfazer_id'));
+        $this->assertSame($desfazer, (int) DB::table('obrigacoes_financeiras')->where('id', $recebimento)->value('desfazer_id'));
+
+        // Controle negativo: sem desfazer nenhum, desce (a chave cai antes da tabela) e a obrigação fica.
+        DB::table('obrigacoes_financeiras')->where('id', $recebimento)->delete();
         $this->migracao('desfazeres')->down();
         $this->assertFalse(Schema::hasTable('desfazeres'));
         $this->assertFalse(Schema::hasColumn('obrigacoes_financeiras', 'desfazer_id'));
@@ -395,5 +434,46 @@ class MigracaoDesfazerTest extends TestCase
 
         $this->migracao('desfazeres')->up();
         $this->assertNull(DB::table('obrigacoes_financeiras')->where('id', $obrigacao)->value('desfazer_id'));
+    }
+
+    public function test_o_unique_da_diferenca_e_composto_com_o_numero_do_pagamento_e_a_migracao_poe_1_nas_que_existem(): void
+    {
+        $fazenda = $this->fazenda();
+        $obrigacao = $this->obrigacao($fazenda, $this->compra($fazenda, '2026-11-20', 'c-1'), 1000);
+        $this->migracao('pagamento')->down();
+        $origem = $this->parcela($obrigacao, '2026-11-25', 400);
+        $diferenca = $this->parcela($obrigacao, null, 120, ['diferenca_de_forma_pagamento_id' => $origem]);
+        $this->migracao('pagamento')->up();
+
+        $this->assertSame(1, (int) DB::table('formas_pagamento')->where('id', $diferenca)->value('diferenca_do_pagamento'));
+        $this->assertNull(DB::table('formas_pagamento')->where('id', $origem)->value('diferenca_do_pagamento'));
+
+        // O pagamento 2 da mesma parcela pode ter a sua diferença (o composto) ...
+        $this->parcela($obrigacao, null, 75, ['diferenca_de_forma_pagamento_id' => $origem, 'diferenca_do_pagamento' => 2]);
+        $this->assertSame(3, DB::table('formas_pagamento')->count());
+
+        // ... mas o mesmo pagamento não tem duas.
+        $this->expectException(QueryException::class);
+        $this->parcela($obrigacao, null, 33, ['diferenca_de_forma_pagamento_id' => $origem, 'diferenca_do_pagamento' => 2]);
+    }
+
+    public function test_down_do_pagamento_para_com_diferenca_de_pagamento_depois_do_1o_e_devolve_o_unique_simples(): void
+    {
+        $fazenda = $this->fazenda();
+        $obrigacao = $this->obrigacao($fazenda, $this->compra($fazenda, '2026-11-20', 'c-1'), 1000);
+        $origem = $this->parcela($obrigacao, '2026-11-25', 400, ['numero_pagamento' => 1]);
+        $segunda = $this->parcela($obrigacao, null, 75, ['diferenca_de_forma_pagamento_id' => $origem, 'diferenca_do_pagamento' => 2]);
+
+        $this->recusaDescer('pagamento', 'diferença');
+        $this->assertTrue(Schema::hasColumn('formas_pagamento', 'diferenca_do_pagamento'));
+        $this->assertSame(2, DB::table('formas_pagamento')->count(), 'parar não apaga nada');
+
+        // Controle negativo: só com a diferença do pagamento 1, desce e o UNIQUE simples volta.
+        DB::table('formas_pagamento')->where('id', $segunda)->update(['diferenca_do_pagamento' => 1]);
+        $this->migracao('pagamento')->down();
+        $this->assertNotNull($this->indice('formas_pagamento', 'formas_pagamento_diferenca_de_forma_pagamento_id_unique'));
+        $this->assertNull($this->indice('formas_pagamento', 'formas_pagamento_diferenca_pagamento_unique'));
+        $this->assertSame(2, DB::table('formas_pagamento')->count());
+        $this->assertSame($origem, (int) DB::table('formas_pagamento')->where('id', $segunda)->value('diferenca_de_forma_pagamento_id'));
     }
 }

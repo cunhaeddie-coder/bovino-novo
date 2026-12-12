@@ -31,7 +31,7 @@ class FormaPagamentoController extends Controller
             ->whereHas('obrigacaoFinanceira', fn ($q) => $q->where('fazenda_id', $dados['fazenda_id']));
 
         if (($dados['status'] ?? null) === 'pendente') {
-            $query->whereNull('pago_em');
+            $query->pendentes();
         } elseif (($dados['status'] ?? null) === 'pago') {
             $query->whereNotNull('pago_em');
         }

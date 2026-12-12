@@ -2,8 +2,10 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\DB;
 use LogicException;
 
 class FormaPagamento extends Model
@@ -13,7 +15,7 @@ class FormaPagamento extends Model
     protected $fillable = [
         'obrigacao_financeira_id', 'nome', 'unidade', 'valor', 'data', 'vencimento',
         'pago_em', 'meio_liquidacao', 'cotacao_arroba_na_liquidacao', 'valor_liquidado_reais', 'animal_id',
-        'valor_troca', 'diferenca_de_forma_pagamento_id',
+        'valor_troca', 'diferenca_de_forma_pagamento_id', 'numero_pagamento', 'cancelada_em', 'diferenca_do_pagamento',
     ];
 
     protected $casts = [
@@ -24,6 +26,7 @@ class FormaPagamento extends Model
         'cotacao_arroba_na_liquidacao' => 'decimal:2',
         'valor_liquidado_reais' => 'decimal:2',
         'valor_troca' => 'decimal:2',
+        'cancelada_em' => 'datetime',
     ];
 
     protected static function booted(): void
@@ -91,10 +94,25 @@ class FormaPagamento extends Model
                 if ($forma->id !== null && (int) $forma->diferenca_de_forma_pagamento_id === (int) $forma->id) {
                     throw new LogicException('A diferença da troca não pode acertar a própria parcela.');
                 }
+                // LC9: o número do pagamento que gerou a diferença vai no UNIQUE composto. Quem não o diz
+                // ganha o do pagamento em curso da parcela de origem (no mínimo 1).
+                if ($forma->diferenca_do_pagamento === null) {
+                    $numero = (int) DB::table('formas_pagamento')->where('id', $forma->diferenca_de_forma_pagamento_id)->value('numero_pagamento');
+                    $forma->diferenca_do_pagamento = max(1, $numero);
+                }
+            } elseif ($forma->diferenca_do_pagamento !== null) {
+                throw new LogicException('diferenca_do_pagamento só existe numa diferença da troca (com diferenca_de_forma_pagamento_id).');
             }
         };
         static::creating($regra);
         static::updating($regra);
+    }
+
+    // LC8: "pendente" é sem pagamento e sem cancelamento, num escopo só. A parcela cancelada
+    // (compra desfeita, venda anulada, diferença da troca desfeita) não aparece em Pendentes.
+    public function scopePendentes(Builder $query): Builder
+    {
+        return $query->whereNull('pago_em')->whereNull('cancelada_em');
     }
 
     public function obrigacaoFinanceira(): BelongsTo

@@ -26,10 +26,11 @@ class Animal extends Model
 
     protected $table = 'animais';
 
-    protected $fillable = ['fazenda_id', 'lote_id', 'custo_aquisicao', 'status', 'categoria', 'finalidade', 'data_saida', 'tipo_origem', 'mae_id', 'peso_nascimento', 'raca', 'sexo', 'nome', 'funcao_reprodutiva', 'piquete_id'];
+    protected $fillable = ['fazenda_id', 'lote_id', 'custo_aquisicao', 'status', 'categoria', 'finalidade', 'data_saida', 'tipo_origem', 'mae_id', 'peso_nascimento', 'raca', 'sexo', 'nome', 'funcao_reprodutiva', 'piquete_id', 'data_entrada'];
 
     protected $casts = [
         'data_saida' => 'date',
+        'data_entrada' => 'date',
         'custo_aquisicao' => 'decimal:2',
         'peso_nascimento' => 'decimal:2',
     ];
@@ -120,6 +121,17 @@ class Animal extends Model
             if ($animal->getOriginal('status') === 'transferido') {
                 throw new LogicException(
                     "Animal com status original 'transferido' é terminal — nenhuma alteração é permitida."
+                );
+            }
+        });
+
+        // E4 (DE4): `desfeito` é o animal cuja entrada foi desfeita (compra, nascimento, troca,
+        // transferência, recebimento). Terminal como o `transferido`: ninguém o traz de volta (o
+        // desfazer não se desfaz) nem o altera. A passagem de `ativo` para `desfeito` é permitida.
+        static::updating(function (self $animal) {
+            if ($animal->getOriginal('status') === 'desfeito') {
+                throw new LogicException(
+                    "Animal com status original 'desfeito' é terminal — nenhuma alteração é permitida."
                 );
             }
         });

@@ -28,7 +28,9 @@ class ObrigacaoFinanceira extends Model
     // 7º membro, sempre com direcao=a_pagar (a Fazenda deve ao ex-Funcionário).
     // Acertos da etapa 2 (DAc2/DAc4) — compra_insumo_desfeita_id é o 8º membro,
     // sempre com direcao=a_receber (o valor da compra desfeita volta à fazenda).
-    protected $fillable = ['fazenda_id', 'compra_id', 'compra_insumo_id', 'venda_id', 'folha_pagamento_id', 'parcela_arrendamento_id', 'ordem_frete_id', 'item_acerto_rescisao_id', 'compra_insumo_desfeita_id', 'direcao', 'valor'];
+    // Etapa 4 (LC1, DE11) — desfazer_id é o 9º membro, sempre com direcao=a_receber: o dinheiro que
+    // volta à fazenda quando um desfazer (a compra de animais) devolve o que foi pago na data.
+    protected $fillable = ['fazenda_id', 'compra_id', 'compra_insumo_id', 'venda_id', 'folha_pagamento_id', 'parcela_arrendamento_id', 'ordem_frete_id', 'item_acerto_rescisao_id', 'compra_insumo_desfeita_id', 'desfazer_id', 'direcao', 'valor'];
 
     protected $casts = [
         'valor' => 'decimal:2',
@@ -55,16 +57,17 @@ class ObrigacaoFinanceira extends Model
             $deOrdemFrete = $obrigacao->ordem_frete_id !== null;
             $deItemAcertoRescisao = $obrigacao->item_acerto_rescisao_id !== null;
             $deCompraInsumoDesfeita = $obrigacao->compra_insumo_desfeita_id !== null;
-            if (($deCompra ? 1 : 0) + ($deCompraInsumo ? 1 : 0) + ($deVenda ? 1 : 0) + ($deFolhaPagamento ? 1 : 0) + ($deParcelaArrendamento ? 1 : 0) + ($deOrdemFrete ? 1 : 0) + ($deItemAcertoRescisao ? 1 : 0) + ($deCompraInsumoDesfeita ? 1 : 0) !== 1) {
+            $deDesfazer = $obrigacao->desfazer_id !== null;
+            if (($deCompra ? 1 : 0) + ($deCompraInsumo ? 1 : 0) + ($deVenda ? 1 : 0) + ($deFolhaPagamento ? 1 : 0) + ($deParcelaArrendamento ? 1 : 0) + ($deOrdemFrete ? 1 : 0) + ($deItemAcertoRescisao ? 1 : 0) + ($deCompraInsumoDesfeita ? 1 : 0) + ($deDesfazer ? 1 : 0) !== 1) {
                 throw new LogicException(
-                    'ObrigacaoFinanceira precisa ter exatamente um entre compra_id, compra_insumo_id, venda_id, folha_pagamento_id, parcela_arrendamento_id, ordem_frete_id, item_acerto_rescisao_id e compra_insumo_desfeita_id — nunca mais de um, nunca nenhum.'
+                    'ObrigacaoFinanceira precisa ter exatamente um entre compra_id, compra_insumo_id, venda_id, folha_pagamento_id, parcela_arrendamento_id, ordem_frete_id, item_acerto_rescisao_id, compra_insumo_desfeita_id e desfazer_id — nunca mais de um, nunca nenhum.'
                 );
             }
 
-            $direcaoEsperada = ($deVenda || $deCompraInsumoDesfeita) ? 'a_receber' : 'a_pagar';
+            $direcaoEsperada = ($deVenda || $deCompraInsumoDesfeita || $deDesfazer) ? 'a_receber' : 'a_pagar';
             if ($obrigacao->direcao !== $direcaoEsperada) {
                 throw new LogicException(
-                    "ObrigacaoFinanceira de venda_id/compra_insumo_desfeita_id precisa ter direcao='a_receber'; de compra_id/compra_insumo_id/folha_pagamento_id/parcela_arrendamento_id/ordem_frete_id/item_acerto_rescisao_id precisa ter direcao='a_pagar'."
+                    "ObrigacaoFinanceira de venda_id/compra_insumo_desfeita_id/desfazer_id precisa ter direcao='a_receber'; de compra_id/compra_insumo_id/folha_pagamento_id/parcela_arrendamento_id/ordem_frete_id/item_acerto_rescisao_id precisa ter direcao='a_pagar'."
                 );
             }
         };
@@ -112,6 +115,11 @@ class ObrigacaoFinanceira extends Model
         return $this->belongsTo(CompraInsumoDesfeita::class);
     }
 
+    public function desfazer(): BelongsTo
+    {
+        return $this->belongsTo(Desfazer::class);
+    }
+
     public function itemAcertoRescisao(): BelongsTo
     {
         return $this->belongsTo(ItemAcertoRescisao::class);
@@ -127,6 +135,8 @@ class ObrigacaoFinanceira extends Model
     // 'pago'; mistura → 'parcial'. Sem Forma de Pagamento nenhuma (nunca
     // deveria acontecer em dado criado por um Service — todo Service cria
     // ao menos uma) → 'pendente', nunca presume pago por ausência de dado.
+    // Etapa 4 (LC8): a parcela cancelada (compra desfeita, venda anulada) não conta, e a conta
+    // que ficou só com canceladas não está aberta: 'cancelada'.
     protected function status(): Attribute
     {
         return Attribute::get(function () {
@@ -137,6 +147,12 @@ class ObrigacaoFinanceira extends Model
             if ($formas->isEmpty()) {
                 return 'pendente';
             }
+
+            $canceladas = $formas->filter(fn (FormaPagamento $f) => $f->cancelada_em !== null && $f->pago_em === null);
+            if ($canceladas->count() === $formas->count()) {
+                return 'cancelada';
+            }
+            $formas = $formas->reject(fn (FormaPagamento $f) => $canceladas->contains('id', $f->id))->values();
 
             $pagas = $formas->filter(fn (FormaPagamento $f) => $f->pago_em !== null)->count();
 

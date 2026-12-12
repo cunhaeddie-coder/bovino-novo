@@ -242,6 +242,11 @@ class DetalheNegocioService
                     $s['data'] = $animal->data_saida?->toDateString();
                     $s['destino'] = $destinos[$id] ?? null;
                     break;
+                case 'desfeito':
+                    // LC2 (DE4): a entrada foi desfeita. Não é venda, morte nem transferência: a situação é
+                    // `desfeito`, no dia em que o desfazer aconteceu.
+                    $s['data'] = $animal->data_saida?->toDateString();
+                    break;
             }
             $resultado[$id] = $s;
         }
