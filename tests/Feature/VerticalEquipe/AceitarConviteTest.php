@@ -13,6 +13,7 @@ use App\Support\Genero;
 use Illuminate\Cookie\CookieValuePrefix;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\Jornadas\Apoio\Efeitos;
@@ -393,6 +394,63 @@ class AceitarConviteTest extends TestCase
 
         $this->assertSame('pendente', $convite->fresh()->situacao);
         $this->assertTrue(password_verify('senha-do-hugo-5', Usuario::where('email', 'hugo.maia@exemplo.test')->sole()->senha), 'a conta que existia não mudou');
+    }
+
+    // --- a senha de quem cria a conta pelo convite (DA5: o quarto lugar da `SenhaNova`)
+
+    /** @return array<string, array{string, string}> */
+    public static function senhasRecusadas(): array
+    {
+        return [
+            'senha curta' => ['curta7!', 'A senha precisa ter pelo menos 8 caracteres.'],
+            'senha vazada' => ['Cavalo-Azul-77', 'Essa senha é muito comum e fácil de adivinhar. Crie uma senha mais forte.'],
+        ];
+    }
+
+    #[DataProvider('senhasRecusadas')]
+    public function test_aceitar_criando_a_conta_recusa_a_senha_curta_ou_vazada_e_nada_nasce(string $senha, string $frase): void
+    {
+        // O serviço de senhas vazadas responde de mentira, sem rede: a cauda do hash da `Cavalo-Azul-77`; a boa nunca aparece.
+        config(['bovino.senha.conferir_vazamento' => true]);
+        Http::fake(['api.pwnedpasswords.com/range/*' => Http::response(substr(strtoupper(sha1('Cavalo-Azul-77')), 5).':4321', 200)]);
+        $token = $this->tokenNovo();
+        $convite = $this->conviteGravado($this->fazenda, $this->ana, 'karen.lopes@exemplo.test', $token, ['nome' => 'Karen Lopes']);
+
+        $efeitos = Efeitos::de(fn () => $this->criarConta($token, ['nome' => 'Karen Lopes', 'senha' => $senha, 'senha_confirmacao' => $senha]));
+
+        $efeitos->nadaNovo('senha recusada');
+        $efeitos->retorno->assertStatus(422)->assertJsonValidationErrors('senha')->assertJsonPath('errors.senha.0', $frase);
+        $this->assertSame(0, Usuario::where('email', 'karen.lopes@exemplo.test')->count());
+        $this->assertSame(0, Papel::where('fazenda_id', $this->fazenda->id)->where('papel', 'gerente')->count());
+        $this->assertSame(0, AceiteTermos::count());
+        $this->assertSame('pendente', $convite->fresh()->situacao, 'o convite continua pendente');
+
+        // A mesma conta, com a senha boa, ainda aceita o convite.
+        $this->criarConta($token, ['nome' => 'Karen Lopes'])->assertCreated();
+    }
+
+    public function test_a_senha_curta_vem_na_mesma_resposta_dos_outros_campos_errados(): void
+    {
+        // A validação dos campos (inclusive o tamanho da senha) vem junta, antes de olhar o convite e o serviço de fora.
+        $token = $this->tokenNovo();
+        $this->conviteGravado($this->fazenda, $this->ana, 'nara.dias@exemplo.test', $token, ['nome' => 'Nara Dias']);
+
+        $efeitos = Efeitos::de(fn () => $this->criarConta($token, ['nome' => 'N', 'senha' => 'curta7!', 'senha_confirmacao' => 'curta7!']));
+
+        $efeitos->nadaNovo('campos errados');
+        $efeitos->retorno->assertStatus(422)->assertJsonValidationErrors(['nome', 'senha'])
+            ->assertJsonPath('errors.senha.0', 'A senha precisa ter pelo menos 8 caracteres.');
+    }
+
+    public function test_a_senha_vazada_sem_conferencia_ligada_passa_e_a_curta_nao(): void
+    {
+        // Controle: com a conferência de vazamento desligada só a regra do tamanho vale.
+        config(['bovino.senha.conferir_vazamento' => false]);
+        $token = $this->tokenNovo();
+        $this->conviteGravado($this->fazenda, $this->ana, 'lia.neves@exemplo.test', $token, ['nome' => 'Lia Neves']);
+
+        $this->criarConta($token, ['nome' => 'Lia Neves', 'senha' => 'curta7!', 'senha_confirmacao' => 'curta7!'])->assertStatus(422);
+        $this->criarConta($token, ['nome' => 'Lia Neves', 'senha' => 'Cavalo-Azul-77', 'senha_confirmacao' => 'Cavalo-Azul-77'])->assertCreated();
     }
 
     public function test_aceitar_criando_a_conta_so_vale_do_endereco_do_site(): void

@@ -10,10 +10,12 @@ use Illuminate\Cache\NullStore;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Cache\Repository;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use LogicException;
+use Tests\Feature\VerticalAutenticacao\Apoio\ArmazemQueFalhaNoIncremento;
 use Tests\Feature\VerticalAutenticacao\Apoio\ArmazemQueIntercala;
 use Tests\TestCase;
 
@@ -77,6 +79,46 @@ class ContagemAtomicaTest extends TestCase
         $this->armazem->armar(md5('entrar'.'jose@fazenda.com|127.0.0.1'), ArmazemQueIntercala::DEPOIS_DA_LEITURA);
 
         $this->entrar('jose@fazenda.com')->assertStatus(429);
+    }
+
+    public function test_se_o_incremento_falha_uma_vez_repete_e_a_contagem_segue(): void
+    {
+        $armazem = new ArmazemQueFalhaNoIncremento('chave-que-vence', 1);
+        Cache::store()->setStore($armazem);
+
+        $this->assertSame(1, RateLimiter::increment('chave-que-vence', 60));
+        $this->assertSame(2, $armazem->chamadas, 'repetiu uma vez');
+        $this->assertSame(2, RateLimiter::increment('chave-que-vence', 60), 'a contagem seguiu de onde parou');
+    }
+
+    public function test_se_o_incremento_falha_duas_vezes_conta_como_acima_de_qualquer_limite(): void
+    {
+        $armazem = new ArmazemQueFalhaNoIncremento('chave-que-vence', 2);
+        Cache::store()->setStore($armazem);
+
+        $this->assertSame(PHP_INT_MAX, RateLimiter::increment('chave-que-vence', 60));
+        $this->assertSame(2, $armazem->chamadas, 'repetiu uma vez só, sem laço');
+    }
+
+    public function test_a_trava_de_entrada_falha_fechada_quando_o_incremento_falha_duas_vezes(): void
+    {
+        $chave = 'trava-entrada:'.sha1('jose@fazenda.com');
+        Cache::store()->setStore(new ArmazemQueFalhaNoIncremento($chave, 2));
+
+        try {
+            app(TravaDeEntrada::class)->reservar('jose@fazenda.com');
+            $this->fail('a trava devia recusar quando a contagem falha duas vezes');
+        } catch (HttpResponseException $e) {
+            $this->assertSame(429, $e->getResponse()->getStatusCode());
+        }
+    }
+
+    public function test_limite_da_rota_recusa_com_429_quando_o_incremento_falha_duas_vezes(): void
+    {
+        app(AuthService::class)->registrar('José', 'jose@fazenda.com', null, 'senha123');
+        Cache::store()->setStore(new ArmazemQueFalhaNoIncremento(md5('entrar'.'jose@fazenda.com|127.0.0.1'), 2));
+
+        $this->entrar('jose@fazenda.com', 'senha123')->assertStatus(429);
     }
 
     public function test_devolver_sem_contagem_nao_deixa_saldo(): void
