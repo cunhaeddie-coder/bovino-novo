@@ -45,10 +45,6 @@ class ConsumoInsumoService
             throw new DomainException('chave_idempotencia não pode ser vazia.');
         }
 
-        if ($existente = ConsumoInsumo::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->first()) {
-            return ['reenvio_detectado' => true, 'consumo' => $existente];
-        }
-
         // SCHEMA-CONTRATO-CONSUMO-INSUMO.md §3 — quantidade <= 0 nunca é um
         // fato real, mesma disciplina de "preço <= 0 não é Compra válida".
         if ($quantidade <= 0) {
@@ -64,6 +60,15 @@ class ConsumoInsumoService
 
                 if (! $insumo) {
                     throw new DomainException("Insumo #{$insumoId} não encontrado ou não pertence a esta Fazenda.");
+                }
+
+                // INV-028 — o reenvio é conferido DEPOIS da trava do Insumo (no
+                // molde de VendaService): quem esperou a trava e chega com a
+                // chave de um consumo que acabou de gravar recebe o reenvio, não
+                // o "Só há N no estoque". Escopo da Fazenda: nunca devolve o
+                // registro de outra operação (INV-037, INV-067).
+                if ($existente = ConsumoInsumo::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->lockForUpdate()->first()) {
+                    return ['reenvio_detectado' => true, 'consumo' => $existente];
                 }
 
                 // INV-035 — recheck dentro da transação, sob lockForUpdate:
