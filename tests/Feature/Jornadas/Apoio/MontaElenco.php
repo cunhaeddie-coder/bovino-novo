@@ -63,22 +63,66 @@ trait MontaElenco
         $this->fazendaId = (int) $criada->json('fazenda.id');
     }
 
-    protected function entrar(string $email): void
+    protected function entrar(string $email, string $senha = self::SENHA): void
     {
         $this->cookies = [];
-        $resposta = $this->chamar('POST', '/api/auth/login', ['identificador' => $email, 'senha' => self::SENHA])->assertOk();
+        $resposta = $this->chamar('POST', '/api/auth/login', ['identificador' => $email, 'senha' => $senha])->assertOk();
+        $this->cookies = $this->sessaoDe($resposta);
+    }
+
+    /** O cookie de sessão que uma resposta abriu (o login e o "aceitar criando a conta"). @return array<string,string> */
+    protected function sessaoDe(TestResponse $resposta): array
+    {
         $nome = config('session.cookie');
         $cookie = $resposta->getCookie($nome, false);
-        Assert::assertNotNull($cookie, 'o login do site deve abrir a sessão em cookie');
-        $this->cookies = [$nome => CookieValuePrefix::remove(app('encrypter')->decrypt($cookie->getValue(), false))];
+        Assert::assertNotNull($cookie, 'a resposta deve abrir a sessão em cookie');
+
+        return [$nome => CookieValuePrefix::remove(app('encrypter')->decrypt($cookie->getValue(), false))];
+    }
+
+    /** O cookie da sessão em uso: guardar para voltar a ela depois (cada aparelho tem o seu). @return array<string,string> */
+    protected function sessaoAtual(): array
+    {
+        return $this->cookies;
+    }
+
+    /** @param  array<string,string>  $sessao */
+    protected function usarSessao(array $sessao): void
+    {
+        $this->cookies = $sessao;
+    }
+
+    /**
+     * O token (depois de "#t=") do último e-mail da classe mandado a esse endereço, lido do Mail::fake.
+     *
+     * @param  class-string  $classe
+     */
+    protected function tokenDoEmail(string $classe, string $destino): string
+    {
+        $enviados = Mail::sent($classe, fn ($mail) => $mail->hasTo($destino));
+        Assert::assertNotEmpty($enviados->all(), "esperava um e-mail {$classe} para {$destino}");
+        $link = (string) $enviados->last()->link;
+        Assert::assertStringContainsString('#t=', $link);
+
+        return substr($link, strpos($link, '#t=') + 3);
     }
 
     /** Cada requisição real tem o seu próprio container: zera o que o Store e o guard guardam em memória. */
     protected function chamar(string $metodo, string $uri, array $corpo = []): TestResponse
     {
-        app('session.store')->flush();
-        app('auth')->forgetGuards();
+        if (config('session.driver') === 'database') {
+            // Sessão em banco (DA18): cada requisição real tem o próprio container e o driver relê o banco.
+            app('auth')->forgetGuards();
+            app()->forgetInstance('auth.driver');
+            app('session')->forgetDrivers();
+            app()->forgetInstance('session.store');
+        } else {
+            app('session.store')->flush();
+            app('auth')->forgetGuards();
+        }
 
+        // O `withCookie` do Laravel acumula no teste: sem zerar, a sessão anterior voltaria numa chamada sem login.
+        $this->defaultCookies = [];
         $teste = $this->withCredentials()->withHeaders(['Origin' => self::SITE, 'Referer' => self::SITE.'/']);
         foreach ($this->cookies as $nome => $valor) {
             $teste = $teste->withCookie($nome, $valor);

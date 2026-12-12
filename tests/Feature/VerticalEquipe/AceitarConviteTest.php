@@ -311,7 +311,7 @@ class AceitarConviteTest extends TestCase
         $convite = $this->conviteGravado($this->fazenda, $this->ana, $email, $token, ['nome' => $nome]);
 
         $efeitos = Efeitos::de(fn () => $this->criarConta($token, ['nome' => $nome, 'genero' => $genero, 'senha' => $senha, 'senha_confirmacao' => $senha]));
-        $efeitos->exatamente(['aceites_termos' => 1, 'eventos_conta' => 3, 'papeis' => 1, 'usuarios' => 1], ['membro_entrou'], 'aceitar criando a conta');
+        $efeitos->exatamente(['aceites_termos' => 1, 'papeis' => 1, 'usuarios' => 1], ['membro_entrou'], 'aceitar criando a conta', ['conta_criada', 'termos_aceitos', 'email_confirmado']);
         $resposta = $efeitos->retorno->assertCreated()->assertJsonPath('fazenda.id', $this->fazenda->id)->assertJsonPath('fazenda.papel', 'gerente');
         $this->assertSame(['estado', 'fuso', 'id', 'nome', 'papel'], $this->chavesOrdenadas($resposta->json('fazenda')), 'as chaves do POST /api/fazendas');
 
