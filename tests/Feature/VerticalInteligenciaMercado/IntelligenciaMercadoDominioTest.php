@@ -67,6 +67,29 @@ class IntelligenciaMercadoDominioTest extends TestCase
         $this->inteligencia->cotacoesRealizadas($this->usuario, $this->fazendaConsultante);
     }
 
+    public function test_recusa_diz_o_nome_da_fazenda_e_nao_o_numero(): void
+    {
+        $outra = Fazenda::create(['nome' => 'Boa Esperança', 'estado' => 'GO']);
+        Papel::create(['usuario_id' => $this->usuario, 'fazenda_id' => $outra->id, 'papel' => 'dono']);
+
+        try {
+            $this->inteligencia->cotacoesRealizadas($this->usuario, $outra->id);
+            $this->fail('a consulta sem plano devia ser recusada');
+        } catch (DomainException $e) {
+            $this->assertSame('A Fazenda Boa Esperança não tem acesso à Inteligência de Mercado no plano atual.', $e->getMessage());
+        }
+
+        // O nome que já começa com "Fazenda" não repete a palavra.
+        $this->fazendaConsultante = Fazenda::create(['nome' => 'Fazenda Alegria', 'estado' => 'SP'])->id;
+        Papel::create(['usuario_id' => $this->usuario, 'fazenda_id' => $this->fazendaConsultante, 'papel' => 'dono']);
+        try {
+            $this->inteligencia->cotacoesRealizadas($this->usuario, $this->fazendaConsultante);
+            $this->fail('a consulta sem plano devia ser recusada');
+        } catch (DomainException $e) {
+            $this->assertSame('A Fazenda Alegria não tem acesso à Inteligência de Mercado no plano atual.', $e->getMessage());
+        }
+    }
+
     public function test_usuario_sem_relacao_com_fazenda_e_recusado(): void
     {
         Feature::for(Fazenda::find($this->fazendaConsultante))->activate(IntelligenciaMercadoService::FEATURE);

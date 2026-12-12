@@ -38,7 +38,7 @@ class IntelligenciaMercadoService
         $fazenda = Fazenda::findOrFail($fazendaId);
         if (! Feature::for($fazenda)->active(self::FEATURE)) {
             throw new DomainException(
-                "Fazenda #{$fazendaId} não tem acesso a Inteligência de Mercado no plano atual."
+                "A {$fazenda->nomeNaFrase()} não tem acesso à Inteligência de Mercado no plano atual."
             );
         }
 
