@@ -19,8 +19,8 @@ use Tests\TestCase;
  * (E4-A2.04): hoje falham porque a rota `POST /api/animais/{animal}/corrigir-cadastro` não existe.
  * Valores diferentes em tudo (R3); os dias saem de `HojeDaFazenda`.
  *
- * LACUNA (todo o arquivo): a rota e o corpo (só os campos que mudam; `mae_id` nulo tira a mãe) não estão no desenho;
- * a leitura é a da `NomeDoAnimalService`.
+ * A rota e o corpo (só os campos que mudam; `mae_id` nulo tira a mãe) estão fixados na LC2.1 e na LC2.27;
+ * o molde é o da `NomeDoAnimalService`.
  */
 class CorrigirCadastroTest extends TestCase
 {
@@ -60,7 +60,7 @@ class CorrigirCadastroTest extends TestCase
         $this->assertSame(['raca' => 'Girolando'], $correcoes['depois']);
         $this->assertSame('Bruno Costa', $correcoes['itens'][0]['por']);
         $this->assertSame($this->dia(0), $correcoes['itens'][0]['data']);
-        $this->assertSame('Foi lançada como Nelore', $correcoes['itens'][0]['motivo'], 'LACUNA: o motivo vem na linha do histórico');
+        $this->assertSame('Foi lançada como Nelore', $correcoes['itens'][0]['motivo'], 'o motivo vem na linha do histórico (LC2.27)');
         $this->assertGreaterThan($eventos, $this->eventos(), 'a correção vira evento (INV-010)');
         $this->assertSame($fora['cadastro'] + 1, DB::table('animal_cadastro_historico')->count());
     }
@@ -83,7 +83,7 @@ class CorrigirCadastroTest extends TestCase
         $animal = $this->animal(['sexo' => 'macho', 'raca' => 'Nelore']);
         $foto = $this->fotografia();
 
-        // LACUNA: a tela manda os campos todos, preenchidos com o que está gravado; o igual não é correção
+        // LC2.27: a tela manda os campos todos, preenchidos com o que está gravado; o igual não é correção
         $this->corrigir($animal->id, ['sexo' => 'macho', 'raca' => 'Nelore'], 'corrige-igual')->assertSuccessful();
         $this->assertSame($foto['cadastro'], DB::table('animal_cadastro_historico')->count(), 'nada mudou, nada é gravado');
 
@@ -143,7 +143,7 @@ class CorrigirCadastroTest extends TestCase
         $deOutra = $this->animal(['sexo' => 'femea', 'categoria' => 'adulto'], $this->outraFazenda());
         $foto = $this->fotografia();
 
-        // LACUNA: as frases dessas três recusas não estão no desenho; os testes fixam só a recusa sem efeito
+        // LC2.29: as frases dessas três recusas estão na FR1; os testes fixam só a recusa sem efeito
         $this->corrigir($cria->id, ['mae_id' => $touro->id], 'mae-macho')->assertStatus(422);
         $this->corrigir($cria->id, ['mae_id' => $deOutra->id], 'mae-de-outra-fazenda')->assertStatus(422);
         $this->corrigir($cria->id, ['mae_id' => $cria->id], 'mae-ela-mesma')->assertStatus(422);
@@ -178,7 +178,7 @@ class CorrigirCadastroTest extends TestCase
 
         $resposta = $this->corrigir($vaca->id, ['sexo' => 'macho'], 'corrige-cio');
 
-        // LACUNA: a frase do cio, do parto e da marca não está no desenho; segue o molde da prenhez
+        // LC2.28: a frase do cio, do parto e da marca está na FR1; segue o molde da prenhez
         $resposta->assertStatus(422);
         $this->assertStringStartsWith("O sexo não se corrige: a vaca nº {$vaca->id} ", $resposta->json('mensagem'));
         $this->assertStringContainsString($this->br($this->dia(4)), $resposta->json('mensagem'));
@@ -188,7 +188,7 @@ class CorrigirCadastroTest extends TestCase
     public function test_o_sexo_nao_se_corrige_com_parto(): void
     {
         $vaca = $this->animal(['sexo' => 'femea', 'categoria' => 'adulto']);
-        $cria = $this->animal(['sexo' => 'macho', 'categoria' => 'bezerro', 'mae_id' => $vaca->id, 'tipo_origem' => 'nascimento', 'data_entrada' => $this->dia(6)]);
+        $cria = $this->animal(['sexo' => 'macho', 'categoria' => 'bezerro', 'mae_id' => $vaca->id, 'tipo_origem' => 'nascido_na_fazenda', 'data_entrada' => $this->dia(6)]);
         $foto = $this->fotografia();
 
         $resposta = $this->corrigir($vaca->id, ['sexo' => 'macho'], 'corrige-parto');
@@ -202,8 +202,8 @@ class CorrigirCadastroTest extends TestCase
 
     public function test_o_sexo_nao_se_corrige_com_a_marca_de_touro_nem_a_de_rufiao(): void
     {
-        // LACUNA: o desenho cita só a "marca de futuro touro"; a do rufião também é só de macho (guarda do `Animal`),
-        // então a leitura é a mesma recusa com frase, não um erro 500.
+        // LC2.28: o desenho cita só a "marca de futuro touro"; a do rufião também é só de macho (guarda do `Animal`),
+        // então é a mesma recusa com frase, não um erro 500.
         $futuroTouro = $this->animal(['sexo' => 'macho', 'categoria' => 'jovem', 'funcao_reprodutiva' => 'touro']);
         $rufiao = $this->animal(['sexo' => 'macho', 'categoria' => 'adulto', 'funcao_reprodutiva' => 'rufiao']);
         $semMarca = $this->animal(['sexo' => 'macho', 'categoria' => 'jovem']);
@@ -239,7 +239,7 @@ class CorrigirCadastroTest extends TestCase
         $foto = $this->fotografia();
 
         foreach (['categoria' => 'adulto', 'finalidade' => 'leite', 'custo_aquisicao' => 1.0, 'status' => 'vendido', 'nome' => 'Faísca', 'lote_id' => 1] as $campo => $valor) {
-            // LACUNA: campo que a correção não conhece é recusado (422), não ignorado em silêncio
+            // LC2.27: campo que a correção não conhece é recusado (422), não ignorado em silêncio
             $this->corrigir($animal->id, [$campo => $valor], "corrige-{$campo}")->assertStatus(422);
         }
 

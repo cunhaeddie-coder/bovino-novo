@@ -86,7 +86,7 @@ class NascimentoPelaTelaTest extends TestCase
 
         $linha = DB::table('nascimentos')->where('id', $r['nascimento']->id)->first();
         $this->assertSame($vaca->id, (int) $linha->mae_id);
-        $this->assertEquals(0, $linha->nasceu_morto);
+        $this->assertEquals(0, $linha->mortos);
         $this->assertSame($dia, $this->diaDe($linha->data_nascimento));
 
         $evento = $this->eventos('nascimento_registrado')->sole();
@@ -134,7 +134,7 @@ class NascimentoPelaTelaTest extends TestCase
         $this->assertCount(1, $this->eventos('nascimento_registrado'));
     }
 
-    /** LACUNA: a lista de "parto previsto" não existe na API; escolhi o campo `parto_registrado_em` de `GET /api/confirmacoes-prenhez`. */
+    /** LC2.7: o parto previsto sai da lista pelo campo `parto_registrado_em` de `GET /api/confirmacoes-prenhez`. */
     public function test_o_parto_previsto_da_mae_sai_da_lista(): void
     {
         $vaca = $this->vaca();
@@ -151,14 +151,14 @@ class NascimentoPelaTelaTest extends TestCase
         $lista = $this->withHeader('Authorization', "Bearer {$this->token}")->getJson("/api/confirmacoes-prenhez?fazenda_id={$this->fazenda}")->assertOk()->json('confirmacoes');
         $item = collect($lista)->firstWhere('vaca_id', $vaca);
         $this->assertNotNull($item);
-        $this->assertArrayHasKey('parto_registrado_em', $item, 'LACUNA: nome do campo');
+        $this->assertArrayHasKey('parto_registrado_em', $item);
 
         return $item['parto_registrado_em'];
     }
 
     // ---- o nascido morto -------------------------------------------------------------------
 
-    /** LACUNA: o tipo do item na ficha da mãe ("parto", com `nasceu_morto`) é escolha minha. */
+    /** LC2.8: a ficha da mãe guarda o `parto` com `{data, nascimento_id, filhotes, mortos, nasceu_morto}`. */
     public function test_o_nascido_morto_nao_cria_animal_e_fica_no_historico_da_mae(): void
     {
         $vaca = $this->vaca();
@@ -170,7 +170,7 @@ class NascimentoPelaTelaTest extends TestCase
         $this->assertSame([], $r['nascimento']->animal_ids);
         $this->assertSame($antes['animais'], $this->retrato()['animais'], 'nenhum animal nasce');
         $linha = DB::table('nascimentos')->where('id', $r['nascimento']->id)->first();
-        $this->assertEquals(1, $linha->nasceu_morto);
+        $this->assertEquals(1, $linha->mortos);
         $this->assertSame($vaca->id, (int) $linha->mae_id);
         $this->assertCount(1, $this->eventos('nascimento_registrado'));
 
@@ -178,10 +178,48 @@ class NascimentoPelaTelaTest extends TestCase
         $parto = collect($historico)->firstWhere('tipo', 'parto');
         $this->assertNotNull($parto, 'a ficha da mãe guarda o parto');
         $this->assertTrue($parto['nasceu_morto']);
+        $this->assertSame(1, $parto['mortos']);
+        $this->assertSame([], $parto['filhotes']);
+        $this->assertSame($r['nascimento']->id, $parto['nascimento_id']);
         $this->assertSame($dia, $parto['data']);
     }
 
-    /** LACUNA: sem mãe, o nascido morto não tem onde ficar; recusei (a frase não está no desenho). */
+    /** LC2.8: gêmeos com um morto são um nascimento com um animal e `mortos = 1`; o morto não guarda sexo nem raça. */
+    public function test_gemeos_com_um_morto_e_um_nascimento_com_um_animal_e_um_morto(): void
+    {
+        $vaca = $this->vaca();
+        $dia = $this->dia(-2);
+        $antes = $this->retrato();
+
+        $r = $this->parir([
+            ['mae_id' => $vaca->id, 'sexo' => 'femea', 'peso_nascimento' => 28.5, 'identificacao' => '910'],
+            ['mae_id' => $vaca->id, 'nasceu_morto' => true],
+        ], $dia);
+
+        $this->assertCount(1, $r['nascimento']->animal_ids, 'só o vivo vira animal');
+        $this->assertSame($antes['animais'] + 1, $this->retrato()['animais']);
+        $this->assertSame($antes['nascimentos'] + 1, $this->retrato()['nascimentos'], 'um nascimento só');
+        $linha = DB::table('nascimentos')->where('id', $r['nascimento']->id)->first();
+        $this->assertEquals(1, $linha->mortos);
+        $this->assertSame($vaca->id, (int) $linha->mae_id);
+        $this->assertSame(1, DB::table('animais')->where('mae_id', $vaca->id)->count());
+        $this->assertSame('femea', DB::table('animais')->where('id', $r['nascimento']->animal_ids[0])->value('sexo'));
+
+        $parto = collect(app(FichaDoAnimal::class)->de($this->bruno, $this->fazenda, $vaca->id)['historico'])->firstWhere('tipo', 'parto');
+        $this->assertSame(1, $parto['mortos']);
+        $this->assertTrue($parto['nasceu_morto'], 'mortos > 0');
+        $this->assertSame($r['nascimento']->animal_ids, $parto['filhotes']);
+        $this->assertSame($dia, $parto['data']);
+
+        // controle: os dois vivos não deixam morto nenhum
+        $outra = $this->vaca();
+        $vivos = $this->parir([['mae_id' => $outra->id, 'sexo' => 'macho'], ['mae_id' => $outra->id, 'sexo' => 'femea']], $dia, 'gemeos-vivos');
+        $this->assertEquals(0, DB::table('nascimentos')->where('id', $vivos['nascimento']->id)->value('mortos'));
+        $partoVivo = collect(app(FichaDoAnimal::class)->de($this->bruno, $this->fazenda, $outra->id)['historico'])->firstWhere('tipo', 'parto');
+        $this->assertFalse($partoVivo['nasceu_morto']);
+    }
+
+    /** LC2.8: sem mãe, o nascido morto não tem onde ficar (a frase está na FR1; só a recusa é conferida). */
     public function test_o_nascido_morto_sem_a_mae_e_recusado(): void
     {
         $antes = $this->retrato();
@@ -250,7 +288,7 @@ class NascimentoPelaTelaTest extends TestCase
 
     // ---- a mãe e o dia (INV-072, FD2, DE8) -------------------------------------------------
 
-    /** LACUNA: as frases da mãe que não é fêmea ou não tem sexo não estão no desenho; só a recusa é conferida. */
+    /** LC2.10: só fêmea. A mãe a sexar recebe a frase de hoje (LC2.4); a do macho está na FR1 (só a recusa é conferida). */
     public function test_a_mae_precisa_ser_femea(): void
     {
         $touro = $this->animal(['sexo' => 'macho', 'categoria' => 'reprodutor']);
@@ -258,7 +296,7 @@ class NascimentoPelaTelaTest extends TestCase
         $antes = $this->retrato();
 
         $this->recusado(fn () => $this->parir([['mae_id' => $touro->id, 'sexo' => 'macho']], null, 'mae-macho'));
-        $this->recusado(fn () => $this->parir([['mae_id' => $semSexo->id, 'sexo' => 'macho']], null, 'mae-a-sexar'));
+        $this->recusado(fn () => $this->parir([['mae_id' => $semSexo->id, 'sexo' => 'macho']], null, 'mae-a-sexar'), "Informe o sexo do nº {$semSexo->id} em Animais antes.");
 
         $this->assertSame($antes, $this->retrato());
     }
@@ -363,7 +401,7 @@ class NascimentoPelaTelaTest extends TestCase
         $this->assertSame(1, (int) $linha->ocorrencia);
         $this->assertSame($this->bruno, (int) $linha->usuario_id);
         $this->assertSame('lancei por engano', $linha->motivo);
-        $this->assertSame($this->bruno, (int) $this->eventos('nascimento_desfeito')->sole()->usuario_id, 'LACUNA: nome do evento');
+        $this->assertSame($this->bruno, (int) $this->eventos('nascimento_desfeito')->sole()->usuario_id);
 
         $depois = $this->retrato();
         $this->assertSame($antes['desfazeres'] + 1, $depois['desfazeres']);
@@ -410,7 +448,7 @@ class NascimentoPelaTelaTest extends TestCase
         $this->assertSame('ativo', DB::table('animais')->where('id', $bezerra)->value('status'));
     }
 
-    /** LACUNA: o `tipo` do fato da desmama ("desmama") e a frase dele não estão fechados; só o tipo é conferido. */
+    /** LC2.5: o fato `desmama` segura o desfazer do nascimento. */
     public function test_a_desmama_do_bezerro_segura_o_desfazer(): void
     {
         $vaca = $this->vaca();
@@ -437,7 +475,7 @@ class NascimentoPelaTelaTest extends TestCase
 
         $this->assertTrue($reenvio['reenvio_detectado']);
         $this->assertSame($primeiro['desfazer']->id, $reenvio['desfazer']->id);
-        $this->assertStringContainsString('já foi desfeito', $mensagem, 'LACUNA: a frase');
+        $this->assertStringContainsString('já foi desfeito', $mensagem);
         $this->assertSame($antes, $this->retrato());
     }
 
@@ -454,7 +492,7 @@ class NascimentoPelaTelaTest extends TestCase
         $this->assertSame($antes, $this->retrato());
     }
 
-    /** LACUNA: o nascido morto não tem animal, então nada o segura; assumi que se desfaz e a mãe volta a ter o parto previsto. */
+    /** LC2.5 e LC2.7: o nascido morto não tem animal, então nada o segura; desfaz, e a mãe volta a ter o parto previsto. */
     public function test_desfazer_o_nascido_morto_tira_o_parto_da_ficha_da_mae(): void
     {
         $vaca = $this->vaca();

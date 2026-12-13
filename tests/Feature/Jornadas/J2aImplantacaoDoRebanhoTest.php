@@ -90,7 +90,7 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
         $this->assertCount(12, $vacas);
         $this->assertCount(5, $bezerros);
         $pend = $this->ler('/api/animais')->assertOk()->json('pendencias');
-        $this->assertSame(['a_sexar' => 5, 'sem_categoria' => 0], $pend);
+        $this->assertEquals(['a_sexar' => 5, 'sem_categoria' => 0, 'valor_de_desmama' => 0, 'sugestoes' => []], $pend);
 
         // ---- 2a.4 informar o sexo dos bezerros: 3 machos e 2 fêmeas (E5, completar dados) ----
         Efeitos::de(fn () => $this->acao('/api/animais/completar', [
@@ -103,7 +103,7 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
             ->exatamente(['animal_cadastro_historico' => 1], ['cadastro_do_animal_completado'], '2a.4 informar o sexo');
         $this->assertSame(3, DB::table('animais')->where('id', '>=', $bezerros[0])->where('id', '<=', $bezerros[4])->where('sexo', 'macho')->count());
         $this->assertSame(14, DB::table('animais')->where('sexo', 'femea')->count());
-        $this->assertSame(['a_sexar' => 0, 'sem_categoria' => 0], $this->ler('/api/animais')->json('pendencias'));
+        $this->assertEquals(['a_sexar' => 0, 'sem_categoria' => 0, 'valor_de_desmama' => 0, 'sugestoes' => []], $this->ler('/api/animais')->json('pendencias'));
         $this->assertSame(0, DB::table('animais')->where('sexo', 'a_sexar')->count());
         // O valor declarado não muda com a informação do sexo.
         $this->assertSame(5, DB::table('animais')->where('custo_aquisicao', '1650.00')->count());
@@ -138,7 +138,7 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
         $this->assertSame([null, $pares[0]->id, null, $pares[2]->id], $pares->pluck('mae_id')->all());
         $this->assertSame(['femea', 'a_sexar', 'femea', 'a_sexar'], $pares->pluck('sexo')->all());
         $this->assertSame(['adulto', 'bezerro', 'adulto', 'bezerro'], $pares->pluck('categoria')->all());
-        $this->assertSame(['a_sexar' => 2, 'sem_categoria' => 0], $this->ler('/api/animais')->json('pendencias'));
+        $this->assertEquals(['a_sexar' => 2, 'sem_categoria' => 0, 'valor_de_desmama' => 0, 'sugestoes' => []], $this->ler('/api/animais')->json('pendencias'));
 
         // ---- 2a.7 compra de insumo (a vacina), do fornecedor B: 20 doses a R$ 6,40 -------------
         Efeitos::de(fn () => $this->acao('/api/compras-insumo', [
@@ -365,6 +365,6 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
         $this->assertCount(28, $animais);
         $this->assertSame(25, $animais->where('status', 'ativo')->count());
         $this->assertSame(3, $animais->where('status', 'vendido')->count());
-        $this->assertSame(['a_sexar' => 2, 'sem_categoria' => 0], $this->ler('/api/animais')->json('pendencias'));
+        $this->assertEquals(['a_sexar' => 2, 'sem_categoria' => 0, 'valor_de_desmama' => 0, 'sugestoes' => []], $this->ler('/api/animais')->json('pendencias'));
     }
 }

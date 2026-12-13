@@ -9,6 +9,8 @@ use App\Services\FichaDoAnimal;
 use App\Services\LoteService;
 use App\Services\MorteService;
 use App\Services\ProtocoloReprodutivoService;
+use App\Services\ReclassificacaoCategoriaService;
+use App\Services\ReclassificacaoFinalidadeService;
 use App\Services\VoltaAoRebanhoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -116,7 +118,7 @@ class MorteOuSumicoTest extends TestCase
         $this->assertSame('morto', $this->animalDb($id)->status);
     }
 
-    /** LACUNA: "outra" grava o texto digitado em `causa` (a DE14 só dá `tipo` e `observacao` à tabela). */
+    /** LC2.16: "outra" grava em `causa` o texto digitado (sem espaços nas pontas); sem texto, recusa. */
     public function test_a_causa_outra_grava_o_texto_e_sem_texto_e_recusada(): void
     {
         $id = $this->vaca(2500.0);
@@ -130,7 +132,7 @@ class MorteOuSumicoTest extends TestCase
         $this->assertSame('Intoxicação por planta', DB::table('mortes')->sole()->causa);
     }
 
-    /** LACUNA: a causa fora da lista é recusada (a lista curta é a RB3); a frase não está no desenho. */
+    /** LC2.16: a causa fora da lista (RB3) e a do outro tipo são recusadas; as frases estão na FR1. */
     public function test_causa_fora_da_lista_e_causa_do_outro_tipo_sao_recusadas(): void
     {
         $id = $this->vaca(2500.0);
@@ -263,11 +265,11 @@ class MorteOuSumicoTest extends TestCase
         $this->assertSame($morte, (int) $volta->morte_id);
         $this->assertSame($dia, $this->diaDe($volta->dia));
         $this->assertSame($this->bruno, (int) $volta->usuario_id);
-        $this->assertSame($this->bruno, (int) $this->eventos('animal_voltou')->sole()->usuario_id, 'LACUNA: nome do evento');
+        $this->assertSame($this->bruno, (int) $this->eventos('animal_voltou')->sole()->usuario_id);
         $this->assertSame($linhaAntes, (array) DB::table('mortes')->where('id', $morte)->first(), 'o sumiço não muda: é fato (INV-026)');
     }
 
-    /** LACUNA: os tipos dos itens do histórico ("sumiu" e "voltou") e os campos são escolha minha. */
+    /** LC2.1: os itens da ficha `sumiu` e `voltou` (LC2.2). */
     public function test_o_historico_guarda_os_dois_fatos_o_sumico_e_a_volta(): void
     {
         $garrote = $this->vaca(2460.0, ['sexo' => 'macho', 'categoria' => 'jovem']);
@@ -290,7 +292,7 @@ class MorteOuSumicoTest extends TestCase
         $this->assertSame(['sumido', 'ativo', 'sumido'], array_map(fn ($id) => $this->animalDb($id)->status, $ids));
     }
 
-    /** LACUNA: as frases das recusas da volta não estão no desenho; só a recusa e a falta de efeito. */
+    /** LC2.17: as frases das recusas da volta estão na FR1; só a recusa e a falta de efeito. */
     public function test_a_volta_recusa_o_morto_o_ativo_o_dia_antes_do_sumico_e_o_de_amanha(): void
     {
         $morto = $this->vaca(2000.0);
@@ -310,6 +312,91 @@ class MorteOuSumicoTest extends TestCase
         $this->assertSame('ativo', $this->animalDb($sumido)->status);
     }
 
+    // ---- o intervalo do sumiço (INV-072, LC2.17) --------------------------------------------
+
+    public function test_depois_da_volta_o_fato_com_dia_entre_o_sumico_e_a_volta_e_recusado(): void
+    {
+        $garrote = $this->vaca(2460.0, ['sexo' => 'macho', 'categoria' => 'jovem', 'finalidade' => 'engorda']);
+        $this->sumir($garrote, -9, 'sumiu-i');
+        $this->voltar($garrote, $this->dia(-2), 'volta-i');
+        $antes = $this->retrato();
+        $categorias = app(ReclassificacaoCategoriaService::class);
+        $finalidades = app(ReclassificacaoFinalidadeService::class);
+
+        // a frase está na FR1: só a recusa e a falta de efeito
+        $this->recusado(fn () => $categorias->registrar($this->bruno, $this->fazenda, [$garrote], 'adulto', 'int-1', $this->dia(-5)));
+        $this->recusado(fn () => $finalidades->registrar($this->bruno, $this->fazenda, [$garrote], 'cria', 'int-2', $this->dia(-8)));
+        $this->recusado(fn () => $categorias->registrar($this->bruno, $this->fazenda, [$garrote], 'adulto', 'int-3', $this->dia(-3)));
+        $this->assertSame($antes, $this->retrato());
+        $this->assertSame('jovem', $this->animalDb($garrote)->categoria);
+
+        // controles: o dia do sumiço, o da volta e o depois passam
+        $categorias->registrar($this->bruno, $this->fazenda, [$garrote], 'adulto', 'int-ok-1', $this->dia(-9));
+        $finalidades->registrar($this->bruno, $this->fazenda, [$garrote], 'cria', 'int-ok-2', $this->dia(-2));
+        $this->assertSame('adulto', $this->animalDb($garrote)->categoria);
+        $this->assertSame('cria', $this->animalDb($garrote)->finalidade);
+    }
+
+    public function test_depois_da_volta_a_saida_com_dia_antes_da_volta_e_recusada_e_o_dia_da_volta_passa(): void
+    {
+        $garrote = $this->vaca(2460.0, ['sexo' => 'macho', 'categoria' => 'jovem']);
+        $this->sumir($garrote, -9, 'sumiu-s');
+        $this->voltar($garrote, $this->dia(-2), 'volta-s');
+        $antes = $this->retrato();
+
+        $mensagem = $this->recusado(fn () => $this->sair([$garrote], 'raio', $this->dia(-4), 'saida-antes'));
+        $this->assertStringContainsString("voltou ao rebanho em {$this->br($this->dia(-2))}", $mensagem);
+        $this->recusado(fn () => $this->sair([$garrote], 'desaparecido', $this->dia(-5), 'sumico-antes', 'sumico'));
+        $this->assertSame($antes, $this->retrato());
+        $this->assertSame('ativo', $this->animalDb($garrote)->status);
+
+        $this->sair([$garrote], 'raio', $this->dia(-2), 'saida-no-dia-da-volta'); // controle
+        $this->assertSame('morto', $this->animalDb($garrote)->status);
+    }
+
+    // ---- o brinco na volta (RB6, LC2.6) ------------------------------------------------------
+
+    public function test_a_volta_do_sumido_recusa_o_brinco_que_ja_e_de_outro_ativo_e_sem_o_brinco_volta(): void
+    {
+        $sumido = $this->vaca(2460.0, ['identificacao' => '4471']);
+        $this->sumir($sumido, -9, 'sumiu-b');
+        // o brinco do sumido ficou livre (só ativo ocupa), e outro animal o tomou
+        $outro = $this->vaca(2310.0, ['identificacao' => '4471']);
+        $antes = $this->retrato();
+
+        // a frase está na FR1: só a recusa e a falta de efeito
+        $this->recusado(fn () => $this->voltar($sumido, $this->dia(-2), 'volta-b'));
+
+        $this->assertSame($antes, $this->retrato());
+        $this->assertSame('sumido', $this->animalDb($sumido)->status);
+        $this->assertSame('4471', $this->animalDb($sumido)->identificacao, 'voltar sem o brinco apagaria um dado');
+        $this->assertSame('ativo', $this->animalDb($outro)->status);
+
+        // controle: libera o brinco (o outro sai) e o sumido volta com ele
+        DB::table('animais')->where('id', $outro)->update(['status' => 'vendido', 'data_saida' => $this->dia(-1)]);
+        $this->voltar($sumido, $this->dia(-2), 'volta-b-ok');
+        $this->assertSame('ativo', $this->animalDb($sumido)->status);
+        $this->assertSame('4471', $this->animalDb($sumido)->identificacao);
+    }
+
+    public function test_desfazer_a_morte_recusa_o_brinco_que_ja_e_de_outro_ativo_e_sem_o_brinco_desfaz(): void
+    {
+        $morto = $this->vaca(2460.0, ['identificacao' => '5532']);
+        $morte = (int) $this->sair([$morto], 'raio', $this->dia(-4), 'm-b')['morte']->id;
+        $outro = $this->vaca(2310.0, ['identificacao' => '5532']);
+        $antes = $this->retrato();
+
+        $this->recusado(fn () => $this->desfazer($morte, 'desfaz-b'));
+
+        $this->assertSame($antes, $this->retrato());
+        $this->assertSame('morto', $this->animalDb($morto)->status);
+        $this->assertSame('5532', $this->animalDb($morto)->identificacao);
+
+        DB::table('animais')->where('id', $outro)->update(['status' => 'vendido', 'data_saida' => $this->dia(-1)]);
+        $this->desfazer($morte, 'desfaz-b-ok'); // controle
+        $this->assertSame('ativo', $this->animalDb($morto)->status);
+    }
+
     public function test_voltar_duas_vezes_com_chaves_diferentes_da_uma_volta_so_e_o_reenvio_devolve_a_mesma(): void
     {
         $id = $this->vaca(2020.0);
@@ -326,7 +413,7 @@ class MorteOuSumicoTest extends TestCase
         $this->assertSame(1, DB::table('voltas_ao_rebanho')->count());
     }
 
-    /** LACUNA: a frase da volta a um piquete arquivado não está no desenho (a da venda é "... que está arquivado: reative ..."). */
+    /** LC2.4: o piquete arquivado, com o verbo trocado ("... que está arquivado: reative o ... antes de confirmar a volta."). */
     public function test_a_volta_a_um_piquete_arquivado_recusa_sem_efeito(): void
     {
         $id = $this->vaca(2020.0);
@@ -385,14 +472,14 @@ class MorteOuSumicoTest extends TestCase
         $this->assertSame($morte, (int) $linha->registro_id);
         $this->assertSame(1, (int) $linha->ocorrencia);
         $this->assertSame('foi engano', $linha->motivo);
-        $this->assertSame($this->bruno, (int) $this->eventos('morte_desfeita')->sole()->usuario_id, 'LACUNA: nome do evento');
+        $this->assertSame($this->bruno, (int) $this->eventos('morte_desfeita')->sole()->usuario_id);
         $this->assertSame($linhaAntes, (array) DB::table('mortes')->where('id', $morte)->first(), 'a morte não muda (INV-026)');
         $this->assertSame(0, $this->etapasFechadas($protocolo), 'o desfazer da saída reabre o protocolo (DE7)');
         $this->assertSame($antes['mortes'], $this->retrato()['mortes']);
         $this->assertSame($antes['desfazeres'] + 1, $this->retrato()['desfazeres']);
     }
 
-    /** LACUNA: o histórico do desfazer da morte: tipos "morreu" e "morte_desfeita" são escolha minha. */
+    /** LC2.2: a morte fica no histórico com `morreu` e `morte_desfeita` (RB3: o histórico guarda os dois fatos). */
     public function test_o_historico_guarda_a_morte_e_o_desfazer(): void
     {
         $id = $this->vaca(3000.0);
@@ -418,7 +505,7 @@ class MorteOuSumicoTest extends TestCase
         $this->assertSame(1, DB::table('desfazeres')->count());
     }
 
-    /** LACUNA: assumi que o sumiço não se desfaz por "foi engano" (a volta é o caminho dele); a frase não está no desenho. */
+    /** LC2.18: o sumiço não se desfaz por "foi engano": o sumido volta pelo "O animal voltou" (a frase está na FR1). */
     public function test_desfazer_a_morte_recusa_o_sumico(): void
     {
         $id = $this->vaca(3000.0);
@@ -442,11 +529,11 @@ class MorteOuSumicoTest extends TestCase
 
         $this->assertTrue($reenvio['reenvio_detectado']);
         $this->assertSame($primeiro['desfazer']->id, $reenvio['desfazer']->id);
-        $this->assertStringContainsString('já foi desfeita', $mensagem, 'LACUNA: a frase');
+        $this->assertStringContainsString('já foi desfeita', $mensagem);
         $this->assertSame($antes, $this->retrato());
     }
 
-    /** LACUNA: a frase do piquete arquivado no desfazer da morte não está no desenho. */
+    /** LC2.4: o piquete arquivado no desfazer da morte ("... antes de desfazer a morte."). */
     public function test_desfazer_a_morte_com_o_piquete_arquivado_recusa_sem_efeito(): void
     {
         $id = $this->vaca(3000.0);

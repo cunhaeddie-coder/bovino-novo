@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\Schema;
 //    `reclassificacoes_finalidade`. As mudanças que já existem ganham `data` pelo dia do
 //    `created_at` no horário da fazenda (`fazendas.fuso`, o mesmo `diaDe()` do registro); o
 //    `antes` delas fica nulo (o valor de antes não foi gravado).
-// O down() derruba a tabela e as colunas: nada que existia antes da subida se perde.
+// O down() PARA, sem apagar nada (LC2.35), quando há desmama ou mudança com `antes` preenchido: descer
+// apagaria o registro de que o desfazer precisa, e o efeito ficaria.
 return new class extends Migration
 {
     private const TABELAS = ['reclassificacoes_categoria', 'reclassificacoes_finalidade'];
@@ -52,6 +53,17 @@ return new class extends Migration
 
     public function down(): void
     {
+        $desmamas = DB::table('desmamas')->count();
+        if ($desmamas > 0) {
+            throw new RuntimeException("Não dá para descer: {$desmamas} desmama(s) registrada(s), e descer apagaria o registro de que o desfazer precisa. Nada foi apagado.");
+        }
+        foreach (self::TABELAS as $tabela) {
+            $comAntes = DB::table($tabela)->whereNotNull('antes')->count();
+            if ($comAntes > 0) {
+                throw new RuntimeException("Não dá para descer: {$comAntes} mudança(s) em {$tabela} com o valor de antes, e descer apagaria o registro de que o desfazer precisa. Nada foi apagado.");
+            }
+        }
+
         foreach (array_reverse(self::TABELAS) as $tabela) {
             Schema::table($tabela, function (Blueprint $table) {
                 $table->dropColumn(['data', 'antes']);

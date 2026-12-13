@@ -12,10 +12,12 @@ use Illuminate\Support\Facades\Schema;
 //    um) e `entram` (JSON: os que entram), com o usuário e a chave.
 //  - `transferencias_fazenda.data` (dia): as transferências que já existem ganham o dia do instante
 //    (`data_transferencia`) no horário da fazenda de ORIGEM (`fazendas.fuso`, o `diaDe()` dela).
-//  - `nascimentos.mae_id` (FK nula para `animais`), `nasceu_morto` (padrão falso) e `modo` (nulo): os
-//    nascimentos que já existem ficam sem mãe, vivos e sem modo (não foram gravados).
-// O down() PARA, sem apagar nada, se houver animal `trocado` (status que só existe com a tabela). A
-// chave estrangeira cai antes da coluna (MySQL 1553).
+//  - `nascimentos.mae_id` (FK nula para `animais`), `mortos` (inteiro, padrão 0: LC2.8) e `modo` (nulo):
+//    os nascimentos que já existem ficam sem mãe, sem mortos e sem modo (não foram gravados).
+//  - `transferencia_animal.lote_id` (FK nula para `lotes`): o lote de antes, na origem (LC2.23).
+// O down() PARA, sem apagar nada (LC2.35), se houver animal `trocado` (status que só existe com a
+// tabela), troca (mesmo desfeita), nascimento com `mortos` maior que 0 ou transferência com
+// `transferencia_animal.lote_id`. A chave estrangeira cai antes da coluna (MySQL 1553).
 return new class extends Migration
 {
     public function up(): void
@@ -51,8 +53,12 @@ return new class extends Migration
 
         Schema::table('nascimentos', function (Blueprint $table) {
             $table->foreignId('mae_id')->nullable()->constrained('animais');
-            $table->boolean('nasceu_morto')->default(false);
+            $table->unsignedSmallInteger('mortos')->default(0);
             $table->string('modo', 20)->nullable();
+        });
+
+        Schema::table('transferencia_animal', function (Blueprint $table) {
+            $table->foreignId('lote_id')->nullable()->constrained('lotes');
         });
     }
 
@@ -63,11 +69,28 @@ return new class extends Migration
             throw new RuntimeException("Não dá para descer: {$trocados} animal(is) trocado(s) (status trocado), e esse estado não cabe sem a tabela trocas_animais. Nada foi apagado.");
         }
 
+        $trocas = DB::table('trocas_animais')->count();
+        if ($trocas > 0) {
+            throw new RuntimeException("Não dá para descer: {$trocas} troca(s) registrada(s), mesmo desfeita(s), e descer apagaria o registro. Nada foi apagado.");
+        }
+        $comMortos = DB::table('nascimentos')->where('mortos', '>', 0)->count();
+        if ($comMortos > 0) {
+            throw new RuntimeException("Não dá para descer: {$comMortos} nascimento(s) com nascido morto, e descer apagaria a contagem. Nada foi apagado.");
+        }
+        $comLote = DB::table('transferencia_animal')->whereNotNull('lote_id')->count();
+        if ($comLote > 0) {
+            throw new RuntimeException("Não dá para descer: {$comLote} animal(is) transferido(s) com o lote de antes guardado, e descer apagaria o lote. Nada foi apagado.");
+        }
+
+        Schema::table('transferencia_animal', function (Blueprint $table) {
+            $table->dropConstrainedForeignId('lote_id');
+        });
+
         Schema::table('nascimentos', function (Blueprint $table) {
             $table->dropConstrainedForeignId('mae_id');
         });
         Schema::table('nascimentos', function (Blueprint $table) {
-            $table->dropColumn(['nasceu_morto', 'modo']);
+            $table->dropColumn(['mortos', 'modo']);
         });
 
         Schema::table('transferencias_fazenda', function (Blueprint $table) {

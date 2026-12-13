@@ -11,7 +11,8 @@ use Illuminate\Support\Facades\Schema;
 //  - `voltas_ao_rebanho`: "O animal voltou" (animal `sumido` ou `morto` que volta a `ativo`), com a
 //    morte de que saiu, o dia, quem registrou e a chave; `UNIQUE(fazenda_id, chave_idempotencia)`.
 // O down() PARA, sem apagar nada, se houver sumiço (`mortes.tipo = sumico`) ou animal `sumido`
-// (status que só existe com a coluna: o estado não cabe sem ela).
+// (status que só existe com a coluna: o estado não cabe sem ela) ou morte com `observacao` (descer a
+// apagaria, LC2.35).
 return new class extends Migration
 {
     public function up(): void
@@ -45,6 +46,11 @@ return new class extends Migration
         $sumidos = DB::table('animais')->where('status', 'sumido')->count();
         if ($sumidos > 0) {
             throw new RuntimeException("Não dá para descer: {$sumidos} animal(is) sumido(s) (status sumido), e esse estado não cabe sem a coluna mortes.tipo. Nada foi apagado.");
+        }
+
+        $observadas = DB::table('mortes')->whereNotNull('observacao')->count();
+        if ($observadas > 0) {
+            throw new RuntimeException("Não dá para descer: {$observadas} morte(s) com observação, e descer a apagaria. Nada foi apagado.");
         }
 
         Schema::dropIfExists('voltas_ao_rebanho');

@@ -94,7 +94,7 @@ class DesfazerTransferenciaTest extends TestCase
         $this->assertSame($this->usuarioId, (int) $desfazer->usuario_id);
         $this->assertContains((int) $desfazer->fazenda_id, [$this->fazenda, $this->destino]);
 
-        // o evento nas duas fazendas (LACUNA: o nome do evento) e nada nas contas
+        // o evento nas duas fazendas (`transferencia_desfeita`, LC2.2) e nada nas contas
         $this->assertGreaterThan($eventosOrigem, DB::table('eventos_dominio')->where('fazenda_id', $this->fazenda)->count());
         $this->assertGreaterThan($eventosDestino, DB::table('eventos_dominio')->where('fazenda_id', $this->destino)->count());
         $this->assertSame($contas, $this->contas(), 'sem dinheiro, as contas não mudam');
@@ -113,7 +113,7 @@ class DesfazerTransferenciaTest extends TestCase
         $t = $this->transferirAsTres();
         $this->desfazerTransferencia($t['transferencia'])->assertStatus(201);
 
-        // LACUNA: o texto do tipo do registro; o que se lê é o animal, quem e que é o último registro do lote
+        // LC2.2: o último registro do lote é `voltaram`, com os animais e quem
         $lote = $this->auth()->getJson("/api/lotes/{$t['lote']}?fazenda_id={$this->fazenda}")->assertOk();
         $registro = $lote->json('lote.historico.0') ?? $lote->json('historico.0');
         $this->assertEqualsCanonicalizing($t['animais'], $registro['animal_ids']);
@@ -168,7 +168,7 @@ class DesfazerTransferenciaTest extends TestCase
 
     public function test_o_fato_no_proprio_dia_da_chegada_tambem_segura(): void
     {
-        // LACUNA: "depois da chegada" (RB5) pode ser lido sem o dia da chegada; a leitura aqui é a da LC4 (`>=`),
+        // LC2.25: "depois da chegada" (RB5) vale com o dia da chegada, a leitura da LC4 (`>=`),
         // a mesma de todo desfazer da etapa 4: o fato lançado de propósito no animal segura.
         $t = $this->transferirAsTres();
         $destinoId = $this->noDestino($t['animais'][0]);

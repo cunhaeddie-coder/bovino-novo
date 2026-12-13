@@ -21,10 +21,11 @@ use Tests\TestCase;
  * segura, sem efeito. A saída pela troca confere o dia (INV-072) e fecha o protocolo (FD1). Escritos antes do código
  * (E4-A2.04): hoje falham porque a rota `POST /api/trocas` não existe. Valores diferentes em tudo (R3).
  *
- * LACUNA (todo o arquivo): os nomes das rotas e do corpo (`contraparte`, `animal_ids` dos que saem, `grupos` dos que
- * entram como na compra, `valor_combinado`, `data`) e das chaves da resposta (`troca.id`, `troca.saem[].valor`) não estão
- * no desenho; a leitura é a da compra. A repartição é igual por cabeça nos dois lados: o desenho 10 diz "cada um sai por
- * R$ 2.450,00" (R$ 19.600,00 por 8), e dos que entram só diz que ganham "esse valor como custo".
+ * As rotas, o corpo (`contraparte`, `animal_ids` dos que saem, `grupos` dos que entram como na compra, `valor_combinado`,
+ * `data`) e as chaves da resposta (`troca.id`, `troca.saem[].valor`) estão fixados na LC2.1, LC2.3 e LC2.31. Os que saem
+ * dividem o valor igual por cabeça (desenho 10: "cada um sai por R$ 2.450,00", R$ 19.600,00 por 8), com os centavos no
+ * último pela ordem de id; os que entram, com mais de um grupo, trazem `valor` por cabeça e a soma de valor x quantidade
+ * tem de dar o combinado (LC2.32, QR2 com A; com B, o teste dos dois que entram volta como estava).
  */
 class TrocaAnimaisTest extends TestCase
 {
@@ -166,15 +167,51 @@ class TrocaAnimaisTest extends TestCase
     {
         $garrotes = $this->garrotes(['2310.40', '2475.10', '2590.30']);
         $ultimo = (int) DB::table('animais')->max('id');
-        $novilha = ['quantidade' => 1, 'sexo' => 'femea', 'categoria' => 'jovem', 'raca' => 'Gir', 'identificacao' => 'N-300'];
+        $touro = ['valor' => '5400.00'] + $this->touro('T-300');
+        $novilha = ['quantidade' => 1, 'sexo' => 'femea', 'categoria' => 'jovem', 'raca' => 'Gir', 'identificacao' => 'N-300', 'valor' => '1800.00'];
 
-        $this->trocar($garrotes, [$this->touro('T-300'), $novilha], '7200.00', null, 'troca-dois-entram')->assertStatus(201);
+        $this->trocar($garrotes, [$touro, $novilha], '7200.00', null, 'troca-dois-entram')->assertStatus(201);
 
-        // LACUNA: o valor repartido igual por cabeça entre os que entram; o desenho só diz "esse valor como custo"
+        // LC2.32 (QR2 com A): cada grupo traz o valor por cabeça, e é ele o custo de quem entra
         $entraram = DB::table('animais')->whereIn('id', $this->nascidosDepoisDe($ultimo))->orderBy('id')->get();
         $this->assertCount(2, $entraram);
-        $this->assertSame(['3600.00', '3600.00'], $entraram->pluck('custo_aquisicao')->map(fn ($v) => $this->preco($v))->all());
+        $this->assertSame(['5400.00', '1800.00'], $entraram->pluck('custo_aquisicao')->map(fn ($v) => $this->preco($v))->all());
         $this->assertSame(['reprodutor', 'jovem'], $entraram->pluck('categoria')->all());
+    }
+
+    public function test_a_soma_dos_valores_dos_que_entram_tem_de_fechar_com_o_combinado(): void
+    {
+        $garrotes = $this->garrotes(['2310.40', '2475.10', '2590.30']);
+        $foto = $this->estado();
+        $novilha = ['quantidade' => 1, 'sexo' => 'femea', 'categoria' => 'jovem', 'raca' => 'Gir', 'identificacao' => 'N-310'];
+
+        // a frase está na FR1: só a recusa (422) e a falta de efeito
+        $this->trocar($garrotes, [['valor' => '5400.00'] + $this->touro('T-310'), ['valor' => '1800.01'] + $novilha], '7200.00', null, 'soma-passa')->assertStatus(422);
+        $this->trocar($garrotes, [['valor' => '5400.00'] + $this->touro('T-311'), ['valor' => '1700.00'] + $novilha], '7200.00', null, 'soma-falta')->assertStatus(422);
+        $this->trocar($garrotes, [$this->touro('T-312'), $novilha], '7200.00', null, 'sem-valor-nos-grupos')->assertStatus(422);
+        $this->assertSame($foto, $this->estado());
+
+        // controle: a soma fecha, e o valor é por cabeça (2 x 1500,00 + 1 x 4200,00 = 7200,00)
+        $ultimo = (int) DB::table('animais')->max('id');
+        $duas = ['quantidade' => 2, 'sexo' => 'femea', 'categoria' => 'jovem', 'raca' => 'Gir', 'valor' => '1500.00'];
+        $this->trocar($garrotes, [$duas, ['valor' => '4200.00'] + $this->touro('T-313')], '7200.00', null, 'soma-fecha')->assertStatus(201);
+        $custos = DB::table('animais')->whereIn('id', $this->nascidosDepoisDe($ultimo))->orderBy('id')->pluck('custo_aquisicao')->map(fn ($v) => $this->preco($v))->all();
+        $this->assertSame(['1500.00', '1500.00', '4200.00'], $custos);
+    }
+
+    public function test_os_centavos_que_sobram_vao_no_ultimo_dos_que_saem_e_dos_que_entram_de_um_grupo_so(): void
+    {
+        $garrotes = $this->garrotes(['2310.40', '2475.10', '2590.30']);
+        $ultimo = (int) DB::table('animais')->max('id');
+        $tres = ['quantidade' => 3, 'sexo' => 'macho', 'categoria' => 'jovem', 'raca' => 'Gir'];
+
+        $resposta = $this->trocar($garrotes, [$tres], '1000.00', null, 'troca-centavos');
+
+        $resposta->assertStatus(201);
+        $saem = collect($resposta->json('troca.saem'))->sortBy('animal_id')->pluck('valor')->map(fn ($v) => $this->preco($v))->all();
+        $this->assertSame(['333.33', '333.33', '333.34'], $saem, 'o último, pela ordem de id, leva o centavo');
+        $custos = DB::table('animais')->whereIn('id', $this->nascidosDepoisDe($ultimo))->orderBy('id')->pluck('custo_aquisicao')->map(fn ($v) => $this->preco($v))->all();
+        $this->assertSame(['333.33', '333.33', '333.34'], $custos, 'com um grupo só, igual por cabeça e o centavo no último');
     }
 
     public function test_o_protocolo_do_animal_que_sai_fecha_pela_troca_e_o_do_que_fica_nao_muda(): void
@@ -210,7 +247,7 @@ class TrocaAnimaisTest extends TestCase
         $deOutra = $this->animal(['sexo' => 'macho'], $this->outraFazenda());
         $foto = $this->estado();
 
-        // LACUNA: as frases dessas recusas não estão no desenho (a do dia depois de hoje é a do desenho 4)
+        // as frases dessas recusas estão na FR1 (a do dia depois de hoje é a do desenho 4); aqui, a recusa e a falta de efeito
         $casos = [
             'sem animal que sai' => $this->trocar([], [$this->touro()], '5000.00', null, 'r-1'),
             'sem animal que entra' => $this->trocar([$a], [], '5000.00', null, 'r-2'),
@@ -221,6 +258,11 @@ class TrocaAnimaisTest extends TestCase
             'grupo sem quantidade' => $this->trocar([$a], [['quantidade' => 0] + $this->touro()], '5000.00', null, 'r-7'),
             'sexo que não existe' => $this->trocar([$a], [['sexo' => 'touro'] + $this->touro()], '5000.00', null, 'r-8'),
             'sem a data' => $this->trocar([$a], [$this->touro()], '5000.00', null, 'r-9', ['data' => null]),
+            'valor zero' => $this->trocar([$a], [$this->touro()], '0.00', null, 'r-9a'),
+            'sem a contraparte' => $this->trocar([$a], [$this->touro()], '5000.00', null, 'r-9b', ['contraparte' => '']),
+            'contraparte longa demais' => $this->trocar([$a], [$this->touro()], '5000.00', null, 'r-9c', ['contraparte' => str_repeat('J', 121)]),
+            'fornecedor de outra fazenda' => $this->trocar([$a], [$this->touro()], '5000.00', null, 'r-9d', ['fornecedor_id' => 987654]),
+            'identificação em grupo de dois' => $this->trocar([$a], [['quantidade' => 2] + $this->touro('T-400')], '5000.00', null, 'r-9e'),
         ];
         foreach ($casos as $nome => $resposta) {
             $resposta->assertStatus(422);
@@ -370,7 +412,7 @@ class TrocaAnimaisTest extends TestCase
         $segunda = (int) $this->trocar([$garrotes[2], $garrotes[3]], [$this->touro('T-77')], '6100.00', $this->dia(3), 'troca-no-dia')->json('troca.id');
         $touroPesado = $this->nascidosDepoisDe($ultimo)[0];
         $venda = app(VendaService::class)->registrar($this->usuarioId, $this->fazenda, [$touroVendido], 6900.0, $this->dia(1).' 10:00:00', 'venda-touro')['venda'];
-        // LACUNA: o fato no mesmo dia da chegada segura (a LC4, `>=`), como em todo desfazer da etapa 4
+        // LC4: o fato no mesmo dia da chegada segura (`>=`), como em todo desfazer da etapa 4
         app(PesagemService::class)->registrar($this->usuarioId, $this->fazenda, $touroPesado, 701.9, $this->dia(3), 'pesagem-no-dia');
 
         $porVenda = $this->desfazerTroca($primeira, 'desfaz-venda');

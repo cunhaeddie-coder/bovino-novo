@@ -17,7 +17,7 @@ use Tests\Feature\VerticalDesfazer\Concerns\PreparaCompraDesfazivel;
  * Vista, o dono Bruno Costa, os animais ativos com custos diferentes entre si (R3) e as rotas que o pacote cria. Os dias
  * saem do "hoje da fazenda" (`HojeDaFazenda`), nunca de uma data escrita à mão: a CI roda a suíte em três relógios.
  *
- * LACUNA (nomes das rotas): a E4-A2.10 só diz "correção de cadastro" e "trocas". Os testes usam
+ * Rotas (LC2.1, fixadas pelos testes): a E4-A2.10 só diz "correção de cadastro" e "trocas". Os testes usam
  * `POST /api/animais/{animal}/corrigir-cadastro` (corpo: `fazenda_id`, e só os campos que mudam entre `sexo`, `raca`,
  * `mae_id` e `identificacao`, mais `motivo` e `chave_idempotencia`), `POST /api/trocas`, `GET /api/trocas` e
  * `POST /api/trocas/{id}/desfazer`, no molde das rotas de compra.

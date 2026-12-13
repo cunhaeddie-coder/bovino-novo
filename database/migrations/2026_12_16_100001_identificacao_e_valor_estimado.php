@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 // Etapa 4, pacote 2 (RB6, RB2, DE14): só acrescenta.
@@ -14,8 +15,10 @@ use Illuminate\Support\Facades\Schema;
 //  - `configuracoes_fazenda.valor_desmama_macho` e `valor_desmama_femea` (nulos): o valor de
 //    desmama, onde a `ConfiguracaoFazendaService` grava.
 // Nenhuma linha antiga muda: identificação e valores ficam nulos, a estimativa falsa.
-// O down() derruba o índice antes das colunas (a chave estrangeira de `fazenda_id` segue com
-// o índice próprio, MySQL 1553) e não precisa parar: nada que já existia se perde.
+// O down() PARA, sem apagar nada (LC2.35, DE14), quando há identificação preenchida, custo estimado ou
+// valor de desmama nas Configurações: descer apagaria o brinco, e o custo estimado passaria por custo
+// real (INV-021). Antes de derrubar as colunas, derruba o índice (a chave estrangeira de `fazenda_id`
+// segue com o índice próprio, MySQL 1553).
 return new class extends Migration
 {
     public function up(): void
@@ -43,6 +46,19 @@ return new class extends Migration
 
     public function down(): void
     {
+        $identificadas = DB::table('animais')->whereNotNull('identificacao')->count();
+        if ($identificadas > 0) {
+            throw new RuntimeException("Não dá para descer: {$identificadas} animal(is) com identificação preenchida, e descer apagaria o brinco. Nada foi apagado.");
+        }
+        $estimados = DB::table('animais')->where('custo_e_estimativa', true)->count();
+        if ($estimados > 0) {
+            throw new RuntimeException("Não dá para descer: {$estimados} animal(is) com custo estimado, e descer o faria passar por custo real. Nada foi apagado.");
+        }
+        $valores = DB::table('configuracoes_fazenda')->where(fn ($q) => $q->whereNotNull('valor_desmama_macho')->orWhereNotNull('valor_desmama_femea'))->count();
+        if ($valores > 0) {
+            throw new RuntimeException("Não dá para descer: {$valores} fazenda(s) com valor de desmama nas Configurações, e descer o apagaria. Nada foi apagado.");
+        }
+
         Schema::table('configuracoes_fazenda', function (Blueprint $table) {
             $table->dropColumn(['valor_desmama_macho', 'valor_desmama_femea']);
         });

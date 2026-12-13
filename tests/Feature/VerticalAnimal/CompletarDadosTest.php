@@ -370,7 +370,7 @@ class CompletarDadosTest extends TestCase
         $this->assertSame(1, AnimalCadastroHistorico::count());
 
         $lista = $this->auth()->getJson("/api/animais?fazenda_id={$this->fazenda}")->assertOk();
-        $this->assertSame(['a_sexar' => 0, 'sem_categoria' => 1], $lista->json('pendencias'));
+        $this->assertEquals(['a_sexar' => 0, 'sem_categoria' => 1, 'valor_de_desmama' => 0, 'sugestoes' => []], $lista->json('pendencias'));
     }
 
     public function test_http_mudar_valor_informado_retorna_422_e_nada_muda(): void

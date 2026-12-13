@@ -129,7 +129,9 @@ class MigracaoRebanhoEtapa4Test extends TestCase
         }
         $this->assertTrue($this->indice('trocas_animais', 'trocas_animais_fazenda_id_chave_idempotencia_unique')['unique']);
         $this->assertTrue(Schema::hasColumn('transferencias_fazenda', 'data'));
-        $this->assertTrue(Schema::hasColumns('nascimentos', ['mae_id', 'nasceu_morto', 'modo']));
+        $this->assertTrue(Schema::hasColumns('nascimentos', ['mae_id', 'mortos', 'modo']));
+        $this->assertFalse(Schema::hasColumn('nascimentos', 'nasceu_morto'));
+        $this->assertTrue(Schema::hasColumn('transferencia_animal', 'lote_id'));
     }
 
     public function test_o_banco_recusa_a_identificacao_repetida_entre_ativos_e_a_libera_quando_o_animal_sai(): void
@@ -192,6 +194,7 @@ class MigracaoRebanhoEtapa4Test extends TestCase
         $this->assertFalse(Schema::hasTable('trocas_animais'));
         $this->assertFalse(Schema::hasColumn('transferencias_fazenda', 'data'));
         $this->assertFalse(Schema::hasColumn('nascimentos', 'mae_id'));
+        $this->assertFalse(Schema::hasColumn('transferencia_animal', 'lote_id'));
         $this->assertNull($this->indice('animais', 'animais_fazenda_identificacao_ativa_unique'));
 
         // Dado como era antes do pacote.
@@ -232,12 +235,17 @@ class MigracaoRebanhoEtapa4Test extends TestCase
         $this->assertSame('2026-12-05', substr((string) DB::table('transferencias_fazenda')->where('id', $transferencia)->value('data'), 0, 10));
         $linhaNascimento = DB::table('nascimentos')->where('id', $nascimento)->first();
         $this->assertNull($linhaNascimento->mae_id);
-        $this->assertSame(0, (int) $linhaNascimento->nasceu_morto);
+        $this->assertSame(0, (int) $linhaNascimento->mortos);
         $this->assertNull($linhaNascimento->modo);
         $this->assertSame([$filho], json_decode((string) $linhaNascimento->animal_ids, true));
 
-        // O pacote em uso: grava, e a descida de novo não perde o que existia antes da subida.
+        // O pacote em uso (LC2.35): com a identificação '0007' a descida PARA e não apaga o brinco; sem ela
+        // (o controle), desce, e a descida de novo não perde o que existia antes da subida.
         DB::table('animais')->where('id', $mae)->update(['identificacao' => '0007']);
+        $this->recusaDescer('identificacao', '1 animal(is) com identificação preenchida');
+        $this->assertSame('0007', DB::table('animais')->where('id', $mae)->value('identificacao'));
+        $this->assertTrue(Schema::hasColumn('animais', 'identificacao'));
+        DB::table('animais')->where('id', $mae)->update(['identificacao' => null]);
         $this->descerTodas();
         $this->assertSame(3, DB::table('animais')->count());
         $this->assertSame(1, DB::table('mortes')->where('id', $morte)->count());
@@ -258,7 +266,7 @@ class MigracaoRebanhoEtapa4Test extends TestCase
         $mae = $this->animal($fazenda);
         $nascimento = DB::table('nascimentos')->insertGetId([
             'fazenda_id' => $fazenda->id, 'animal_ids' => json_encode([]), 'data_nascimento' => '2026-12-01 08:00:00',
-            'chave_idempotencia' => 'n-1', 'mae_id' => $mae, 'nasceu_morto' => true, 'modo' => 'um_a_um',
+            'chave_idempotencia' => 'n-1', 'mae_id' => $mae, 'mortos' => 0, 'modo' => 'um_a_um',
             'created_at' => now(), 'updated_at' => now(),
         ]);
 
@@ -267,8 +275,157 @@ class MigracaoRebanhoEtapa4Test extends TestCase
         $this->assertSame(1, DB::table('nascimentos')->where('id', $nascimento)->count());
 
         $this->migracao('trocas')->up();
-        $this->assertTrue(Schema::hasColumns('nascimentos', ['mae_id', 'nasceu_morto', 'modo']));
+        $this->assertTrue(Schema::hasColumns('nascimentos', ['mae_id', 'mortos', 'modo']));
         $this->assertNull(DB::table('nascimentos')->where('id', $nascimento)->value('mae_id'));
+    }
+
+    public function test_o_down_para_com_nascimento_de_nascido_morto_e_desce_com_mortos_zero(): void
+    {
+        $fazenda = $this->fazenda();
+        $mae = $this->animal($fazenda);
+        $nascimento = DB::table('nascimentos')->insertGetId([
+            'fazenda_id' => $fazenda->id, 'animal_ids' => json_encode([]), 'data_nascimento' => '2026-12-01 08:00:00',
+            'chave_idempotencia' => 'n-1', 'mae_id' => $mae, 'mortos' => 2, 'modo' => 'um_a_um',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->recusaDescer('trocas', '1 nascimento(s) com nascido morto');
+        $this->assertSame(2, (int) DB::table('nascimentos')->where('id', $nascimento)->value('mortos'));
+        $this->assertTrue(Schema::hasColumn('nascimentos', 'mae_id'));
+        $this->assertTrue(Schema::hasColumn('transferencia_animal', 'lote_id'));
+
+        // Controle: com mortos = 0 a mesma linha desce.
+        DB::table('nascimentos')->where('id', $nascimento)->update(['mortos' => 0]);
+        $this->migracao('trocas')->down();
+        $this->assertFalse(Schema::hasColumn('nascimentos', 'mortos'));
+        $this->assertSame(1, DB::table('nascimentos')->where('id', $nascimento)->count());
+    }
+
+    public function test_o_down_para_com_a_transferencia_que_guardou_o_lote_e_desce_sem_ele(): void
+    {
+        $origem = $this->fazenda('Origem');
+        $destino = $this->fazenda('Destino', 'SP');
+        $lote = DB::table('lotes')->insertGetId([
+            'fazenda_id' => $origem->id, 'nome' => 'Lote A',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $saiu = $this->animal($origem, 'transferido');
+        $chegou = $this->animal($destino);
+        $transferencia = DB::table('transferencias_fazenda')->insertGetId([
+            'fazenda_origem_id' => $origem->id, 'fazenda_destino_id' => $destino->id, 'chave_idempotencia' => 't-1',
+            'data_transferencia' => '2026-12-06 01:30:00', 'data' => '2026-12-05', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $linha = DB::table('transferencia_animal')->insertGetId([
+            'transferencia_id' => $transferencia, 'animal_origem_id' => $saiu, 'animal_destino_id' => $chegou,
+            'lote_id' => $lote, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->recusaDescer('trocas', '1 animal(is) transferido(s) com o lote de antes guardado');
+        $this->assertSame($lote, (int) DB::table('transferencia_animal')->where('id', $linha)->value('lote_id'));
+        $this->assertTrue(Schema::hasColumn('nascimentos', 'mae_id'));
+
+        // Controle: a mesma transferência sem o lote (animal que não era de lote) desce.
+        DB::table('transferencia_animal')->where('id', $linha)->update(['lote_id' => null]);
+        $this->migracao('trocas')->down();
+        $this->assertFalse(Schema::hasColumn('transferencia_animal', 'lote_id'));
+        $this->assertSame(1, DB::table('transferencia_animal')->where('id', $linha)->count());
+        $this->migracao('trocas')->up();
+        $this->assertNull(DB::table('transferencia_animal')->where('id', $linha)->value('lote_id'));
+    }
+
+    public function test_o_down_para_com_troca_mesmo_desfeita_e_desce_sem_troca(): void
+    {
+        $fazenda = $this->fazenda();
+        $troca = DB::table('trocas_animais')->insertGetId([
+            'fazenda_id' => $fazenda->id, 'contraparte' => 'Seu Joaquim', 'dia' => '2026-12-02', 'valor_combinado' => 900,
+            'saem' => json_encode([]), 'entram' => json_encode([]),
+            'usuario_id' => $this->usuario()->id, 'chave_idempotencia' => 'tr-1', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        // Nenhum animal está `trocado` (a troca foi desfeita): só a linha da troca segura a descida.
+        $this->recusaDescer('trocas', '1 troca(s) registrada(s)');
+        $this->assertSame(1, DB::table('trocas_animais')->where('id', $troca)->count());
+
+        DB::table('trocas_animais')->where('id', $troca)->delete();
+        $this->migracao('trocas')->down();
+        $this->assertFalse(Schema::hasTable('trocas_animais'));
+    }
+
+    public function test_o_down_das_saidas_para_com_morte_com_observacao_e_desce_sem_ela(): void
+    {
+        $fazenda = $this->fazenda();
+        $animal = $this->animal($fazenda, 'morto');
+        $morte = $this->morte($fazenda, [$animal], 'm-1', ['observacao' => 'Achada no pasto do fundo.']);
+
+        $this->recusaDescer('saidas', '1 morte(s) com observação');
+        $this->assertSame('Achada no pasto do fundo.', DB::table('mortes')->where('id', $morte)->value('observacao'));
+        $this->assertTrue(Schema::hasTable('voltas_ao_rebanho'));
+
+        DB::table('mortes')->where('id', $morte)->update(['observacao' => null]);
+        $this->migracao('saidas')->down();
+        $this->assertFalse(Schema::hasColumn('mortes', 'observacao'));
+        $this->assertSame(1, DB::table('mortes')->where('id', $morte)->count());
+    }
+
+    public function test_o_down_das_desmamas_para_com_desmama_ou_antes_preenchido_e_desce_sem_eles(): void
+    {
+        $fazenda = $this->fazenda();
+        $animal = $this->animal($fazenda);
+        $desmama = DB::table('desmamas')->insertGetId([
+            'fazenda_id' => $fazenda->id, 'dia' => '2026-12-02', 'animal_ids' => json_encode([$animal]), 'valores' => json_encode([]),
+            'usuario_id' => $this->usuario()->id, 'chave_idempotencia' => 'd-1', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->recusaDescer('desmamas', '1 desmama(s) registrada(s)');
+        $this->assertSame(1, DB::table('desmamas')->where('id', $desmama)->count());
+        $this->assertTrue(Schema::hasColumn('reclassificacoes_categoria', 'antes'));
+
+        // Controle: sem a desmama, e com mudança sem `antes`, desce.
+        DB::table('desmamas')->where('id', $desmama)->delete();
+        $categoria = DB::table('reclassificacoes_categoria')->insertGetId([
+            'fazenda_id' => $fazenda->id, 'animal_ids' => json_encode([$animal]), 'categoria_nova' => 'vaca',
+            'chave_idempotencia' => 'rc-1', 'data' => '2026-12-02', 'antes' => json_encode([['animal_id' => $animal, 'categoria' => 'novilha']]),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->recusaDescer('desmamas', '1 mudança(s) em reclassificacoes_categoria com o valor de antes');
+        $this->assertTrue(Schema::hasColumn('reclassificacoes_categoria', 'antes'));
+
+        DB::table('reclassificacoes_categoria')->where('id', $categoria)->update(['antes' => null]);
+        $finalidade = DB::table('reclassificacoes_finalidade')->insertGetId([
+            'fazenda_id' => $fazenda->id, 'animal_ids' => json_encode([$animal]), 'finalidade_nova' => 'cria',
+            'chave_idempotencia' => 'rf-1', 'data' => '2026-12-02', 'antes' => json_encode([['animal_id' => $animal, 'finalidade' => 'corte']]),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->recusaDescer('desmamas', '1 mudança(s) em reclassificacoes_finalidade com o valor de antes');
+
+        DB::table('reclassificacoes_finalidade')->where('id', $finalidade)->update(['antes' => null]);
+        $this->migracao('desmamas')->down();
+        $this->assertFalse(Schema::hasTable('desmamas'));
+        $this->assertSame(1, DB::table('reclassificacoes_categoria')->where('id', $categoria)->count());
+    }
+
+    public function test_o_down_da_identificacao_para_com_custo_estimado_ou_valor_de_desmama_e_desce_sem_eles(): void
+    {
+        $fazenda = $this->fazenda();
+        $animal = $this->animal($fazenda, 'ativo', ['custo_e_estimativa' => true]);
+
+        $this->recusaDescer('identificacao', '1 animal(is) com custo estimado');
+        $this->assertSame(1, (int) DB::table('animais')->where('id', $animal)->value('custo_e_estimativa'));
+        $this->assertTrue(Schema::hasColumn('animais', 'custo_e_estimativa'));
+
+        DB::table('animais')->where('id', $animal)->update(['custo_e_estimativa' => false]);
+        DB::table('configuracoes_fazenda')->insert([
+            'fazenda_id' => $fazenda->id, 'unidade_area' => 'hectare', 'valor_desmama_femea' => 1850.50,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->recusaDescer('identificacao', '1 fazenda(s) com valor de desmama');
+        $this->assertTrue(Schema::hasColumn('configuracoes_fazenda', 'valor_desmama_femea'));
+
+        // Controle: sem o custo estimado, sem o valor e sem identificação, desce.
+        DB::table('configuracoes_fazenda')->where('fazenda_id', $fazenda->id)->update(['valor_desmama_femea' => null]);
+        $this->migracao('identificacao')->down();
+        $this->assertFalse(Schema::hasColumn('animais', 'identificacao'));
+        $this->assertSame(1, DB::table('animais')->where('id', $animal)->count());
     }
 
     public function test_o_down_das_saidas_para_com_sumico_ou_animal_sumido_e_nao_apaga_nada(): void
@@ -310,7 +467,10 @@ class MigracaoRebanhoEtapa4Test extends TestCase
         $this->assertTrue(Schema::hasColumn('nascimentos', 'mae_id'));
         $this->assertTrue(Schema::hasColumn('transferencias_fazenda', 'data'));
 
+        // Com o animal de volta, a linha da troca ainda segura (LC2.35); sem ela, desce.
         DB::table('animais')->where('id', $animal)->update(['status' => 'ativo']);
+        $this->recusaDescer('trocas', '1 troca(s) registrada(s)');
+        DB::table('trocas_animais')->where('id', $troca)->delete();
         $this->migracao('trocas')->down();
         $this->assertFalse(Schema::hasTable('trocas_animais'));
         $this->migracao('trocas')->up();

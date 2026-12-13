@@ -13,6 +13,7 @@ use App\Services\TransferenciaFazendaService;
 use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\Concerns\CongelaNaNoiteDeBrasilia;
 use Tests\TestCase;
 
@@ -79,22 +80,31 @@ class TransferenciaFazendaDominioTest extends TestCase
         $this->assertNotNull($animal->fresh()->data_saida);
     }
 
-    public function test_categoria_finalidade_e_mae_id_nao_sao_herdados_no_destino(): void
+    /** LC2.26 (RB5): a categoria e a finalidade vão junto; a mãe só quando ela está no destino ou vai junto. */
+    public function test_categoria_e_finalidade_vao_junto_e_a_mae_so_quando_esta_no_destino(): void
     {
-        $animal = Animal::create([
-            'fazenda_id' => $this->fazendaOrigemId,
-            'custo_aquisicao' => 1000,
-            'status' => 'ativo',
-            'categoria' => 'novilha',
-            'finalidade' => 'corte',
+        $maeQueFica = Animal::create(['fazenda_id' => $this->fazendaOrigemId, 'custo_aquisicao' => 2200, 'status' => 'ativo', 'sexo' => 'femea', 'categoria' => 'adulto']);
+        $criaDaQueFica = Animal::create([
+            'fazenda_id' => $this->fazendaOrigemId, 'custo_aquisicao' => 1000, 'status' => 'ativo',
+            'categoria' => 'jovem', 'finalidade' => 'corte', 'mae_id' => $maeQueFica->id,
+        ]);
+        $maeQueVai = Animal::create(['fazenda_id' => $this->fazendaOrigemId, 'custo_aquisicao' => 2350, 'status' => 'ativo', 'sexo' => 'femea', 'categoria' => 'adulto', 'finalidade' => 'leite']);
+        $criaDaQueVai = Animal::create([
+            'fazenda_id' => $this->fazendaOrigemId, 'custo_aquisicao' => 1130, 'status' => 'ativo',
+            'categoria' => 'bezerro', 'finalidade' => 'cria', 'mae_id' => $maeQueVai->id,
         ]);
 
-        $resultado = $this->service->transferir($this->usuarioId, $this->fazendaOrigemId, $this->fazendaDestinoId, [$animal->id], 'chave-1');
+        $this->service->transferir($this->usuarioId, $this->fazendaOrigemId, $this->fazendaDestinoId, [$criaDaQueFica->id, $maeQueVai->id, $criaDaQueVai->id], 'chave-1');
 
-        $animalDestino = $resultado['animais_destino'][0];
-        $this->assertNull($animalDestino->categoria);
-        $this->assertNull($animalDestino->finalidade);
-        $this->assertNull($animalDestino->mae_id);
+        $noDestino = fn (Animal $a) => Animal::findOrFail((int) DB::table('transferencia_animal')->where('animal_origem_id', $a->id)->value('animal_destino_id'));
+        $cria = $noDestino($criaDaQueFica);
+        $this->assertSame('jovem', $cria->categoria, 'a categoria vai junto');
+        $this->assertSame('corte', $cria->finalidade, 'a finalidade vai junto');
+        $this->assertNull($cria->mae_id, 'a mãe que ficou na origem não vira mãe no destino');
+        $this->assertSame('leite', $noDestino($maeQueVai)->finalidade);
+        $this->assertSame('bezerro', $noDestino($criaDaQueVai)->categoria);
+        $this->assertSame('cria', $noDestino($criaDaQueVai)->finalidade);
+        $this->assertSame($noDestino($maeQueVai)->id, $noDestino($criaDaQueVai)->mae_id, 'a mãe que vai junto continua mãe');
     }
 
     public function test_reenvio_com_mesma_chave_nao_reprocessa(): void
@@ -133,14 +143,25 @@ class TransferenciaFazendaDominioTest extends TestCase
         $this->service->transferir($this->usuarioId, $this->fazendaOrigemId, $fazendaOutroTitular->id, [$animal->id], 'chave-1');
     }
 
-    /** INV-051 — Animal de Lote fica fora do corte mínimo. */
-    public function test_animal_vinculado_a_lote_e_recusado(): void
+    /** INV-051 nova (LC2.23) — o animal de lote é aceito, sai do lote com o registro e chega sem lote. */
+    public function test_animal_de_lote_sai_do_lote_e_chega_sem_lote(): void
     {
         $lote = Lote::create(['fazenda_id' => $this->fazendaOrigemId, 'nome' => 'Lote de teste']);
         $animalDeLote = Animal::create(['fazenda_id' => $this->fazendaOrigemId, 'lote_id' => $lote->id, 'custo_aquisicao' => 1000, 'status' => 'ativo']);
+        $quePermanece = Animal::create(['fazenda_id' => $this->fazendaOrigemId, 'lote_id' => $lote->id, 'custo_aquisicao' => 1260, 'status' => 'ativo']);
 
-        $this->expectException(DomainException::class);
-        $this->service->transferir($this->usuarioId, $this->fazendaOrigemId, $this->fazendaDestinoId, [$animalDeLote->id], 'chave-1');
+        $resultado = $this->service->transferir($this->usuarioId, $this->fazendaOrigemId, $this->fazendaDestinoId, [$animalDeLote->id], 'chave-1');
+
+        $this->assertNull($animalDeLote->fresh()->lote_id, 'sai do lote na origem');
+        $this->assertSame('transferido', $animalDeLote->fresh()->status);
+        $this->assertNull($resultado['animais_destino'][0]->lote_id, 'chega sem lote');
+        $this->assertSame($lote->id, $quePermanece->fresh()->lote_id, 'o outro animal segue no lote');
+        $this->assertSame(
+            $lote->id,
+            (int) DB::table('transferencia_animal')->where('animal_origem_id', $animalDeLote->id)->value('lote_id'),
+            'a linha guarda o lote de antes (para o desfazer)'
+        );
+        $this->assertSame(1, DB::table('lote_historico')->where('lote_id', $lote->id)->where('tipo', 'transferidos')->count(), 'o registro do lote');
     }
 
     public function test_animal_ja_vendido_e_recusado(): void

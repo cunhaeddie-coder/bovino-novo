@@ -9,6 +9,7 @@ use App\Models\Titular;
 use App\Services\MarcacaoCioService;
 use App\Services\PesagemService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Tests\Feature\VerticalTransferenciaFazenda\Concerns\PreparaTransferencia;
 use Tests\TestCase;
@@ -138,13 +139,20 @@ class TransferenciaPelaTelaTest extends TestCase
         $this->assertSame($lugar['lote'], (int) DB::table('animais')->where('id', $ficam)->value('lote_id'), 'o que ficou continua no lote');
         $this->assertSame(1, DB::table('animais')->where('lote_id', $lugar['lote'])->where('status', 'ativo')->count());
 
-        // o registro no histórico do lote (LACUNA: o texto do tipo; aqui, o que se lê é o animal e quem)
+        // LC2.23: o animal guarda o piquete (como na venda) e a linha da transferência guarda o lote de antes
+        foreach ([$a, $b] as $id) {
+            $this->assertSame($lugar['piquete'], (int) DB::table('animais')->where('id', $id)->value('piquete_id'), 'a origem guarda o piquete');
+            $this->assertSame($lugar['lote'], (int) DB::table('transferencia_animal')->where('animal_origem_id', $id)->value('lote_id'), 'o lote de antes fica na linha');
+        }
+        $this->assertNull(DB::table('transferencia_animal')->where('animal_origem_id', $ficam)->value('lote_id'), 'o que não foi não tem linha com lote');
+
+        // o registro no histórico do lote (LC2.2: `lote_historico.tipo` `transferidos`; aqui, o que se lê é o animal e quem)
         $lote = $this->auth()->getJson("/api/lotes/{$lugar['lote']}?fazenda_id={$this->fazenda}")->assertOk();
         $registro = $lote->json('lote.historico.0') ?? $lote->json('historico.0');
         $this->assertNotNull($registro, 'o lote ganha uma linha de histórico');
         $this->assertEqualsCanonicalizing([$a, $b], $registro['animal_ids']);
         $this->assertSame('Bruno Costa', $registro['usuario']);
-        $this->assertNotSame('colocados', $registro['tipo']);
+        $this->assertSame('transferidos', $registro['tipo']);
     }
 
     // ---- o número novo e o "Veio da…" --------------------------------------------------------
@@ -156,8 +164,7 @@ class TransferenciaPelaTelaTest extends TestCase
         $this->transferir([$c['animais'][2]], null, $dia)->assertStatus(201);
         $destinoId = $this->noDestino($c['animais'][2]);
 
-        // LACUNA: o formato do "Veio da…" não está no desenho; a leitura mais provável é `animal.veio_da`
-        // com a fazenda, o dia e o número de antes. A frase vai pronta na tela (site).
+        // LC2.24: `animal.veio_da` é `{fazenda, data, animal_id, categoria, sexo, frase}`; a frase (RB5) vai pronta.
         $ficha = $this->auth()->getJson("/api/animais/{$destinoId}?fazenda_id={$this->destino}")->assertOk();
         $ficha->assertJsonPath('animal.status', 'ativo');
         $ficha->assertJsonPath('animal.veio_da.fazenda', 'Fazenda Boa Esperança');
@@ -165,6 +172,7 @@ class TransferenciaPelaTelaTest extends TestCase
         $ficha->assertJsonPath('animal.veio_da.animal_id', $c['animais'][2]);
         $ficha->assertJsonPath('animal.veio_da.categoria', 'jovem');
         $ficha->assertJsonPath('animal.veio_da.sexo', 'femea');
+        $this->assertNotEmpty($ficha->json('animal.veio_da.frase'));
 
         // o controle: o animal que nunca foi transferido não tem "Veio da…"
         $outro = $this->auth()->getJson("/api/animais/{$c['animais'][0]}?fazenda_id={$this->fazenda}")->assertOk();
@@ -193,11 +201,17 @@ class TransferenciaPelaTelaTest extends TestCase
         $tipos = array_column($historico, 'tipo');
         $this->assertContains('saude', $tipos);
         $this->assertContains('cio', $tipos);
+        // o item da própria fazenda (a chegada no destino) traz `fazenda` nulo
+        foreach ($historico as $item) {
+            if (! in_array($item['tipo'], ['saude', 'cio'], true) && array_key_exists('fazenda', $item)) {
+                $this->assertNull($item['fazenda'], "o {$item['tipo']} do destino não leva a marca de outra fazenda");
+            }
+        }
         $this->assertNotContains('compra_desfeita', $tipos);
         $this->assertNotContains('venda_anulada', $tipos);
         foreach ($historico as $item) {
             if (in_array($item['tipo'], ['saude', 'cio'], true)) {
-                // LACUNA: a marca "na Fazenda Boa Esperança" vem em `fazenda` (o nome da fazenda de antes)
+                // LC2.24: a marca "na Fazenda Boa Esperança" vem em `fazenda` (o nome da fazenda de antes)
                 $this->assertSame('Fazenda Boa Esperança', $item['fazenda'] ?? null, "o {$item['tipo']} de antes vem marcado");
             }
         }
@@ -247,6 +261,71 @@ class TransferenciaPelaTelaTest extends TestCase
         $this->assertSame($this->fazenda, (int) DB::table('animais')->where('id', $deVolta)->value('fazenda_id'));
         $this->assertSame('transferido', DB::table('animais')->where('id', $c['animais'][1])->value('status'), 'a linha antiga segue fechada (INV-052)');
         $this->assertSame('2275.15', number_format((float) DB::table('animais')->where('id', $deVolta)->value('custo_aquisicao'), 2, '.', ''), 'o custo atravessa as duas idas');
+    }
+
+    // ---- o fuso: o dia não passa do hoje de nenhuma das duas fazendas (LC2.22, DAr13) -----------
+
+    public function test_o_dia_nao_pode_passar_do_hoje_do_destino_a_oeste_perto_da_meia_noite(): void
+    {
+        // 03:30 UTC de 08/12: Goiás (Brasília) já está em 08/12; o Acre (UTC-5) ainda está em 07/12.
+        $this->travelTo(Carbon::parse('2026-12-08 03:30:00', 'UTC'));
+        DB::table('fazendas')->where('id', $this->fazenda)->update(['estado' => 'GO', 'fuso' => 'America/Sao_Paulo']);
+        DB::table('fazendas')->where('id', $this->destino)->update(['estado' => 'AC', 'fuso' => 'America/Rio_Branco']);
+        $c = $this->comprarNovilhas();
+        $this->assertSame('2026-12-08', $this->dia(0), 'o hoje da origem');
+        $this->assertSame('2026-12-07', $this->dia(0, $this->destino), 'o hoje do destino');
+        $antes = $this->retrato();
+
+        // 08/12 é hoje na origem, mas é amanhã no destino: a frase está na FR1; só a recusa e a falta de efeito
+        $this->transferir($c['animais'], null, '2026-12-08', 'transf-fuso-depois')->assertStatus(422);
+        $this->assertSame($antes, $this->retrato(), 'a recusa não deixa efeito');
+        $this->assertSame(0, DB::table('transferencias_fazenda')->count());
+
+        // controle: 07/12, o hoje do destino, passa, e vira a saída da origem e a entrada do destino
+        $this->transferir($c['animais'], null, '2026-12-07', 'transf-fuso-ok')->assertStatus(201);
+        $this->assertSame('2026-12-07', substr((string) DB::table('transferencias_fazenda')->value('data'), 0, 10));
+        $this->assertSame('2026-12-07', substr((string) DB::table('animais')->where('id', $this->noDestino($c['animais'][0]))->value('data_entrada'), 0, 10));
+        $this->assertSame('2026-12-07', substr((string) DB::table('animais')->where('id', $c['animais'][0])->value('data_saida'), 0, 10));
+    }
+
+    public function test_o_dia_de_origem_a_oeste_vale_o_hoje_dela_e_o_destino_a_leste_nao_barra(): void
+    {
+        // origem no Acre (07/12), destino em Goiás (08/12): o limite é o hoje da origem, 07/12
+        $this->travelTo(Carbon::parse('2026-12-08 03:30:00', 'UTC'));
+        DB::table('fazendas')->where('id', $this->fazenda)->update(['estado' => 'AC', 'fuso' => 'America/Rio_Branco']);
+        DB::table('fazendas')->where('id', $this->destino)->update(['estado' => 'GO', 'fuso' => 'America/Sao_Paulo']);
+        $c = $this->comprarNovilhas();
+        $antes = $this->retrato();
+
+        $this->transferir($c['animais'], null, '2026-12-08', 'transf-oeste-depois')->assertStatus(422)->assertJsonPath('mensagem', 'A data não pode ser depois de hoje.');
+        $this->assertSame($antes, $this->retrato());
+
+        $this->transferir($c['animais'], null, '2026-12-07', 'transf-oeste-ok')->assertStatus(201);
+    }
+
+    // ---- o brinco no destino (RB6, LC2.6) -----------------------------------------------------
+
+    public function test_a_transferencia_recusa_o_animal_cuja_identificacao_ja_e_de_um_ativo_do_destino(): void
+    {
+        $c = $this->comprarNovilhas();
+        [$a, $b] = $c['animais'];
+        DB::table('animais')->where('id', $a)->update(['identificacao' => '3310']);
+        DB::table('animais')->where('id', $b)->update(['identificacao' => '3311']);
+        $dono = $this->animalNaOrigem([], $this->destino);
+        DB::table('animais')->where('id', $dono->id)->update(['identificacao' => '3310']); // o brinco do destino é o mesmo do `$a`
+        $antes = $this->retrato();
+
+        // a frase está na FR1: só a recusa; o pedido cai inteiro, o `$b` livre também não vai
+        $this->transferir([$a, $b], null, null, 'transf-brinco')->assertStatus(422);
+        $this->assertSame($antes, $this->retrato());
+        $this->assertSame('ativo', DB::table('animais')->where('id', $a)->value('status'));
+        $this->assertSame('3310', DB::table('animais')->where('id', $a)->value('identificacao'), 'o brinco não se apaga');
+
+        // controles: o brinco diferente passa; e o brinco igual ao de um animal que já saiu do destino também
+        $this->transferir([$b], null, null, 'transf-brinco-livre')->assertStatus(201);
+        DB::table('animais')->where('id', $dono->id)->update(['status' => 'vendido', 'data_saida' => $this->dia(1, $this->destino)]);
+        $this->transferir([$a], null, null, 'transf-brinco-liberado')->assertStatus(201);
+        $this->assertSame('3310', DB::table('animais')->where('id', $this->noDestino($a))->value('identificacao'));
     }
 
     // ---- as recusas: só o mesmo titular e quem opera as duas -----------------------------------

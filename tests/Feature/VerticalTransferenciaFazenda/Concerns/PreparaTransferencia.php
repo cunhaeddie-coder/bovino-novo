@@ -18,7 +18,7 @@ use Tests\Feature\VerticalDesfazer\Concerns\PreparaCompraDesfazivel;
  * diferentes entre si, R3) e as duas rotas que o pacote cria. Os dias saem do "hoje da fazenda"
  * (`HojeDaFazenda`), nunca de uma data escrita à mão: a CI roda a suíte em três relógios.
  *
- * LACUNA (nomes das rotas): a E4-A2.10 só diz "transferências". Os testes usam
+ * Rotas (LC2.1, fixadas pelos testes): a E4-A2.10 só diz "transferências". Os testes usam
  * `POST /api/transferencias` (corpo: `fazenda_id` da origem, `fazenda_destino_id`, `animal_ids`, `data`,
  * `chave_idempotencia`) e `POST /api/transferencias/{id}/desfazer` (corpo: `fazenda_id` de uma das duas e
  * `chave_idempotencia`), no molde do `POST /api/compras/{compra}/desfazer`.

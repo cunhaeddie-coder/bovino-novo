@@ -3,6 +3,9 @@
 namespace Tests\Feature\VerticalAnimal;
 
 use App\Models\Animal;
+use App\Services\MorteService;
+use App\Services\VendaService;
+use App\Services\VoltaAoRebanhoService;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -17,8 +20,8 @@ use Tests\TestCase;
  * Escritos antes do código (E4-A2.04): hoje falham porque falta a coluna, a rota e a frase.
  * Valores diferentes em tudo (R3).
  *
- * LACUNA (todo o arquivo): o parâmetro `busca` da lista (hoje não há busca) e a chave `identificacao` na ficha e na
- * lista são a leitura mais provável; o desenho só mostra o resultado na tela.
+ * O parâmetro `busca` da lista e a chave `identificacao` na ficha e na lista estão fixados na LC2.1 e na LC2.30.
+ * O brinco tomado enquanto o animal estava fora do rebanho recusa a volta dele (LC2.6).
  */
 class IdentificacaoTest extends TestCase
 {
@@ -136,6 +139,83 @@ class IdentificacaoTest extends TestCase
             $this->assertSame('23000', (string) $e->getCode(), 'violação de unicidade, não coluna que falta');
         }
         $this->assertSame(1, DB::table('animais')->where('fazenda_id', $this->fazenda)->where('status', 'ativo')->where('identificacao', '2041')->count());
+    }
+
+    // ---- o brinco tomado enquanto o animal estava fora (LC2.6) ------------------------------------------
+
+    public function test_anular_a_venda_recusa_o_animal_cujo_brinco_ja_e_de_outro_ativo(): void
+    {
+        $vendido = $this->animal(['identificacao' => '2041']);
+        $livre = $this->animal(['identificacao' => '2088']);
+        $venda = app(VendaService::class)->registrar($this->usuarioId, $this->fazenda, [$vendido->id, $livre->id], 5120.0, $this->dia(3), 'venda-brinco')['venda'];
+        // o brinco do vendido ficou livre, e outro animal o tomou
+        $dono = $this->animal();
+        $this->corrigir($dono->id, ['identificacao' => '2041'], 'brinco-tomado')->assertSuccessful();
+        $foto = $this->fotografia();
+        $contas = $this->contas();
+
+        // a frase está na FR1: só a recusa (422, nunca 500) e a falta de efeito; a venda cai inteira, o `$livre` também não volta
+        $this->auth()->postJson("/api/vendas/{$venda->id}/anular", ['chave_idempotencia' => 'anula-brinco'])->assertStatus(422);
+
+        $this->assertSame($foto, $this->fotografia());
+        $this->assertSame($contas, $this->contas());
+        $this->assertSame('vendido', DB::table('animais')->where('id', $vendido->id)->value('status'));
+        $this->assertSame('2041', DB::table('animais')->where('id', $vendido->id)->value('identificacao'), 'o brinco do vendido não se apaga');
+
+        // controle: o dono do brinco sai do rebanho (tira o brinco) e a anulação volta com os dois
+        $this->corrigir($dono->id, ['identificacao' => null], 'brinco-solto')->assertSuccessful();
+        $this->auth()->postJson("/api/vendas/{$venda->id}/anular", ['chave_idempotencia' => 'anula-brinco-ok'])->assertStatus(201);
+        $this->assertSame('ativo', DB::table('animais')->where('id', $vendido->id)->value('status'));
+        $this->assertSame('2041', DB::table('animais')->where('id', $vendido->id)->value('identificacao'));
+        $this->assertSame('ativo', DB::table('animais')->where('id', $livre->id)->value('status'));
+    }
+
+    public function test_a_volta_do_sumido_recusa_o_brinco_que_ja_e_de_outro_ativo(): void
+    {
+        $sumido = $this->animal(['identificacao' => '3355']);
+        app(MorteService::class)->registrar($this->usuarioId, $this->fazenda, [$sumido->id], 'desaparecido', $this->dia(6), 'sumiu-brinco', 'sumico');
+        $dono = $this->animal();
+        $this->corrigir($dono->id, ['identificacao' => '3355'], 'brinco-do-sumido')->assertSuccessful();
+        $foto = $this->fotografia();
+
+        $recusou = false;
+        try {
+            app(VoltaAoRebanhoService::class)->voltar($this->usuarioId, $this->fazenda, $sumido->id, $this->dia(2), 'volta-brinco');
+        } catch (\DomainException) {
+            $recusou = true;
+        }
+        $this->assertTrue($recusou, 'a volta devia ser recusada (e nunca virar QueryException)');
+        $this->assertSame($foto, $this->fotografia());
+        $this->assertSame('sumido', DB::table('animais')->where('id', $sumido->id)->value('status'));
+        $this->assertSame('3355', DB::table('animais')->where('id', $sumido->id)->value('identificacao'));
+
+        // controle: com o brinco solto, o sumido volta com o dele
+        $this->corrigir($dono->id, ['identificacao' => null], 'brinco-do-sumido-solto')->assertSuccessful();
+        app(VoltaAoRebanhoService::class)->voltar($this->usuarioId, $this->fazenda, $sumido->id, $this->dia(2), 'volta-brinco-ok');
+        $this->assertSame('ativo', DB::table('animais')->where('id', $sumido->id)->value('status'));
+        $this->assertSame('3355', DB::table('animais')->where('id', $sumido->id)->value('identificacao'));
+    }
+
+    // ---- como a identificação é gravada e comparada (LC2.30) -----------------------------------------------
+
+    public function test_grava_sem_espacos_nas_pontas_junta_os_do_meio_e_compara_sem_ligar_para_maiusculas(): void
+    {
+        $dona = $this->animal(['identificacao' => 'AB 2041']);
+        $outra = $this->animal();
+        $foto = $this->fotografia();
+
+        // "ab   2041" é o mesmo brinco de "AB 2041": a recusa sai antes do UNIQUE
+        $this->corrigir($outra->id, ['identificacao' => '  ab   2041 '], 'brinco-caixa')->assertStatus(422);
+        $this->assertSame($foto, $this->fotografia());
+
+        $this->corrigir($outra->id, ['identificacao' => '  CD   3050  '], 'brinco-limpo')->assertSuccessful(); // controle
+        $this->assertSame('CD 3050', DB::table('animais')->where('id', $outra->id)->value('identificacao'));
+        $this->assertSame('AB 2041', DB::table('animais')->where('id', $dona->id)->value('identificacao'), 'o outro não muda');
+
+        // mais de 40 caracteres: recusa; a vazia vale nula
+        $this->corrigir($outra->id, ['identificacao' => str_repeat('7', 41)], 'brinco-longo')->assertStatus(422);
+        $this->corrigir($outra->id, ['identificacao' => '   '], 'brinco-vazio')->assertSuccessful();
+        $this->assertNull(DB::table('animais')->where('id', $outra->id)->value('identificacao'));
     }
 
     // ---- o reenvio e o acesso -------------------------------------------------------------------------
