@@ -6,6 +6,7 @@ use App\Models\Animal;
 use App\Services\ConfirmacaoPrenhezService;
 use App\Services\EventoSaudeService;
 use App\Services\MarcacaoCioService;
+use App\Services\ProtocoloReprodutivoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\Feature\VerticalAnimal\Concerns\PreparaCorrecaoETroca;
@@ -167,6 +168,26 @@ class CorrigirCadastroTest extends TestCase
         $resposta->assertStatus(422);
         $resposta->assertJsonPath('mensagem', "O sexo não se corrige: a vaca nº {$vaca->id} tem uma prenhez confirmada em {$this->br($this->dia(5))}.");
         $this->assertSame($foto, $this->fotografia());
+    }
+
+    /** E4-A2.10, ponto 4: a LC2.28 não listava o protocolo; quem tem ou teve protocolo reprodutivo não muda de sexo. */
+    public function test_o_sexo_nao_se_corrige_com_protocolo_reprodutivo_e_o_controle_sem_ele_corrige(): void
+    {
+        $vaca = $this->animal(['sexo' => 'femea', 'categoria' => 'adulto']);
+        $outra = $this->animal(['sexo' => 'femea', 'categoria' => 'adulto']);
+        app(ProtocoloReprodutivoService::class)->iniciar($this->usuarioId, $this->fazenda, [$vaca->id], $this->dia(4), 'protocolo-sexo-1');
+        $foto = $this->fotografia();
+
+        $resposta = $this->corrigir($vaca->id, ['sexo' => 'macho'], 'corrige-protocolo');
+
+        $resposta->assertStatus(422);
+        $resposta->assertJsonPath('mensagem', "O sexo não se corrige: a vaca nº {$vaca->id} começou o protocolo em {$this->br($this->dia(4))}.");
+        $this->assertSame($foto, $this->fotografia());
+        $this->assertSame('femea', DB::table('animais')->where('id', $vaca->id)->value('sexo'));
+
+        // o controle: a outra, sem protocolo (protocolo de outro animal não conta), corrige
+        $this->corrigir($outra->id, ['sexo' => 'macho'], 'corrige-sem-protocolo')->assertSuccessful();
+        $this->assertSame('macho', DB::table('animais')->where('id', $outra->id)->value('sexo'));
     }
 
     public function test_o_sexo_nao_se_corrige_com_cio_marcado(): void

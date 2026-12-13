@@ -30,4 +30,9 @@ class Desmama extends Model
     {
         return $this->belongsTo(Fazenda::class);
     }
+
+    public function usuario(): BelongsTo
+    {
+        return $this->belongsTo(Usuario::class);
+    }
 }

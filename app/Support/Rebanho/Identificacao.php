@@ -68,6 +68,35 @@ final class Identificacao
         }
     }
 
+    /**
+     * Os animais que voltam juntos (o anular e a correção da venda, o desfazer da morte, da transferência e da troca): dois com o
+     * mesmo brinco, sem ligar para maiúsculas, são recusados, sem efeito, antes de o UNIQUE do banco estourar.
+     * "A novilha nº 40 volta com o brinco 2041, que também é da novilha nº 41, que volta junto. Corrija o brinco de uma delas antes."
+     *
+     * @param  iterable<object{id: int|string, sexo: ?string, categoria: ?string, identificacao: ?string}>  $animais  as linhas dos que voltam
+     */
+    public static function conferirVoltaJunta(iterable $animais): void
+    {
+        $porBrinco = [];
+        foreach ($animais as $animal) {
+            $identificacao = (string) ($animal->identificacao ?? '');
+            if ($identificacao === '') {
+                continue;
+            }
+            $porBrinco[mb_strtolower($identificacao)][] = $animal;
+        }
+        foreach ($porBrinco as $grupo) {
+            if (count($grupo) > 1) {
+                usort($grupo, fn ($a, $b) => (int) $a->id <=> (int) $b->id);
+                [$primeiro, $segundo] = $grupo;
+                $rotulo = RotuloDoAnimal::de($primeiro->sexo ?? null, $primeiro->categoria ?? null, (int) $primeiro->id, true);
+                $doOutro = RotuloDoAnimal::de($segundo->sexo ?? null, $segundo->categoria ?? null, (int) $segundo->id);
+
+                throw new DomainException("{$rotulo} volta com o brinco {$primeiro->identificacao}, que também é d{$doOutro}, que volta junto. Corrija o brinco de uma delas antes.");
+            }
+        }
+    }
+
     /** @param  int|list<int>|null  $ignorar */
     private static function donoAtivo(int $fazendaId, string $identificacao, int|array|null $ignorar): ?object
     {

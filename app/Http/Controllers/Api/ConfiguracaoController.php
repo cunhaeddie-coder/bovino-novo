@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Services\ConfiguracaoFazendaService;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Configurações da fazenda (DAp4). Controller fino: o validate() cobre só o
@@ -44,6 +45,20 @@ class ConfiguracaoController extends Controller
         ));
     }
 
+    /** E4-A2.10 (LC2.3, LC2.11): o valor de desmama por sexo, no molde da pastagem; campo desconhecido é 422. */
+    public function gravarDesmama(Request $request)
+    {
+        $fora = array_diff(array_keys($request->all()), ['fazenda_id', 'chave_idempotencia', 'valor_macho', 'valor_femea']);
+        if ($fora !== []) {
+            throw ValidationException::withMessages([array_values($fora)[0] => 'Campo desconhecido.']);
+        }
+        $dados = $request->validate($this->regrasDeAcao());
+
+        return response()->json($this->configuracoes->gravarDesmama(
+            $request->user()->id, (int) $dados['fazenda_id'], $this->camposDaDesmama($request), $dados['chave_idempotencia']
+        ));
+    }
+
     public function criarTipo(Request $request)
     {
         $dados = $request->validate($this->regrasDeAcao());
@@ -80,6 +95,19 @@ class ConfiguracaoController extends Controller
         return response()->json($this->configuracoes->reativarTipo(
             $request->user()->id, (int) $dados['fazenda_id'], $tipo, $dados['chave_idempotencia']
         ));
+    }
+
+    /** O corpo diz `valor_macho` e `valor_femea` (LC2.3); o serviço grava `valor_desmama_macho` e `valor_desmama_femea`. */
+    private function camposDaDesmama(Request $request): array
+    {
+        $campos = [];
+        foreach (['valor_macho' => 'valor_desmama_macho', 'valor_femea' => 'valor_desmama_femea'] as $rota => $coluna) {
+            if ($request->has($rota)) {
+                $campos[$coluna] = $request->input($rota);
+            }
+        }
+
+        return $campos;
     }
 
     private function regrasDeAcao(): array

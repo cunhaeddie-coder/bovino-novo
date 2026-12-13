@@ -292,7 +292,7 @@ class VendaService
 
         // Reenvio vem antes da checagem de versão atual: a versão já foi
         // corrigida justamente por este mesmo pedido.
-        if ($existente = Venda::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->first()) {
+        if ($existente = $this->correcaoDaChave($fazendaId, $chaveIdempotencia, $versao)) {
             return ['reenvio_detectado' => true, 'venda' => $existente, 'correcao' => $existente];
         }
 
@@ -333,6 +333,8 @@ class VendaService
                 // C6 (DE10) — o reenvio simultâneo: a correção de mesma chave já pode ter sido gravada entre a conferência de
                 // fora e esta trava. Reconhece o registro, com trava, antes de qualquer recusa (molde do `registrar`).
                 if ($concorrente = Venda::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->lockForUpdate()->first()) {
+                    $this->conferirCorrecaoDaChave($concorrente, $versao);
+
                     return ['reenvio_detectado' => true, 'venda' => $concorrente, 'correcao' => $concorrente];
                 }
 
@@ -393,6 +395,7 @@ class VendaService
                         // RB6 (LC2.6): o brinco que outro animal ativo tomou enquanto este estava fora recusa a correção inteira.
                         Identificacao::conferirVolta($fazendaId, $animal);
                     }
+                    Identificacao::conferirVoltaJunta($animaisQueVoltam->sortBy('id'));
 
                     foreach ($animaisQueVoltam as $animal) {
                         $animal->update(['status' => 'ativo', 'data_saida' => null]);
@@ -478,7 +481,7 @@ class VendaService
             });
         } catch (QueryException $e) {
             if ($this->violacaoDeUnicidade($e)) {
-                $existente = Venda::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->first();
+                $existente = $this->correcaoDaChave($fazendaId, $chaveIdempotencia, $versao);
                 if ($existente) {
                     return ['reenvio_detectado' => true, 'venda' => $existente, 'correcao' => $existente];
                 }
@@ -577,6 +580,7 @@ class VendaService
                     // RB6 (LC2.6): o brinco que outro animal ativo tomou enquanto este estava fora recusa a anulação inteira.
                     Identificacao::conferirVolta($fazendaId, $linha);
                 }
+                Identificacao::conferirVoltaJunta($linhas);
 
                 // 4. Os efeitos.
                 foreach (Animal::whereIn('id', $idsDosAnimais)->orderBy('id')->get() as $animal) {
@@ -649,6 +653,27 @@ class VendaService
         }
 
         return $existente;
+    }
+
+    /**
+     * O reenvio do corrigir: a venda de mesma chave tem de ser uma correção, e da MESMA cadeia, senão a chave é de outra operação
+     * (de uma venda, de uma anulação ou de outra cadeia) e o pedido é recusado sem efeito (E4-A2.10, ponto 3).
+     */
+    private function correcaoDaChave(int $fazendaId, string $chave, Venda $versao): ?Venda
+    {
+        $existente = Venda::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chave)->first();
+        if ($existente !== null) {
+            $this->conferirCorrecaoDaChave($existente, $versao);
+        }
+
+        return $existente;
+    }
+
+    private function conferirCorrecaoDaChave(Venda $existente, Venda $versao): void
+    {
+        if ($existente->anulacao || $existente->venda_original_id === null || $this->raizDaCadeia($existente)->id !== $this->raizDaCadeia($versao)->id) {
+            throw new DomainException('A chave de reenvio já pertence a outra venda: nenhum efeito aplicado.');
+        }
     }
 
     private function conferirAnulacaoDaChave(Venda $existente, Venda $versao): void

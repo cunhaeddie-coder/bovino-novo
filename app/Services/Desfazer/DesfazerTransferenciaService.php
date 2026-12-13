@@ -117,6 +117,7 @@ class DesfazerTransferenciaService
                     }
                     Identificacao::conferirVolta($origemId, $linha);
                 }
+                Identificacao::conferirVoltaJunta(array_map(fn ($id) => $travados[$id], array_values($idsDaOrigem)));
 
                 // A linha do desfazer nasce antes: é ela que a guarda do `Animal` lê para reabrir o transferido.
                 $desfazer = Desfazer::create([

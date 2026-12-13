@@ -170,6 +170,65 @@ class IdentificacaoTest extends TestCase
         $this->assertSame('ativo', DB::table('animais')->where('id', $livre->id)->value('status'));
     }
 
+    /** E4-A2.10, ponto 2: dois animais que voltam juntos com o mesmo brinco são recusados com a frase (nunca 500), com o controle. */
+    public function test_anular_a_venda_recusa_dois_animais_que_voltam_juntos_com_o_mesmo_brinco(): void
+    {
+        $primeiro = $this->animal(['identificacao' => '2041']);
+        $segundo = $this->animal(['identificacao' => '2088']);
+        $venda = app(VendaService::class)->registrar($this->usuarioId, $this->fazenda, [$primeiro->id, $segundo->id], 6240.0, $this->dia(3), 'venda-dois-brincos')['venda'];
+        // os dois vendidos, com o mesmo brinco (a coluna gerada só vale para os ativos)
+        DB::table('animais')->where('id', $segundo->id)->update(['identificacao' => '2041']);
+        $foto = $this->fotografia();
+        $contas = $this->contas();
+
+        $resposta = $this->auth()->postJson("/api/vendas/{$venda->id}/anular", ['chave_idempotencia' => 'anula-dois-brincos']);
+
+        $resposta->assertStatus(422);
+        $resposta->assertJsonPath('mensagem', "A novilha nº {$primeiro->id} volta com o brinco 2041, que também é da novilha nº {$segundo->id}, que volta junto. Corrija o brinco de uma delas antes.");
+        $this->assertSame($foto, $this->fotografia());
+        $this->assertSame($contas, $this->contas());
+
+        // o controle: com os brincos diferentes a anulação volta os dois
+        DB::table('animais')->where('id', $segundo->id)->update(['identificacao' => '2088']);
+        $this->auth()->postJson("/api/vendas/{$venda->id}/anular", ['chave_idempotencia' => 'anula-dois-brincos-ok'])->assertStatus(201);
+        $this->assertSame(['ativo', 'ativo'], DB::table('animais')->whereIn('id', [$primeiro->id, $segundo->id])->orderBy('id')->pluck('status')->all());
+    }
+
+    /** E4-A2.10, ponto 2: o mesmo vale para a correção da venda que devolve animais e para o desfazer da morte de vários. */
+    public function test_corrigir_a_venda_e_desfazer_a_morte_recusam_dois_que_voltam_juntos_com_o_mesmo_brinco(): void
+    {
+        $a = $this->animal(['identificacao' => '3101']);
+        $b = $this->animal(['identificacao' => '3102']);
+        $c = $this->animal(['identificacao' => '3103']);
+        $venda = app(VendaService::class)->registrar($this->usuarioId, $this->fazenda, [$a->id, $b->id, $c->id], 7410.0, $this->dia(4), 'venda-tres-brincos')['venda'];
+        DB::table('animais')->where('id', $b->id)->update(['identificacao' => '3101']);
+        $foto = $this->fotografia();
+
+        try {
+            app(VendaService::class)->corrigir($this->usuarioId, $venda->id, [$c->id], 2580.0, 'corrige-tres-brincos');
+            $this->fail('Os dois que voltam juntos com o mesmo brinco devem ser recusados.');
+        } catch (\DomainException $e) {
+            $this->assertStringContainsString('volta com o brinco 3101, que também é d', $e->getMessage());
+        }
+        $this->assertSame($foto, $this->fotografia());
+        // o controle: a correção que devolve só um deles passa
+        app(VendaService::class)->corrigir($this->usuarioId, $venda->id, [$b->id, $c->id], 5160.0, 'corrige-tres-brincos-ok');
+        $this->assertSame('ativo', DB::table('animais')->where('id', $a->id)->value('status'));
+
+        // a morte de dois com o mesmo brinco (o brinco do segundo é tomado em PHP só enquanto está fora): o desfazer recusa
+        $d = $this->animal(['identificacao' => '4101']);
+        $e = $this->animal(['identificacao' => '4102']);
+        $morte = app(MorteService::class)->registrar($this->usuarioId, $this->fazenda, [$d->id, $e->id], 'doença', $this->dia(2), 'morte-dois-brincos')['morte'];
+        DB::table('animais')->where('id', $e->id)->update(['identificacao' => '4101']);
+        $foto = $this->fotografia();
+        $resposta = $this->auth()->postJson("/api/mortes/{$morte->id}/desfazer", ['fazenda_id' => $this->fazenda, 'chave_idempotencia' => 'desfaz-morte-brincos']);
+        $resposta->assertStatus(422);
+        $this->assertStringContainsString('volta com o brinco 4101, que também é d', $resposta->json('mensagem'));
+        $this->assertSame($foto, $this->fotografia());
+        DB::table('animais')->where('id', $e->id)->update(['identificacao' => '4102']);
+        $this->auth()->postJson("/api/mortes/{$morte->id}/desfazer", ['fazenda_id' => $this->fazenda, 'chave_idempotencia' => 'desfaz-morte-brincos-ok'])->assertStatus(201);
+    }
+
     public function test_a_volta_do_sumido_recusa_o_brinco_que_ja_e_de_outro_ativo(): void
     {
         $sumido = $this->animal(['identificacao' => '3355']);

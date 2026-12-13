@@ -1,10 +1,20 @@
 <?php
 
 use App\Models\Animal;
+use App\Models\Fazenda;
 use App\Models\Insumo;
 use App\Models\Lote;
+use App\Models\Papel;
+use App\Services\ConfiguracaoFazendaService;
+use App\Services\DesmamaService;
 use App\Services\EventoSaudeService;
+use App\Services\MorteService;
+use App\Services\NascimentoService;
 use App\Services\ProtocoloReprodutivoService;
+use App\Services\ReclassificacaoCategoriaService;
+use App\Services\ReclassificacaoFinalidadeService;
+use App\Services\TransferenciaFazendaService;
+use App\Services\TrocaAnimaisService;
 use Tests\Feature\Acesso\Cenario;
 
 /*
@@ -16,6 +26,19 @@ $animal = fn (Cenario $c, array $extra = []): Animal => Animal::create($extra + 
     'fazenda_id' => $c->fazendaDaDona, 'lote_id' => null, 'custo_aquisicao' => 3200.00, 'status' => 'ativo',
     'sexo' => 'macho', 'categoria' => 'adulto',
 ]);
+
+$bezerro = fn (Cenario $c, array $extra = []): Animal => $animal($c, $extra + [
+    'sexo' => 'macho', 'categoria' => 'bezerro', 'custo_aquisicao' => 0, 'tipo_origem' => 'nascido_na_fazenda',
+]);
+
+// A fazenda de destino da transferência: do mesmo titular, com a dona e o gerente nela (a rota pede operar nas duas).
+$destino = function (Cenario $c): int {
+    $fazenda = Fazenda::create(['nome' => 'Fazenda de destino '.$c->fazendaDaDona, 'titular_id' => Fazenda::findOrFail($c->fazendaDaDona)->titular_id]);
+    Papel::create(['usuario_id' => $c->donaId, 'fazenda_id' => $fazenda->id, 'papel' => 'dono']);
+    Papel::create(['usuario_id' => $c->gerenteId, 'fazenda_id' => $fazenda->id, 'papel' => 'gerente']);
+
+    return $fazenda->id;
+};
 
 $vaca = fn (Cenario $c, array $extra = []): Animal => $animal($c, $extra + ['sexo' => 'femea']);
 
@@ -59,12 +82,59 @@ return [
         'rb_lote_tirar' => fn (Cenario $c): int => Lote::create(['fazenda_id' => $c->fazendaDaDona, 'nome' => 'Lote para tirar'])->id,
         'rb_animal_tirar' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 2400.00, 'lote_id' => $c->registro('rb_lote_tirar')])->id,
         'rb_lote_desfazer' => fn (Cenario $c): int => Lote::create(['fazenda_id' => $c->fazendaDaDona, 'nome' => 'Lote para desfazer'])->id,
+        // E4-A2.10: o pacote do rebanho.
+        'rb_mae_nascimento' => fn (Cenario $c): int => $vaca($c, ['raca' => 'Gir', 'custo_aquisicao' => 3310.00])->id,
+        'rb_nascimento_desfazer' => fn (Cenario $c): int => app(NascimentoService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, [['sexo' => 'femea', 'raca' => 'Nelore']], '2026-09-10', 'elenco-nascimento-base',
+        )['nascimento']->id,
+        'rb_bezerro_desmama' => fn (Cenario $c): int => $bezerro($c)->id,
+        'rb_bezerro_desmama_desfazer' => fn (Cenario $c): int => $bezerro($c, ['sexo' => 'femea'])->id,
+        'rb_desmama_desfazer' => fn (Cenario $c): int => app(DesmamaService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, [$c->registro('rb_bezerro_desmama_desfazer')], '2026-09-11', 'elenco-desmama-base',
+        )['desmama']->id,
+        'rb_animal_valor_de_desmama' => function (Cenario $c) use ($animal): int {
+            app(ConfiguracaoFazendaService::class)->gravarDesmama($c->donaId, $c->fazendaDaDona, ['valor_desmama_macho' => 1480.50, 'valor_desmama_femea' => 1390.25], 'elenco-valor-desmama-base');
+
+            return $animal($c, ['categoria' => 'jovem', 'custo_aquisicao' => 0, 'tipo_origem' => 'nascido_na_fazenda'])->id;
+        },
+        'rb_animal_morte' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 3720.00])->id,
+        'rb_animal_sumico' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 3830.00])->id,
+        'rb_animal_morte_desfazer' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 3940.00])->id,
+        'rb_morte_desfazer' => fn (Cenario $c): int => app(MorteService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, [$c->registro('rb_animal_morte_desfazer')], 'doença', '2026-09-12', 'elenco-morte-base',
+        )['morte']->id,
+        'rb_animal_volta' => function (Cenario $c) use ($animal): int {
+            $id = $animal($c, ['custo_aquisicao' => 4050.00])->id;
+            app(MorteService::class)->registrar($c->donaId, $c->fazendaDaDona, [$id], 'desaparecido', '2026-09-12', 'elenco-sumico-base', 'sumico');
+
+            return $id;
+        },
+        'rb_animal_categoria' => fn (Cenario $c): int => $animal($c, ['categoria' => 'jovem', 'custo_aquisicao' => 2610.00])->id,
+        'rb_animal_categoria_desfazer' => fn (Cenario $c): int => $animal($c, ['categoria' => 'jovem', 'custo_aquisicao' => 2720.00])->id,
+        'rb_categoria_desfazer' => fn (Cenario $c): int => app(ReclassificacaoCategoriaService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, [$c->registro('rb_animal_categoria_desfazer')], 'adulto', 'elenco-categoria-base', '2026-09-12',
+        )['reclassificacao']->id,
+        'rb_animal_finalidade' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 2830.00])->id,
+        'rb_animal_finalidade_desfazer' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 2940.00])->id,
+        'rb_finalidade_desfazer' => fn (Cenario $c): int => app(ReclassificacaoFinalidadeService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, [$c->registro('rb_animal_finalidade_desfazer')], 'corte', 'elenco-finalidade-base', '2026-09-12',
+        )['reclassificacao']->id,
+        'rb_fazenda_destino' => $destino,
+        'rb_fazenda_destino_desfazer' => $destino,
+        'rb_animal_transferir' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 3050.00])->id,
+        'rb_animal_transferido' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 3160.00])->id,
+        'rb_transferencia_desfazer' => fn (Cenario $c): int => app(TransferenciaFazendaService::class)->transferir(
+            $c->donaId, $c->fazendaDaDona, $c->registro('rb_fazenda_destino_desfazer'), [$c->registro('rb_animal_transferido')], 'elenco-transferencia-base', '2026-09-13',
+        )['transferencia']->id,
+        'rb_animal_corrigir' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 3270.00])->id,
+        'rb_animal_troca' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 3380.00])->id,
+        'rb_animal_troca_desfazer' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 3490.00])->id,
+        'rb_troca_desfazer' => fn (Cenario $c): int => app(TrocaAnimaisService::class)->trocar(
+            $c->donaId, $c->fazendaDaDona, 'Fazenda Boa Vista', null, [$c->registro('rb_animal_troca_desfazer')],
+            [['quantidade' => 1, 'sexo' => 'macho', 'categoria' => 'adulto', 'raca' => 'Nelore']], 4100.00, '2026-09-14', 'elenco-troca-base',
+        )['troca']->id,
     ],
-    // As rotas da transferência (E4-A2.08), da correção do cadastro e da troca (E4-A2.09) ganham a linha na E4-A2.10, com as leituras do pacote.
-    'a_preencher' => [
-        'POST api/transferencias', 'POST api/transferencias/{transferencia}/desfazer',
-        'POST api/animais/{animal}/corrigir-cadastro', 'GET api/trocas', 'POST api/trocas', 'POST api/trocas/{troca}/desfazer',
-    ],
+    'a_preencher' => [],
     'linhas' => [
         $linha('api/animais/completar', null, fn (Cenario $c): array => [
             'chave_idempotencia' => $c->chave('completar'),
@@ -119,6 +189,68 @@ return [
             'animal_id' => $c->registro('rb_vaca_leite'), 'data_producao' => '2026-09-15',
             'quantidade_total' => 38.5, 'quantidade_vendida' => 21.25, 'chave_idempotencia' => $c->chave('leite'),
         ], corpo: true, ids: ['animal_id' => 'rb_vaca_leite']),
+        $linha('api/nascimentos', null, fn (Cenario $c): array => [
+            'modo' => 'um_a_um', 'data' => '2026-09-17', 'chave_idempotencia' => $c->chave('nascimento'),
+            'filhotes' => [['mae_id' => $c->registro('rb_mae_nascimento'), 'sexo' => 'macho', 'raca' => 'Gir', 'peso_nascimento' => 31.5]],
+        ], corpo: true, ids: ['filhotes.0.mae_id' => 'rb_mae_nascimento']),
+        $linha('api/nascimentos/{nascimento}/desfazer', 'rb_nascimento_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-nascimento'),
+        ]),
+        $linha('api/desmamas', null, fn (Cenario $c): array => [
+            'animal_ids' => [$c->registro('rb_bezerro_desmama')], 'data' => '2026-09-18', 'chave_idempotencia' => $c->chave('desmama'),
+        ], corpo: true, ids: ['animal_ids.0' => 'rb_bezerro_desmama']),
+        $linha('api/desmamas/usar-valor', null, fn (Cenario $c): array => [
+            'animal_ids' => [$c->registro('rb_animal_valor_de_desmama')], 'chave_idempotencia' => $c->chave('usar-valor'),
+        ], corpo: true, ids: ['animal_ids.0' => 'rb_animal_valor_de_desmama']),
+        $linha('api/desmamas/{desmama}/desfazer', 'rb_desmama_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-desmama'),
+        ]),
+        $linha('api/configuracoes/desmama', null, fn (Cenario $c): array => [
+            'valor_macho' => 1555.55, 'valor_femea' => 1444.44, 'chave_idempotencia' => $c->chave('config-desmama'),
+        ], 'PUT', corpo: false),
+        $linha('api/mortes', null, fn (Cenario $c): array => [
+            'tipo' => 'morte', 'causa' => 'acidente', 'animal_ids' => [$c->registro('rb_animal_morte')], 'data' => '2026-09-19',
+            'chave_idempotencia' => $c->chave('morte'),
+        ], corpo: true, ids: ['animal_ids.0' => 'rb_animal_morte']),
+        $linha('api/mortes/{morte}/desfazer', 'rb_morte_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-morte'),
+        ]),
+        $linha('api/animais/{animal}/volta', 'rb_animal_volta', fn (Cenario $c): array => [
+            'data' => '2026-09-20', 'chave_idempotencia' => $c->chave('volta'),
+        ]),
+        $linha('api/reclassificacoes/categoria', null, fn (Cenario $c): array => [
+            'categoria' => 'adulto', 'animal_ids' => [$c->registro('rb_animal_categoria')], 'data' => '2026-09-21',
+            'chave_idempotencia' => $c->chave('categoria'),
+        ], corpo: true, ids: ['animal_ids.0' => 'rb_animal_categoria']),
+        $linha('api/reclassificacoes/categoria/{reclassificacao}/desfazer', 'rb_categoria_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-categoria'),
+        ]),
+        $linha('api/reclassificacoes/finalidade', null, fn (Cenario $c): array => [
+            'finalidade' => 'corte', 'animal_ids' => [$c->registro('rb_animal_finalidade')], 'data' => '2026-09-21',
+            'chave_idempotencia' => $c->chave('finalidade'),
+        ], corpo: true, ids: ['animal_ids.0' => 'rb_animal_finalidade']),
+        $linha('api/reclassificacoes/finalidade/{reclassificacao}/desfazer', 'rb_finalidade_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-finalidade'),
+        ]),
+        $linha('api/transferencias', null, fn (Cenario $c): array => [
+            'fazenda_destino_id' => $c->registro('rb_fazenda_destino'), 'animal_ids' => [$c->registro('rb_animal_transferir')],
+            'data' => '2026-09-22', 'chave_idempotencia' => $c->chave('transferencia'),
+        ], corpo: true, ids: ['fazenda_destino_id' => 'rb_fazenda_destino', 'animal_ids.0' => 'rb_animal_transferir']),
+        $linha('api/transferencias/{transferencia}/desfazer', 'rb_transferencia_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-transferencia'),
+        ]),
+        $linha('api/animais/{animal}/corrigir-cadastro', 'rb_animal_corrigir', fn (Cenario $c): array => [
+            'raca' => 'Brahman', 'motivo' => 'A raça estava errada', 'chave_idempotencia' => $c->chave('corrigir'),
+        ]),
+        $linha('api/trocas', null, fn (Cenario $c): array => [
+            'contraparte' => 'Fazenda Santa Rita', 'data' => '2026-09-23', 'animal_ids' => [$c->registro('rb_animal_troca')],
+            'grupos' => [['quantidade' => 1, 'sexo' => 'macho', 'categoria' => 'adulto', 'raca' => 'Gir']], 'valor_combinado' => 5230.00,
+            'chave_idempotencia' => $c->chave('troca'),
+        ], corpo: true, ids: ['animal_ids.0' => 'rb_animal_troca']),
+        ['ids_no_corpo' => [], 'metodo' => 'GET', 'caminho' => 'api/trocas', 'fazenda' => 'query', 'tipo' => null, 'pedido' => fn (Cenario $c): array => [], 'pendente' => null, 'acesso' => 'operar'],
+        $linha('api/trocas/{troca}/desfazer', 'rb_troca_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-troca'),
+        ]),
         $linha('api/protocolos-reprodutivos', null, fn (Cenario $c): array => [
             'animal_ids' => [$c->registro('rb_vaca_protocolo')], 'data_inicio' => '2026-09-16', 'chave_idempotencia' => $c->chave('protocolo'),
         ], corpo: true, ids: ['animal_ids.0' => 'rb_vaca_protocolo']),

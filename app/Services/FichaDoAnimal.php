@@ -6,11 +6,15 @@ use App\Models\Animal;
 use App\Models\AnimalCadastroHistorico;
 use App\Models\ConfirmacaoPrenhez;
 use App\Models\Desfazer;
+use App\Models\Desmama;
 use App\Models\EtapaProtocolo;
 use App\Models\EventoSaude;
 use App\Models\Insumo;
 use App\Models\MarcacaoCio;
 use App\Models\Nascimento;
+use App\Models\ReclassificacaoCategoria;
+use App\Models\ReclassificacaoFinalidade;
+use App\Models\Troca;
 use App\Models\Usuario;
 use App\Support\HojeDaFazenda;
 use App\Support\ResumoDoAnimal;
@@ -61,6 +65,10 @@ class FichaDoAnimal
                 'frase' => "Veio da {$nomeDaFazenda} em ".Carbon::createFromFormat('!Y-m-d', substr((string) $elo->data, 0, 10))->format('d/m/Y').', onde era '.RotuloDoAnimal::de($origem->sexo, $origem->categoria, (int) $origem->id).'.',
             ];
             foreach ($this->itensDoAnimal($origem) as $item) {
+                // O "saiu" desta mesma transferência já é o "chegou" do animal de agora: não se repete com a marca da origem.
+                if ($item['tipo'] === 'transferencia' && $item['transferencia_id'] === (int) $elo->transferencia_id) {
+                    continue;
+                }
                 $itens[] = $item + ['fazenda' => $nomeDaFazenda];
             }
             $atual = $origem;
@@ -108,7 +116,102 @@ class FichaDoAnimal
             $this->partos($animal),
             $this->saidas($animal),
             $this->cadastro($animal),
+            $this->desmamas($animal),
+            $this->reclassificacoes($animal, ReclassificacaoCategoria::class, 'categoria', 'categoria_nova', 'reclassificacao_categoria'),
+            $this->reclassificacoes($animal, ReclassificacaoFinalidade::class, 'finalidade', 'finalidade_nova', 'reclassificacao_finalidade'),
+            $this->trocas($animal),
+            $this->transferencias($animal),
         );
+    }
+
+    /** O registro que não foi desfeito (LC23): o fato desfeito sai do histórico. */
+    private function naoDesfeito(string $tabela, string $tipo): \Closure
+    {
+        return fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', "{$tabela}.id")->where('desfazeres.tipo', $tipo);
+    }
+
+    /** O nome de quem registrou o fato, pelo evento dele (`<chave>:evento`) na fazenda dada. */
+    private function quemFez(int $fazendaId, string $chave): ?string
+    {
+        $usuario = DB::table('eventos_dominio')->where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chave.':evento')->value('usuario_id');
+
+        return $usuario === null ? null : Usuario::whereKey($usuario)->value('nome');
+    }
+
+    private function contem(?array $ids, int $animalId): bool
+    {
+        return in_array($animalId, array_map('intval', $ids ?? []), true);
+    }
+
+    /** E4-A2.10 (LC2.2): a desmama do animal, com o que era e o que ficou (categoria, custo, "estimado"). */
+    private function desmamas(Animal $animal): array
+    {
+        return Desmama::with('usuario:id,nome')->where('fazenda_id', $animal->fazenda_id)->whereNotExists($this->naoDesfeito('desmamas', 'desmama'))->get()
+            ->filter(fn (Desmama $d) => $this->contem($d->animal_ids, $animal->id))
+            ->map(function (Desmama $d) use ($animal) {
+                $valor = collect($d->valores ?? [])->first(fn ($v) => (int) ($v['animal_id'] ?? 0) === $animal->id) ?? [];
+
+                return [
+                    'data' => $d->dia->format('Y-m-d'), '_id' => $d->id, 'tipo' => 'desmama', 'desmama_id' => $d->id,
+                    'antes' => $valor['antes'] ?? null, 'depois' => $valor['depois'] ?? null, 'por' => $d->usuario?->nome,
+                ];
+            })->values()->all();
+    }
+
+    /** E4-A2.10: a mudança de categoria (`categoria`) e a de finalidade (`finalidade`), com o valor de antes e o de depois. */
+    private function reclassificacoes(Animal $animal, string $modelo, string $tipo, string $colunaNova, string $tipoDesfazer): array
+    {
+        $tabela = (new $modelo)->getTable();
+
+        return $modelo::where('fazenda_id', $animal->fazenda_id)->whereNotExists($this->naoDesfeito($tabela, $tipoDesfazer))->get()
+            ->filter(fn ($r) => $this->contem($r->animal_ids, $animal->id))
+            ->map(function ($r) use ($animal, $tipo, $colunaNova) {
+                $antes = collect($r->antes ?? [])->first(fn ($a) => (int) ($a['animal_id'] ?? 0) === $animal->id) ?? [];
+
+                return [
+                    'data' => $r->data->format('Y-m-d'), '_id' => $r->id, 'tipo' => $tipo, 'reclassificacao_id' => $r->id,
+                    'de' => $antes[$tipo] ?? null, 'para' => $r->{$colunaNova}, 'por' => $this->quemFez($animal->fazenda_id, $r->chave_idempotencia),
+                ];
+            })->values()->all();
+    }
+
+    /** E4-A2.10: a troca em que o animal saiu (`saiu`) ou entrou (`entrou`), com a contraparte. */
+    private function trocas(Animal $animal): array
+    {
+        return Troca::with('usuario:id,nome')->where('fazenda_id', $animal->fazenda_id)->whereNotExists($this->naoDesfeito('trocas_animais', 'troca'))->get()
+            ->flatMap(function (Troca $t) use ($animal) {
+                $saiu = collect($t->saem ?? [])->contains(fn ($s) => (int) ($s['animal_id'] ?? 0) === $animal->id);
+                $entrou = collect($t->entram ?? [])->contains(fn ($e) => (int) ($e['animal_id'] ?? 0) === $animal->id);
+                $dia = substr((string) $t->getRawOriginal('dia'), 0, 10);
+
+                return collect([$saiu ? 'saiu' : null, $entrou ? 'entrou' : null])->filter()->map(fn (string $sentido) => [
+                    'data' => $dia, '_id' => $t->id, 'tipo' => 'troca', 'troca_id' => $t->id, 'sentido' => $sentido,
+                    'contraparte' => $t->contraparte, 'por' => $t->usuario?->nome,
+                ]);
+            })->values()->all();
+    }
+
+    /** E4-A2.10: a transferência que levou o animal (`saiu`, para a fazenda de destino) ou o trouxe (`chegou`, da fazenda de origem). */
+    private function transferencias(Animal $animal): array
+    {
+        $linhas = DB::table('transferencia_animal')->join('transferencias_fazenda', 'transferencias_fazenda.id', '=', 'transferencia_animal.transferencia_id')
+            ->where(fn ($q) => $q->where('transferencia_animal.animal_origem_id', $animal->id)->orWhere('transferencia_animal.animal_destino_id', $animal->id))
+            ->whereNotExists($this->naoDesfeito('transferencias_fazenda', 'transferencia'))
+            ->get([
+                'transferencias_fazenda.id', 'transferencias_fazenda.data', 'transferencias_fazenda.chave_idempotencia',
+                'transferencias_fazenda.fazenda_origem_id', 'transferencias_fazenda.fazenda_destino_id', 'transferencia_animal.animal_origem_id',
+            ]);
+
+        return $linhas->map(function ($l) use ($animal) {
+            $saiu = (int) $l->animal_origem_id === $animal->id;
+            $outra = (int) ($saiu ? $l->fazenda_destino_id : $l->fazenda_origem_id);
+
+            return [
+                'data' => substr((string) $l->data, 0, 10), '_id' => (int) $l->id, 'tipo' => 'transferencia', 'transferencia_id' => (int) $l->id,
+                'sentido' => $saiu ? 'saiu' : 'chegou', 'outra_fazenda' => (string) DB::table('fazendas')->where('id', $outra)->value('nome'),
+                'por' => $this->quemFez((int) $l->fazenda_origem_id, $l->chave_idempotencia),
+            ];
+        })->values()->all();
     }
 
     /** A transferência (não desfeita) que trouxe o animal: o animal de origem e o dia dela. */
@@ -117,7 +220,7 @@ class FichaDoAnimal
         return DB::table('transferencia_animal')->join('transferencias_fazenda', 'transferencias_fazenda.id', '=', 'transferencia_animal.transferencia_id')
             ->where('transferencia_animal.animal_destino_id', $animal->id)
             ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'transferencias_fazenda.id')->where('desfazeres.tipo', 'transferencia'))
-            ->first(['transferencia_animal.animal_origem_id', 'transferencias_fazenda.data']);
+            ->first(['transferencia_animal.animal_origem_id', 'transferencias_fazenda.data', 'transferencias_fazenda.id as transferencia_id']);
     }
 
     private function cios(Animal $animal): array

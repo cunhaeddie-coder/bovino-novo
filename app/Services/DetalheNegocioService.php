@@ -322,7 +322,7 @@ class DetalheNegocioService
 
     /**
      * Origem de cada animal da venda (DA17): compra, transferência,
-     * patrimônio inicial, nascimento ou sem registro, nesta ordem.
+     * troca, patrimônio inicial, nascimento ou sem registro, nesta ordem.
      *
      * @param  Collection<int,Animal>  $animais  keyBy id
      * @return array<int,array<string,mixed>>
@@ -347,6 +347,16 @@ class DetalheNegocioService
             ->whereIn('transferencia_animal.animal_destino_id', $ids)
             ->pluck('transferencias_fazenda.data', 'transferencia_animal.animal_destino_id')->all();
 
+        // E4-A2.10: o animal que entrou por uma troca (`tipo_origem` `troca`): o dia da troca e a contraparte, que a troca desfeita não perde.
+        $trocas = [];
+        $dasTrocas = $animais->contains(fn (Animal $a) => $a->tipo_origem === 'troca')
+            ? DB::table('trocas_animais')->where('fazenda_id', $fazendaId)->orderBy('id')->get(['dia', 'contraparte', 'entram']) : collect();
+        foreach ($dasTrocas as $t) {
+            foreach (json_decode((string) $t->entram, true) ?: [] as $entrou) {
+                $trocas[(int) $entrou['animal_id']] ??= ['dia' => substr((string) $t->dia, 0, 10), 'contraparte' => $t->contraparte];
+            }
+        }
+
         $entradas = DB::table('entrada_patrimonio_inicial_animais')
             ->join('entradas_patrimonio_inicial', 'entradas_patrimonio_inicial.id', '=', 'entrada_patrimonio_inicial_animais.entrada_id')
             ->where('entradas_patrimonio_inicial.fazenda_id', $fazendaId)
@@ -360,6 +370,8 @@ class DetalheNegocioService
                 $resultado[$id] = ['tipo' => 'compra', 'data' => Carbon::parse($compras[$id]->data_compra)->toDateString(), 'fornecedor' => $compras[$id]->nome];
             } elseif (isset($transferencias[$id])) {
                 $resultado[$id] = ['tipo' => 'transferencia', 'data' => substr((string) $transferencias[$id], 0, 10), 'fornecedor' => null];
+            } elseif (isset($trocas[$id])) {
+                $resultado[$id] = ['tipo' => 'troca', 'data' => $trocas[$id]['dia'], 'fornecedor' => null, 'contraparte' => $trocas[$id]['contraparte']];
             } elseif (isset($entradas[$id])) {
                 $resultado[$id] = ['tipo' => 'patrimonio_inicial', 'data' => Carbon::parse($entradas[$id])->toDateString(), 'fornecedor' => null];
             } elseif ($animal->tipo_origem === 'nascido_na_fazenda') {

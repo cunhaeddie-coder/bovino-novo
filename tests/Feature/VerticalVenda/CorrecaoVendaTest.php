@@ -281,6 +281,33 @@ class CorrecaoVendaTest extends TestCase
         $this->assertEqualsWithDelta(3987.45, $this->saldoDaCarteira(), 0.01);
     }
 
+    /** E4-A2.10, ponto 3: a chave de reenvio da correção de uma venda não corrige outra: recusa, sem efeito. */
+    public function test_a_chave_da_correcao_de_outra_venda_e_recusada_e_o_reenvio_da_mesma_continua_devolvendo(): void
+    {
+        $a = $this->venderOsCinco();
+        $outros = collect([733.90, 951.25, 812.40])
+            ->map(fn (float $custo) => Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => $custo, 'status' => 'ativo'])->id)->all();
+        $b = $this->vendas->registrar($this->jose, $this->fazenda, $outros, 3920.00, '2026-01-11 10:00:00', 'venda-b')['venda'];
+        $correcaoDeA = $this->vendas->corrigir($this->jose, $a->id, array_slice($this->animais, 0, 4), 4100.00, 'correcao-a')['correcao'];
+        $antes = [Venda::count(), Animal::orderBy('id')->pluck('status', 'id')->all()];
+
+        // a chave da correção de A, em B; e a chave da venda B, na correção de outra versão
+        foreach ([[$b->id, array_slice($outros, 0, 2), 'correcao-a'], [$correcaoDeA->id, array_slice($this->animais, 0, 3), 'venda-b']] as [$venda, $animais, $chave]) {
+            try {
+                $this->vendas->corrigir($this->jose, $venda, $animais, 2500.00, $chave);
+                $this->fail("A chave {$chave} não pode corrigir esta venda.");
+            } catch (DomainException $e) {
+                $this->assertStringContainsString('A chave de reenvio já pertence a outra venda', $e->getMessage());
+            }
+        }
+
+        $this->assertSame($antes, [Venda::count(), Animal::orderBy('id')->pluck('status', 'id')->all()]);
+        // o controle: o reenvio da mesma correção devolve a mesma correção
+        $reenvio = $this->vendas->corrigir($this->jose, $a->id, array_slice($this->animais, 0, 4), 4100.00, 'correcao-a');
+        $this->assertTrue($reenvio['reenvio_detectado']);
+        $this->assertSame($correcaoDeA->id, $reenvio['venda']->id);
+    }
+
     private function venderOsCinco(): Venda
     {
         return $this->vendas->registrar($this->jose, $this->fazenda, $this->animais, 5000.00, '2026-01-10 10:00:00', 'venda-original')['venda'];

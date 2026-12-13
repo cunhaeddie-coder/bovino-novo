@@ -35,6 +35,11 @@ class Troca extends Model
         return $this->belongsTo(Fazenda::class);
     }
 
+    public function usuario(): BelongsTo
+    {
+        return $this->belongsTo(Usuario::class);
+    }
+
     public function fornecedor(): BelongsTo
     {
         return $this->belongsTo(Fornecedor::class);

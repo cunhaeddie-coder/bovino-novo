@@ -79,6 +79,7 @@ class DesfazerMorteService
                     }
                     Identificacao::conferirVolta($fazendaId, $linha);
                 }
+                Identificacao::conferirVoltaJunta($linhas);
 
                 foreach (Animal::whereIn('id', $animalIds)->orderBy('id')->get() as $animal) {
                     $animal->update(['status' => 'ativo', 'data_saida' => null]);

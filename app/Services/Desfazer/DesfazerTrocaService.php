@@ -97,6 +97,7 @@ class DesfazerTrocaService
                     // Quem entra sai do rebanho neste mesmo desfazer: o brinco dele não conta.
                     Identificacao::conferirVolta($fazendaId, $linha, $idsQueEntram);
                 }
+                Identificacao::conferirVoltaJunta(array_map(fn ($id) => $travados[$id], array_values($idsQueSaem)));
 
                 // Os que entraram saem primeiro (liberam o brinco); a linha em `desfazeres` vem antes de reabrir os que saíram (a guarda do `Animal`).
                 foreach (Animal::whereIn('id', $idsQueEntram)->orderBy('id')->get() as $animal) {

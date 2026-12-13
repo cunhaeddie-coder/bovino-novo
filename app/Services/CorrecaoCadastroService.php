@@ -192,7 +192,7 @@ class CorrecaoCadastroService
 
     /**
      * LC2.28: o sexo não se corrige quando um fato depende dele. O primeiro, pela data e, no mesmo dia, pela ordem fixa (a prenhez,
-     * o cio da vaca, o cio do rufião, o parto); a marca de futuro touro ou de rufião não tem data e fica por último.
+     * o cio da vaca, o cio do rufião, o parto, o protocolo); a marca de futuro touro ou de rufião não tem data e fica por último.
      */
     private function conferirSexo(object $linha, int $fazendaId): void
     {
@@ -223,6 +223,12 @@ class CorrecaoCadastroService
             ->orderBy('data_nascimento')->orderBy('id')->get(['id', 'data_nascimento']);
         foreach ($nascimentos as $n) {
             $fatos[] = [substr((string) $n->data_nascimento, 0, 10), 3, (int) $n->id, 'teve um parto em '.$this->br($n->data_nascimento)];
+        }
+        // O protocolo reprodutivo (E4-A2.10): o animal que tem ou teve protocolo (nenhum tem desfazer; o interrompido por uma saída também conta).
+        foreach (DB::table('protocolos_reprodutivos')->where('fazenda_id', $fazendaId)->orderBy('data_inicio')->orderBy('id')->get(['id', 'animal_ids', 'data_inicio']) as $p) {
+            if (in_array($id, array_map('intval', json_decode((string) $p->animal_ids, true) ?: []), true)) {
+                $fatos[] = [substr((string) $p->data_inicio, 0, 10), 4, (int) $p->id, 'começou o protocolo em '.$this->br($p->data_inicio)];
+            }
         }
 
         if ($fatos !== []) {
