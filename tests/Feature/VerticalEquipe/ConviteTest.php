@@ -438,20 +438,25 @@ class ConviteTest extends TestCase
         $this->assertSame(20, Convite::count());
     }
 
-    /** AL8: o e-mail de uma conta dona de fazenda não é convidado como gerente; sem efeito. */
-    public function test_nao_convida_como_gerente_o_email_de_uma_conta_dona_de_fazenda(): void
+    /** AL8 e INV-029: o convite não conta se o e-mail é de dono de outra fazenda; a resposta é a de qualquer e-mail (a regra fica no aceite). */
+    public function test_convidar_o_email_de_uma_conta_dona_de_fazenda_responde_como_qualquer_outro(): void
     {
         $dono = $this->gente('Bruno Costa', 'bruno.costa@exemplo.test');
         $this->fazendaDaDona($dono, 'Fazenda do Bruno', 'MS', '11144477735');
+        $this->gente('Diego Melo', 'diego.melo@exemplo.test');
         $this->como($this->ana);
 
-        $efeitos = Efeitos::de(fn () => $this->convidar());
-        $efeitos->nadaNovo('convidar o e-mail de um dono');
-        $efeitos->retorno->assertStatus(422)->assertJsonPath('mensagem', 'O e-mail bruno.costa@exemplo.test é de um dono de fazenda e não pode entrar como gerente. Convide outro e-mail.');
-        $this->assertSame(0, Convite::count());
+        $deDono = $this->convidar()->assertCreated();
+        $comum = $this->convidar(null, ['email' => 'diego.melo@exemplo.test', 'chave_idempotencia' => 'c2'])->assertCreated();
 
-        // Controle: e-mail sem conta ou de conta sem fazenda convida.
-        $this->gente('Diego Melo', 'diego.melo@exemplo.test');
-        $this->convidar(null, ['email' => 'diego.melo@exemplo.test', 'chave_idempotencia' => 'c2'])->assertCreated();
+        $this->assertSame(2, Convite::count());
+        $this->assertSame(
+            array_keys($comum->json()),
+            array_keys($deDono->json()),
+        );
+        $this->assertSame(
+            collect($comum->json('convite'))->except(['id', 'email', 'nome', 'expira_em'])->all(),
+            collect($deDono->json('convite'))->except(['id', 'email', 'nome', 'expira_em'])->all(),
+        );
     }
 }

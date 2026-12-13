@@ -22,7 +22,8 @@ use Throwable;
  * O convite para a equipe (DA14, item 5): convidar, reenviar, cancelar (só o dono), consultar (sem login), aceitar (logado) e
  * aceitar criando a conta. O link vale 7 dias e serve uma vez; o token só existe em claro no e-mail (no banco fica o sha256).
  *
- * Toda ação que grava começa a transação com a trava exclusiva da fazenda (a primeira consulta, DA14); o convite se lê e trava
+ * Toda ação que grava começa a transação com a trava exclusiva da fazenda (a primeira consulta, DA14), salvo o aceite de gerente,
+ * que antes pega a trava da conta (AL8: a mesma que a criação de fazenda pega, sempre antes de qualquer fazenda, sem volta); o convite se lê e trava
  * depois dela (a ordem é fazenda, papéis, convites). O e-mail sai depois do commit. O convite que não vale (inexistente, vencido,
  * cancelado, aceito ou de fazenda apagada) responde sempre a mesma coisa, e a validade vem antes do "outro e-mail".
  */
@@ -64,9 +65,6 @@ class ConviteService
                     ->whereIn('usuario_id', Usuario::where('email', $email)->select('id'))->exists();
                 if ($jaNaEquipe) {
                     throw new DomainException('Esta pessoa já faz parte da equipe.');
-                }
-                if ($papel === 'gerente' && $this->fazendaOndeEDono(Usuario::where('email', $email)->value('id')) !== null) {
-                    throw new DomainException("O e-mail {$email} é de um dono de fazenda e não pode entrar como gerente. Convide outro e-mail.");
                 }
                 if (Convite::pendentes()->where('fazenda_id', $fazendaId)->where('email', $email)->exists()) {
                     throw new DomainException('Já existe um convite pendente para este e-mail.');
@@ -187,6 +185,11 @@ class ConviteService
         $this->conferirContaDoConvite($usuario, $previo);
 
         return DB::transaction(function () use ($usuario, $previo) {
+            // AL8: a conta primeiro (só no papel de gerente), depois a fazenda e o convite. A mesma trava da conta põe em fila a criação
+            // de fazenda dela; a conferência "é dono?" vem depois das travas, com a foto atual.
+            if ($previo->papel === 'gerente') {
+                app(Travas::class)->conta($usuario->id);
+            }
             $fazenda = $this->travarDoConvite($previo);
             $convite = $this->valido(app(Travas::class)->convite($previo->id));
             $this->conferirContaDoConvite($usuario, $convite);

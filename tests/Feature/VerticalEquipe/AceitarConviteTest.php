@@ -9,6 +9,7 @@ use App\Models\EventoDominio;
 use App\Models\Fazenda;
 use App\Models\Papel;
 use App\Models\Usuario;
+use App\Services\Travas;
 use App\Support\Genero;
 use Illuminate\Cookie\CookieValuePrefix;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -591,5 +592,31 @@ class AceitarConviteTest extends TestCase
         $novo = $this->tokenNovo();
         $this->conviteGravado($this->fazenda, $this->ana, 'bruno.costa@exemplo.test', $novo);
         $this->criarConta($novo)->assertStatus(201);
+    }
+
+    /** AL8 e INV-028: a conferência "é dono?" vem depois da trava da conta; a fazenda que nasce enquanto o aceite espera a trava vale. */
+    public function test_a_conferencia_de_dono_vem_depois_da_trava_da_conta(): void
+    {
+        $bruno = $this->pessoa('Bruno Costa', 'bruno.costa@exemplo.test');
+        $token = $this->tokenNovo();
+        $convite = $this->conviteGravado($this->fazenda, $this->ana, 'bruno.costa@exemplo.test', $token);
+
+        // Quem tinha a trava da conta (a criação de fazenda) grava o papel de dono enquanto o aceite espera nela.
+        $criaAFazenda = fn () => $this->fazendaDaDona($bruno, 'Fazenda do Bruno', 'MS', '11144477735');
+        $this->app->bind(Travas::class, fn () => new class($criaAFazenda) extends Travas
+        {
+            public function __construct(private \Closure $criaAFazenda) {}
+
+            public function conta(int $id): void
+            {
+                parent::conta($id);
+                ($this->criaAFazenda)();
+            }
+        });
+
+        $this->como($bruno)->aceitar($token)->assertStatus(422)
+            ->assertJsonPath('mensagem', 'Esta conta é dona da Fazenda do Bruno e não entra como gerente em outra fazenda. Aceite o convite com outro e-mail.');
+        $this->assertSame('pendente', $convite->fresh()->situacao);
+        $this->assertSame(0, Papel::where('usuario_id', $bruno->id)->where('fazenda_id', $this->fazenda->id)->count());
     }
 }

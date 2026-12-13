@@ -90,7 +90,7 @@ class FazendaService
         }
 
         try {
-            $resultado = $this->gravarComNovaTentativa($usuario, $nome, $estado, $fusoGravado, $documentoLimpo, $chaveIdempotencia);
+            $resultado = $this->gravarComNovaTentativa($usuario, $nome, $estado, $fusoGravado, $documentoLimpo, $chaveIdempotencia, $exigirEmailConfirmado);
         } catch (Throwable $e) {
             if ($contou) {
                 RateLimiter::decrement($this->chaveDoLimite($usuario->id));
@@ -112,10 +112,10 @@ class FazendaService
      *
      * @return array{reenvio_detectado: bool, fazenda: Fazenda, papel: string}
      */
-    private function gravarComNovaTentativa(Usuario $usuario, string $nome, ?string $estado, string $fuso, ?string $documento, string $chave): array
+    private function gravarComNovaTentativa(Usuario $usuario, string $nome, ?string $estado, string $fuso, ?string $documento, string $chave, bool $soDono): array
     {
         try {
-            return $this->gravar($usuario, $nome, $estado, $fuso, $documento, $chave);
+            return $this->gravar($usuario, $nome, $estado, $fuso, $documento, $chave, $soDono);
         } catch (QueryException $e) {
             if (! $this->violacaoDeUnicidade($e)) {
                 throw $e;
@@ -126,7 +126,7 @@ class FazendaService
         }
 
         try {
-            return $this->gravar($usuario, $nome, $estado, $fuso, $documento, $chave);
+            return $this->gravar($usuario, $nome, $estado, $fuso, $documento, $chave, $soDono);
         } catch (QueryException $e) {
             if ($this->violacaoDeUnicidade($e) && ($existente = $this->porChave($usuario->id, $chave))) {
                 return $this->resposta($existente, true);
@@ -136,9 +136,17 @@ class FazendaService
     }
 
     /** @return array{reenvio_detectado: bool, fazenda: Fazenda, papel: string} */
-    private function gravar(Usuario $usuario, string $nome, ?string $estado, string $fuso, ?string $documento, string $chave): array
+    private function gravar(Usuario $usuario, string $nome, ?string $estado, string $fuso, ?string $documento, string $chave, bool $soDono): array
     {
-        return DB::transaction(function () use ($usuario, $nome, $estado, $fuso, $documento, $chave) {
+        return DB::transaction(function () use ($usuario, $nome, $estado, $fuso, $documento, $chave, $soDono) {
+            // AL8: a trava da conta é a primeira (a mesma do aceite de gerente); a conferência vem depois dela, com a foto atual.
+            if ($soDono) {
+                app(Travas::class)->conta($usuario->id);
+                if (($fazendaDoGerente = $this->fazendaOndeEGerente($usuario->id)) !== null) {
+                    throw new DomainException(self::fraseDoGerente($fazendaDoGerente));
+                }
+            }
+
             $titular = $documento !== null ? $this->titularPara($usuario, $documento) : null;
 
             $fazenda = new Fazenda(['nome' => $nome, 'estado' => $estado, 'fuso' => $fuso, 'titular_id' => $titular?->id, 'ativo' => false]);
