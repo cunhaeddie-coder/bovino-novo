@@ -350,14 +350,15 @@ class AnularVendaTest extends TestCase
         }
     }
 
-    /** DE10, LC21 — as pendentes de todas as versões da cadeia ficam canceladas, e a paga em dia diferente numa versão antiga segura. */
+    /**
+     * DE10, LC21 — as pendentes de todas as versões da cadeia ficam canceladas. A correção (E4-A1.09b) só passa com a venda
+     * recebida inteira no dia dela, então a pendente de cada versão nasce aqui de uma parcela desfeita direto no banco.
+     */
     public function test_pendentes_de_todas_as_versoes_e_parcela_recebida_numa_versao_antiga(): void
     {
-        $original = $this->vender([
-            ['nome' => '1ª parcela', 'valor' => 3100.20, 'vencimento' => '2026-12-05'],
-            ['nome' => '2ª parcela', 'valor' => 3379.80, 'vencimento' => '2027-01-05'],
-        ]);
+        $original = $this->vender();
         $corrigida = $this->vendas->corrigir($this->jose, $original->id, array_slice($this->animais, 0, 2), 4310.65, 'correcao-1')['venda'];
+        DB::table('formas_pagamento')->update(['pago_em' => null, 'meio_liquidacao' => null, 'valor_liquidado_reais' => null]);
 
         $this->vendas->anular($this->jose, $corrigida->id, 'anular-1');
 
@@ -373,11 +374,11 @@ class AnularVendaTest extends TestCase
     public function test_parcela_recebida_numa_versao_antiga_recusa_sem_efeito(): void
     {
         $original = $this->vender([
-            ['nome' => '1ª parcela', 'valor' => 3100.20, 'vencimento' => '2026-12-05'],
-            ['nome' => '2ª parcela', 'valor' => 3379.80, 'vencimento' => '2027-01-05'],
+            ['nome' => '1ª parcela', 'valor' => 3100.20, 'vencimento' => self::DIA_DA_VENDA, 'pago' => true, 'meio' => 'dinheiro'],
+            ['nome' => '2ª parcela', 'valor' => 3379.80, 'vencimento' => self::DIA_DA_VENDA, 'pago' => true, 'meio' => 'dinheiro'],
         ]);
-        DB::table('formas_pagamento')->where('nome', '1ª parcela')->update(['pago_em' => '2026-12-01', 'meio_liquidacao' => 'dinheiro', 'valor_liquidado_reais' => 3100.20]);
         $corrigida = $this->vendas->corrigir($this->jose, $original->id, array_slice($this->animais, 0, 2), 4310.65, 'correcao-1')['venda'];
+        DB::table('formas_pagamento')->where('nome', '1ª parcela')->update(['pago_em' => '2026-12-01']);
 
         $this->assertRecusada(function () use ($corrigida) {
             $this->vendas->anular($this->jose, $corrigida->id, 'anular-1');

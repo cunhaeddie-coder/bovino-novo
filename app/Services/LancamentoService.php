@@ -111,22 +111,29 @@ class LancamentoService
                     ? $forma->nome
                     : $this->descricaoParaObrigacao($forma->obrigacaoFinanceira);
 
-                // V1 (28/10/2026) — venda corrigida vale uma vez só: o lançamento
-                // leva a Carteira até o valor da versão atual, descontando o que
-                // as outras versões da mesma venda já lançaram. Nunca o valor
-                // cheio de novo. DA10 (A7): a conta inteira roda sob a trava da
-                // venda raiz da cadeia, para duas varreduras ao mesmo tempo não
-                // lerem o mesmo "já lançado" e lançarem a diferença em dobro.
+                // E4-A1.09b (D2, D3; revê a V1 e a LC12): a venda lança cada pagamento pelo valor que ele tem, e nada depende da
+                // ordem das varreduras. O à vista que nasce com a correção (a 1ª parcela da conta de uma versão com
+                // `venda_original_id`, no pagamento 1) lança a diferença entre as duas versões, na data da venda: a versão que ela
+                // corrige estava recebida inteira (a correção só passa assim) e já lançou o valor dela. Todo outro pagamento, de
+                // qualquer versão, lança o próprio valor, no dia dele. Na cadeia anulada todo evento fecha em zero, e o
+                // `processarAnulacao` leva a Carteira de volta. DA10 (A7): a leitura da cadeia roda sob a trava da venda raiz.
                 // Ordem das travas: venda raiz → lançamentos das versões → Conta.
                 if ($forma->obrigacaoFinanceira->venda_id !== null) {
                     $versoes = $this->versoesDaVendaTravandoARaiz(Venda::findOrFail($forma->obrigacaoFinanceira->venda_id));
-                    if ($versoes->count() > 1) {
-                        $diferenca = round((float) $versoes->last()->valor_bruto - $this->jaLancadoNaCarteira($versoes), 2);
+                    if ($versoes->last()->anulacao) {
+                        return;
+                    }
+                    $posicao = $versoes->search(fn (Venda $v) => (int) $v->id === (int) $forma->obrigacaoFinanceira->venda_id);
+                    $numero = $doPagamento ? (int) $payload['numero_pagamento'] : 1;
+                    $primeira = (int) FormaPagamento::where('obrigacao_financeira_id', $forma->obrigacao_financeira_id)->min('id') === (int) $forma->id;
+                    if ($posicao > 0 && $numero === 1 && $primeira) {
+                        $diferenca = round((float) $versoes[$posicao]->valor_bruto - (float) $versoes[$posicao - 1]->valor_bruto, 2);
                         if ($diferenca == 0.0) {
                             return;
                         }
                         $tipo = $diferenca > 0 ? 'entrada' : 'saida';
                         $valor = abs($diferenca);
+                        $dia = $versoes->first()->data_venda->toDateString();
                         $descricao = "Venda #{$versoes->first()->id} corrigida (versão atual #{$versoes->last()->id}): ajuste";
                     }
                 }
@@ -154,11 +161,12 @@ class LancamentoService
     }
 
     /**
-     * DE9, LC12: o lançamento contrário de um pagamento desfeito (`forma_pagamento_desfeita`). Grava o espelho do lançamento
-     * daquele pagamento: tipo invertido, mesmo valor, mesma conta, mesma data (V1: espelha o que foi lançado, mesmo que tenha
-     * sido um ajuste), com a chave `…:desfeito`; o `UNIQUE(conta_id, chave_idempotencia)` garante um só. Sem o lançamento
-     * original: se o evento da liquidação já foi processado, não lança nada (V1 com diferença zero, ou fazenda sem titular);
-     * se ainda está pendente, lança exceção e o evento fica para a próxima volta.
+     * DE9, LC12: o lançamento contrário de um pagamento desfeito (`forma_pagamento_desfeita`), com a chave `…:desfeito`; o
+     * `UNIQUE(conta_id, chave_idempotencia)` garante um só. Fora da venda, grava o espelho do lançamento daquele pagamento: tipo
+     * invertido, mesmo valor, mesma conta, mesma data. Sem o lançamento original: se o evento da liquidação já foi processado, não
+     * lança nada (fazenda sem titular); se ainda está pendente, lança exceção e o evento fica para a próxima volta.
+     * A venda segue a regra de E4-A1.09b (D2): o contrário é o do valor do pagamento (o `valor_em_reais` do evento), na data dele,
+     * e não o espelho do ajuste; na cadeia anulada fecha em zero (o `processarAnulacao` já levou a Carteira de volta).
      */
     public function processarDesfeito(EventoDominio $evento): void
     {
@@ -172,14 +180,17 @@ class LancamentoService
             return;
         }
 
+        if ($forma->obrigacaoFinanceira->venda_id !== null) {
+            $this->processarDesfeitoDaVenda($evento, $forma, $numero, $fazenda->titular_id);
+
+            return;
+        }
+
         $original = Lancamento::where('forma_pagamento_id', $formaId)->where('chave_idempotencia', FormaPagamento::chaveDoPagamento($formaId, $numero))->first();
         if ($original === null) {
-            $liquidacao = EventoDominio::where('fazenda_id', $evento->fazenda_id)
-                ->where('chave_idempotencia', FormaPagamento::chaveDoPagamento($formaId, $numero).':evento')->first();
-            if ($liquidacao === null || $liquidacao->status_consequencia === 'concluido') {
-                return;
-            }
-            throw new DomainException('O lançamento do pagamento desfeito ainda não foi processado: o contrário espera a próxima volta.');
+            $this->esperarALiquidacaoSePendente($evento, $formaId, $numero);
+
+            return;
         }
 
         try {
@@ -200,6 +211,64 @@ class LancamentoService
             }
             // Reprocessamento do mesmo evento: o contrário já existe, nada a fazer.
         }
+    }
+
+    /** O contrário de um pagamento da venda: o valor do pagamento, na data dele, sob a trava da raiz (a ordem do `processarLiquidacao`). */
+    private function processarDesfeitoDaVenda(EventoDominio $evento, FormaPagamento $forma, int $numero, int $titularId): void
+    {
+        $payload = $evento->payload;
+        // A Conta Bovino antes da transação (ataque CC), como no `processarLiquidacao`.
+        $conta = app(ContaService::class)->buscarOuCriarContaBovino($titularId);
+
+        try {
+            DB::transaction(function () use ($evento, $forma, $numero, $payload, $conta) {
+                $versoes = $this->versoesDaVendaTravandoARaiz(Venda::findOrFail($forma->obrigacaoFinanceira->venda_id));
+                if ($versoes->last()->anulacao) {
+                    return;
+                }
+
+                $original = Lancamento::where('forma_pagamento_id', $forma->id)->where('chave_idempotencia', FormaPagamento::chaveDoPagamento($forma->id, $numero))->first();
+                // A liquidação concluída sem lançamento é o à vista da correção de diferença zero: o contrário vale mesmo assim.
+                if ($original === null && ! $this->esperarALiquidacaoSePendente($evento, $forma->id, $numero)) {
+                    return;
+                }
+
+                Lancamento::create([
+                    'conta_id' => $original?->conta_id ?? $conta->id,
+                    'tipo' => 'saida',
+                    'valor' => round((float) $payload['valor_em_reais'], 2),
+                    // INV-008: a data do pagamento que foi desfeito, não a do clique.
+                    'data_lancamento' => (string) $payload['pago_em'],
+                    'descricao' => 'Pagamento desfeito: '.$this->descricaoParaObrigacao($forma->obrigacaoFinanceira),
+                    'origem' => 'automatico',
+                    'forma_pagamento_id' => $forma->id,
+                    'chave_idempotencia' => FormaPagamento::chaveDoPagamento($forma->id, $numero, ':desfeito'),
+                ]);
+            });
+        } catch (QueryException $e) {
+            if (! $this->violacaoDeUnicidade($e)) {
+                throw $e;
+            }
+            // Reprocessamento do mesmo evento: o contrário já existe, nada a fazer.
+        }
+    }
+
+    /**
+     * Sem o lançamento do pagamento: se o evento da liquidação ainda não foi processado, o contrário espera a próxima volta
+     * (exceção). Devolve falso quando não há evento de liquidação, e verdadeiro quando ele já foi processado.
+     */
+    private function esperarALiquidacaoSePendente(EventoDominio $evento, int $formaId, int $numero): bool
+    {
+        $liquidacao = EventoDominio::where('fazenda_id', $evento->fazenda_id)
+            ->where('chave_idempotencia', FormaPagamento::chaveDoPagamento($formaId, $numero).':evento')->first();
+        if ($liquidacao === null) {
+            return false;
+        }
+        if ($liquidacao->status_consequencia !== 'concluido') {
+            throw new DomainException('O lançamento do pagamento desfeito ainda não foi processado: o contrário espera a próxima volta.');
+        }
+
+        return true;
     }
 
     /**

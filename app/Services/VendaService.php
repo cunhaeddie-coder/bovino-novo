@@ -329,6 +329,14 @@ class VendaService
 
                 $this->garantirVersaoAtual($versao, $horario, 'corrigir');
 
+                // E4-A1.09b (D1, QL3 A): só se corrige a venda recebida inteira, em dinheiro, no dia dela. A cadeia inteira é
+                // travada na ordem do `anular` (as obrigações em ordem de id, depois as parcelas em ordem de id), e a recusa
+                // vem antes de qualquer efeito.
+                $versoesIds = $this->idsDaCadeia($versao);
+                $obrigacoes = ObrigacaoFinanceira::whereIn('venda_id', $versoesIds)->orderBy('id')->lockForUpdate()->get();
+                $parcelas = FormaPagamento::whereIn('obrigacao_financeira_id', $obrigacoes->pluck('id')->all())->orderBy('id')->lockForUpdate()->get();
+                $this->recusarSeNaoRecebidaInteiraNoDia($obrigacoes, $parcelas, $versoesIds, $versao->data_venda->toDateString());
+
                 // DA2 — o custo de cada animal gravado na versão que está
                 // sendo corrigida; nunca a média da venda.
                 $custosDaVersao = DB::table('venda_animal')
@@ -524,10 +532,7 @@ class VendaService
 
                 // 2. A cadeia inteira: as obrigações e as parcelas, em ordem de id.
                 $raiz = $this->raizDaCadeia($versao);
-                $versoesIds = [$raiz->id];
-                while (($proxima = Venda::where('venda_original_id', end($versoesIds))->value('id')) !== null) {
-                    $versoesIds[] = (int) $proxima;
-                }
+                $versoesIds = $this->idsDaCadeia($versao);
                 $obrigacoes = ObrigacaoFinanceira::whereIn('venda_id', $versoesIds)->orderBy('id')->lockForUpdate()->get();
                 $parcelas = FormaPagamento::whereIn('obrigacao_financeira_id', $obrigacoes->pluck('id')->all())->orderBy('id')->lockForUpdate()->get();
 
@@ -620,6 +625,44 @@ class VendaService
         return $existente;
     }
 
+    /** A cadeia da venda, da raiz até a versão atual (ids em ordem). */
+    private function idsDaCadeia(Venda $versao): array
+    {
+        $ids = [(int) $this->raizDaCadeia($versao)->id];
+        while (($proxima = Venda::where('venda_original_id', end($ids))->value('id')) !== null) {
+            $ids[] = (int) $proxima;
+        }
+
+        return $ids;
+    }
+
+    /**
+     * As parcelas de cada versão da cadeia, na ordem da conta (por vencimento, depois id), com a posição (1, 2, ...) que a frase
+     * usa: a "Nª parcela" é a posição na conta, nunca o nome (LC4). Serve ao anular e ao corrigir.
+     *
+     * @param  Collection<int, ObrigacaoFinanceira>  $obrigacoes
+     * @param  Collection<int, FormaPagamento>  $parcelas
+     * @param  array<int, int>  $versoesIds  da raiz até a versão atual
+     * @return list<array{0: int, 1: FormaPagamento}>
+     */
+    private function parcelasNaOrdemDaConta($obrigacoes, $parcelas, array $versoesIds): array
+    {
+        $saida = [];
+        foreach ($versoesIds as $versaoId) {
+            $obrigacao = $obrigacoes->firstWhere('venda_id', $versaoId);
+            if ($obrigacao === null) {
+                continue;
+            }
+            $daConta = $parcelas->where('obrigacao_financeira_id', $obrigacao->id)
+                ->sortBy(fn (FormaPagamento $f) => [$f->vencimento?->format('Y-m-d') ?? '', $f->id])->values();
+            foreach ($daConta as $posicao => $parcela) {
+                $saida[] = [$posicao + 1, $parcela];
+            }
+        }
+
+        return $saida;
+    }
+
     /**
      * DE10: a parcela recebida em dia diferente do dia da venda, em qualquer versão da cadeia, segura o anular. A paga no dia da
      * venda (a "à vista" criada com ela) não segura e volta pela diferença da Carteira. A "Nª parcela" é a posição na conta
@@ -631,18 +674,41 @@ class VendaService
      */
     private function recusarSeRecebidaNoutroDia($obrigacoes, $parcelas, array $versoesIds, string $diaDaVenda): void
     {
-        foreach ($versoesIds as $versaoId) {
-            $obrigacao = $obrigacoes->firstWhere('venda_id', $versaoId);
-            if ($obrigacao === null) {
+        foreach ($this->parcelasNaOrdemDaConta($obrigacoes, $parcelas, $versoesIds) as [$posicao, $parcela]) {
+            if ($parcela->pago_em !== null && $parcela->pago_em->toDateString() !== $diaDaVenda) {
+                $valor = number_format((float) ($parcela->valor_liquidado_reais ?? $parcela->valor), 2, ',', '.');
+                throw new DomainException("Não dá para anular: a {$posicao}ª parcela, de R$ {$valor}, foi recebida em ".$parcela->pago_em->format('d/m/Y').'. A volta de uma venda que aconteceu é uma devolução, que ainda não existe.');
+            }
+        }
+    }
+
+    /**
+     * E4-A1.09b (D1, QL3 A, 12/12/2026): a correção cria a versão nova "à vista, recebida no dia da venda" (V1), então só se corrige
+     * a venda recebida inteira, em dinheiro, no dia dela. A parcela não cancelada de qualquer versão da cadeia que está a receber,
+     * foi recebida noutro dia ou é em arroba recusa a correção, sem efeito (nada foi gravado quando a recusa sai). A paga no dia da
+     * venda, em dinheiro, não segura. A "Nª parcela" é a posição na conta (LC4), como no `recusarSeRecebidaNoutroDia`.
+     *
+     * @param  Collection<int, ObrigacaoFinanceira>  $obrigacoes
+     * @param  Collection<int, FormaPagamento>  $parcelas
+     * @param  array<int, int>  $versoesIds  da raiz até a versão atual
+     */
+    private function recusarSeNaoRecebidaInteiraNoDia($obrigacoes, $parcelas, array $versoesIds, string $diaDaVenda): void
+    {
+        $regra = 'Só se corrige a venda recebida inteira no dia dela';
+        foreach ($this->parcelasNaOrdemDaConta($obrigacoes, $parcelas, $versoesIds) as [$posicao, $parcela]) {
+            if ($parcela->cancelada_em !== null) {
                 continue;
             }
-            $daConta = $parcelas->where('obrigacao_financeira_id', $obrigacao->id)
-                ->sortBy(fn (FormaPagamento $f) => [$f->vencimento?->format('Y-m-d') ?? '', $f->id])->values();
-            foreach ($daConta as $posicao => $parcela) {
-                if ($parcela->pago_em !== null && $parcela->pago_em->toDateString() !== $diaDaVenda) {
-                    $valor = number_format((float) ($parcela->valor_liquidado_reais ?? $parcela->valor), 2, ',', '.');
-                    throw new DomainException('Não dá para anular: a '.($posicao + 1)."ª parcela, de R$ {$valor}, foi recebida em ".$parcela->pago_em->format('d/m/Y').'. A volta de uma venda que aconteceu é uma devolução, que ainda não existe.');
-                }
+            if ($parcela->unidade === 'arroba') {
+                $arrobas = rtrim(rtrim(number_format((float) $parcela->valor, 2, ',', '.'), '0'), ',');
+                throw new DomainException("Não dá para corrigir: a {$posicao}ª parcela, de {$arrobas} arrobas, é em arroba. {$regra}, em dinheiro: para mudar esta, anule a venda e lance de novo.");
+            }
+            $valor = number_format((float) ($parcela->valor_liquidado_reais ?? $parcela->valor), 2, ',', '.');
+            if ($parcela->pago_em === null) {
+                throw new DomainException("Não dá para corrigir: a {$posicao}ª parcela, de R$ {$valor}, ainda não foi recebida. {$regra}: para mudar esta, anule a venda e lance de novo.");
+            }
+            if ($parcela->pago_em->toDateString() !== $diaDaVenda) {
+                throw new DomainException("Não dá para corrigir: a {$posicao}ª parcela, de R$ {$valor}, foi recebida em ".$parcela->pago_em->format('d/m/Y').". {$regra}: desfaça esse recebimento, anule a venda e lance de novo.");
             }
         }
     }

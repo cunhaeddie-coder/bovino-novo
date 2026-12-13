@@ -307,11 +307,18 @@ class DesfazerPagamentoService
             }
             // A venda anulada: alguma versão da cadeia, de baixo para cima, é a anulação.
             $versao = (int) $obrigacao->venda_id;
+            $corrigidaEm = null;
             while ($seguinte = DB::table('vendas')->where('venda_original_id', $versao)->first(['id', 'anulacao', 'created_at'])) {
                 if ((bool) $seguinte->anulacao) {
                     throw new DomainException("Esta parcela é da venda #{$obrigacao->venda_id}, anulada em {$dia($seguinte->created_at)}: o pagamento dela não se desfaz.");
                 }
+                $corrigidaEm ??= $seguinte->created_at;
                 $versao = (int) $seguinte->id;
+            }
+            // E4-A1.09b (D3): a versão substituída por uma correção (a que tem sucessora que não é a anulação) não se desfaz: o
+            // dinheiro dela vale pela versão atual, e Pagos e recebidos já a esconde.
+            if ($corrigidaEm !== null) {
+                throw new DomainException("Esta parcela é da venda #{$obrigacao->venda_id}, corrigida em {$dia($corrigidaEm)}: o pagamento dela não se desfaz.");
             }
         }
     }

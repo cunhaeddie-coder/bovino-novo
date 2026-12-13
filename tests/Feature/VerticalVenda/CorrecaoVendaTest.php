@@ -151,8 +151,10 @@ class CorrecaoVendaTest extends TestCase
 
     /**
      * Correção feita antes de a varredura processar a venda original (ela
-     * roda a cada minuto): a Carteira recebe direto o valor atual, uma
-     * entrada só, e reprocessar não muda nada.
+     * roda a cada minuto): a Carteira fecha no valor atual e reprocessar não
+     * muda nada. E4-A1.09b: cada pagamento lança o próprio valor, e o à vista da
+     * correção lança a diferença entre as duas versões (R$ 5.000,00 de entrada e
+     * R$ 1.000,00 de saída), em vez de uma entrada só de R$ 4.000,00.
      */
     public function test_correcao_antes_da_varredura_ainda_fecha_no_valor_atual(): void
     {
@@ -163,7 +165,7 @@ class CorrecaoVendaTest extends TestCase
         app(OutboxService::class)->processarPendentes();
 
         $this->assertEqualsWithDelta(4000.00, $this->saldoDaCarteira(), 0.01);
-        $this->assertSame(1, Lancamento::count(), 'uma_entrada_so');
+        $this->assertSame(['entrada' => 5000.00, 'saida' => 1000.00], Lancamento::orderBy('id')->get()->mapWithKeys(fn (Lancamento $l) => [$l->tipo => (float) $l->valor])->all(), 'o_valor_da_venda_e_a_diferenca_da_correcao');
     }
 
     /** V3 (§11) — venda abaixo do custo é um fato honesto: aceita, com receita líquida negativa. */

@@ -6,10 +6,13 @@ use App\Models\Animal;
 use App\Models\Conta;
 use App\Models\EventoDominio;
 use App\Models\Fazenda;
+use App\Models\FormaPagamento;
 use App\Models\Lancamento;
 use App\Models\Papel;
 use App\Models\Titular;
 use App\Models\Usuario;
+use App\Services\Desfazer\DesfazerPagamentoService;
+use App\Services\FormaPagamentoService;
 use App\Services\OutboxService;
 use App\Services\VendaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -56,6 +59,53 @@ class CarteiraVersoesTest extends TestCase
             $outbox->processar($eventos[$posicao]->fresh());
         }
         $this->assertEqualsWithDelta(152.90, $this->saldoDaCarteira(), 0.001, 'reprocessar_nao_duplica');
+    }
+
+    /** @return array<string, array{0: int[]}> posições dos cinco eventos: 0-2 as versões, 3 o desfazer da última, 4 o recebimento de novo */
+    public static function ordensComODesfazer(): array
+    {
+        return [
+            '0-1-2-3-4' => [[0, 1, 2, 3, 4]],
+            '4-3-2-1-0' => [[4, 3, 2, 1, 0]],
+            '3-2-0-4-1' => [[3, 2, 0, 4, 1]],
+            '2-4-1-3-0' => [[2, 4, 1, 3, 0]],
+            '1-3-0-4-2' => [[1, 3, 0, 4, 2]],
+            '4-0-3-1-2' => [[4, 0, 3, 1, 2]],
+        ];
+    }
+
+    /**
+     * E4-A1.09b (D2): o desfazer do recebimento da versão atual lança o contrário do valor do pagamento, e o recebimento de novo
+     * lança o próprio valor na data dele. Em qualquer ordem das varreduras (o desfazer que chega antes da liquidação espera e
+     * repete): R$ 152,90 no fim, com R$ 0,00 em 01/11 e R$ 152,90 em 05/11 (INV-008).
+     *
+     * @param  int[]  $ordem
+     */
+    #[DataProvider('ordensComODesfazer')]
+    public function test_desfazer_e_receber_de_novo_fecham_em_qualquer_ordem(array $ordem): void
+    {
+        $eventos = $this->venderECorrigirDuasVezes();
+        $usuario = Usuario::firstOrFail()->id;
+        $ultima = FormaPagamento::findOrFail($eventos[2]->payload['forma_pagamento_id']);
+        app(DesfazerPagamentoService::class)->desfazer($usuario, $ultima->id, 'versoes-desfazer');
+        app(FormaPagamentoService::class)->liquidar($usuario, $ultima->id, null, null, 'dinheiro', null, null, null, '2026-11-05');
+        $eventos = array_merge($eventos, EventoDominio::whereIn('tipo', ['forma_pagamento_desfeita', 'forma_pagamento_liquidada'])->orderBy('id')->get()->slice(3)->values()->all());
+        $this->assertCount(5, $eventos);
+
+        $outbox = app(OutboxService::class);
+        for ($volta = 0; $volta < 6; $volta++) {
+            foreach ($ordem as $posicao) {
+                if ($eventos[$posicao]->fresh()->status_consequencia !== 'concluido') {
+                    $outbox->processar($eventos[$posicao]->fresh());
+                }
+            }
+        }
+
+        $this->assertEqualsWithDelta(152.90, $this->saldoDaCarteira(), 0.001);
+        $porDia = Lancamento::get()->groupBy(fn (Lancamento $l) => $l->data_lancamento->toDateString())
+            ->map(fn ($g) => round((float) $g->sum(fn ($l) => $l->tipo === 'entrada' ? $l->valor : -$l->valor), 2))->all();
+        ksort($porDia);
+        $this->assertSame(['2026-11-01' => 0.0, '2026-11-05' => 152.90], $porDia);
     }
 
     public function test_varredura_unica_fecha_no_valor_atual(): void
