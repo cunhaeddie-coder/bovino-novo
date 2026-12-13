@@ -94,6 +94,20 @@ class VendaController extends Controller
         ], $resultado['reenvio_detectado'] ? 200 : 201);
     }
 
+    public function anular(Request $request, int $venda)
+    {
+        $dados = $request->validate([
+            'chave_idempotencia' => ['required', 'string'],
+        ]);
+
+        $resultado = $this->vendas->anular($request->user()->id, $venda, $dados['chave_idempotencia']);
+
+        return response()->json([
+            'reenvio_detectado' => $resultado['reenvio_detectado'],
+            'venda' => $resultado['venda'],
+        ], $resultado['reenvio_detectado'] ? 200 : 201);
+    }
+
     public function corrigir(Request $request, int $venda)
     {
         $dados = $request->validate([

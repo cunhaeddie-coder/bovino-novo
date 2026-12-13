@@ -50,6 +50,7 @@ class OutboxService
             match ($evento->tipo) {
                 'forma_pagamento_liquidada' => app(LancamentoService::class)->processarLiquidacao($evento),
                 'forma_pagamento_desfeita' => app(LancamentoService::class)->processarDesfeito($evento),
+                'venda_anulada' => app(LancamentoService::class)->processarAnulacao($evento),
                 'sugestao_criada' => app(NotificacaoService::class)->processarSugestaoCriada($evento),
                 'sugestao_respondida' => app(NotificacaoService::class)->processarSugestaoRespondida($evento),
                 'conversa_suporte_aberta' => app(NotificacaoService::class)->processarConversaSuporteAberta($evento),

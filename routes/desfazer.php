@@ -4,7 +4,9 @@
 
 use App\Http\Controllers\Api\Desfazer\DesfazerCompraController;
 use App\Http\Controllers\Api\Desfazer\DesfazerPagamentoController;
+use App\Http\Controllers\Api\VendaController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/compras/{compra}/desfazer', [DesfazerCompraController::class, 'desfazer'])->whereNumber('compra');
 Route::post('/formas-pagamento/{forma}/desfazer-pagamento', [DesfazerPagamentoController::class, 'desfazer'])->whereNumber('forma');
+Route::post('/vendas/{venda}/anular', [VendaController::class, 'anular'])->whereNumber('venda');

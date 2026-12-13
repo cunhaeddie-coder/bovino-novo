@@ -203,6 +203,58 @@ class LancamentoService
     }
 
     /**
+     * DE10, LC21: a venda anulada (`venda_anulada`). Sob a trava da raiz (V1, a mesma ordem do `processarLiquidacao`: venda raiz,
+     * lançamentos das versões, Conta), lança `0 − jaLancado` na data da venda, com a chave `venda-anulada-{anulacaoId}`. O
+     * lançamento é automático e leva a última parcela da cadeia que tem lançamento (a guarda do `Lancamento` e a INV-056 pedem
+     * uma forma real), e por isso o `jaLancadoNaCarteira` já o conta. Diferença zero (anulada antes de a Carteira lançar, ou
+     * fazenda sem titular): não lança nada. A ordem das varreduras não muda o resultado: a liquidação atrasada de uma versão
+     * lê a anulação como última versão, de R$ 0.
+     */
+    public function processarAnulacao(EventoDominio $evento): void
+    {
+        $anulacaoId = (int) $evento->payload['anulacao_id'];
+        $anulacao = Venda::with('fazenda')->find($anulacaoId);
+        $fazenda = $anulacao?->fazenda;
+
+        if ($fazenda === null || $fazenda->titular_id === null) {
+            return;
+        }
+
+        // A Conta Bovino antes da transação (ataque CC), como no `processarLiquidacao`.
+        $conta = app(ContaService::class)->buscarOuCriarContaBovino($fazenda->titular_id);
+
+        try {
+            DB::transaction(function () use ($anulacao, $conta) {
+                $versoes = $this->versoesDaVendaTravandoARaiz($anulacao);
+                $diferenca = round(0.0 - $this->jaLancadoNaCarteira($versoes), 2);
+                if ($diferenca == 0.0) {
+                    return;
+                }
+
+                $formas = FormaPagamento::whereHas('obrigacaoFinanceira', fn ($obrigacao) => $obrigacao->whereIn('venda_id', $versoes->pluck('id')))->pluck('id');
+                $formaId = Lancamento::whereIn('forma_pagamento_id', $formas)->max('forma_pagamento_id');
+
+                Lancamento::create([
+                    'conta_id' => $conta->id,
+                    'tipo' => $diferenca > 0 ? 'entrada' : 'saida',
+                    'valor' => abs($diferenca),
+                    // INV-008: o dia da venda, nunca o da anulação nem o da varredura.
+                    'data_lancamento' => $versoes->first()->data_venda->toDateString(),
+                    'descricao' => "Venda #{$versoes->first()->id} anulada (versão atual #{$anulacao->id}): ajuste",
+                    'origem' => 'automatico',
+                    'forma_pagamento_id' => $formaId,
+                    'chave_idempotencia' => "venda-anulada-{$anulacao->id}",
+                ]);
+            });
+        } catch (QueryException $e) {
+            if (! $this->violacaoDeUnicidade($e)) {
+                throw $e;
+            }
+            // Reprocessamento do mesmo evento: o lançamento já existe, nada a fazer.
+        }
+    }
+
+    /**
      * Trava a venda raiz da cadeia e só então monta as versões (a cadeia pode
      * ter crescido enquanto esta transação esperava a trava).
      *

@@ -7,6 +7,7 @@ use App\Models\Fazenda;
 use App\Models\Venda;
 use App\Services\IntelligenciaMercadoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Laravel\Pennant\Feature;
 use Tests\Feature\VerticalFormaPagamento\Concerns\PreparaTroca;
@@ -54,6 +55,29 @@ class VendaDaTrocaDesfeitaTest extends TestCase
         $this->assertSame(3, $depois[0]['vendas_confirmadas'], 'só as vivas contam');
         $this->assertEqualsWithDelta(3300.00, $depois[0]['preco_medio'], 0.001);
         $this->assertSame(1, DB::table('desfazeres')->where('tipo', 'venda')->count());
+    }
+
+    public function test_a_venda_da_troca_desfeita_nao_se_anula_nem_se_corrige_e_diz_quando_foi_desfeita(): void
+    {
+        // 08/12 15:00 UTC é 08/12 12:00 em Brasília: o dia do desfazer na fazenda é 08/12
+        Carbon::setTestNow('2026-12-08 15:00:00');
+        [$fazenda, , $token] = $this->fazendaComDono('jose@x.com');
+        $animal = Animal::create(['fazenda_id' => $fazenda, 'lote_id' => null, 'custo_aquisicao' => 1850.40, 'status' => 'ativo']);
+        $p = $this->parcela($fazenda, 'a_pagar', 2600.90, 'Touro Brahman');
+        $this->liquidar($token, $p->id, ['meio' => 'especie', 'animal_id' => $animal->id, 'valor_animal' => 2350.15, 'acerto_diferenca' => 'dinheiro'])->assertOk();
+        $this->como($token)->postJson("/api/formas-pagamento/{$p->id}/desfazer-pagamento", ['chave_idempotencia' => 'desfaz-troca-anular'])->assertStatus(201);
+        $venda = (int) DB::table('desfazeres')->where('tipo', 'venda')->value('registro_id');
+        $this->assertGreaterThan(0, $venda);
+        $antes = [DB::table('vendas')->count(), DB::table('desfazeres')->count(), DB::table('eventos_dominio')->count(), Animal::find($animal->id)->status];
+
+        $this->como($token)->postJson("/api/vendas/{$venda}/anular", ['chave_idempotencia' => 'anula-troca-desfeita'])
+            ->assertStatus(422)->assertJsonPath('mensagem', 'Esta venda já foi desfeita em 08/12/2026.');
+        $this->como($token)->postJson("/api/vendas/{$venda}/corrigir", [
+            'novos_animal_ids' => [$animal->id], 'novo_valor_bruto' => 2100.55, 'chave_idempotencia' => 'corrige-troca-desfeita',
+        ])->assertStatus(422)->assertJsonPath('mensagem', 'Esta venda já foi desfeita em 08/12/2026.');
+
+        $this->assertSame($antes, [DB::table('vendas')->count(), DB::table('desfazeres')->count(), DB::table('eventos_dominio')->count(), Animal::find($animal->id)->status], 'nenhum efeito');
+        $this->assertSame('ativo', $antes[3], 'o animal entregue voltou com o desfazer do pagamento');
     }
 
     public function test_a_venda_da_troca_desfeita_sai_dos_pagos_e_recebidos_e_a_viva_fica(): void

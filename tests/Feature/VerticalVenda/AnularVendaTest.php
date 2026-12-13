@@ -18,6 +18,7 @@ use App\Models\Venda;
 use App\Services\OutboxService;
 use App\Services\ProtocoloReprodutivoService;
 use App\Services\VendaService;
+use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -331,6 +332,72 @@ class AnularVendaTest extends TestCase
             ->assertJsonPath('mensagem', 'Feita no Marketplace: não se corrige nem se anula por aqui.');
 
         $this->assertSame($antes, $this->foto());
+    }
+
+    /** LC19 — a anulação é terminal: anular de novo (outra chave), anular a versão de antes ou corrigir recusam com a data. */
+    public function test_a_anulacao_e_terminal_no_anular_e_no_corrigir(): void
+    {
+        $original = $this->vender();
+        $anulacao = $this->vendas->anular($this->jose, $original->id, 'anular-1')['venda'];
+
+        foreach ([
+            fn () => $this->vendas->anular($this->jose, $anulacao->id, 'anular-2'),
+            fn () => $this->vendas->anular($this->jose, $original->id, 'anular-3'),
+            fn () => $this->vendas->corrigir($this->jose, $anulacao->id, [$this->animais[0]], 1500.70, 'corrigir-1'),
+            fn () => $this->vendas->corrigir($this->jose, $original->id, [$this->animais[0]], 1500.70, 'corrigir-2'),
+        ] as $acao) {
+            $this->assertRecusada($acao, 'Esta venda já foi anulada em '.HojeDaFazenda::de($this->fazenda)->dia()->format('d/m/Y').'.');
+        }
+    }
+
+    /** DE10, LC21 — as pendentes de todas as versões da cadeia ficam canceladas, e a paga em dia diferente numa versão antiga segura. */
+    public function test_pendentes_de_todas_as_versoes_e_parcela_recebida_numa_versao_antiga(): void
+    {
+        $original = $this->vender([
+            ['nome' => '1ª parcela', 'valor' => 3100.20, 'vencimento' => '2026-12-05'],
+            ['nome' => '2ª parcela', 'valor' => 3379.80, 'vencimento' => '2027-01-05'],
+        ]);
+        $corrigida = $this->vendas->corrigir($this->jose, $original->id, array_slice($this->animais, 0, 2), 4310.65, 'correcao-1')['venda'];
+
+        $this->vendas->anular($this->jose, $corrigida->id, 'anular-1');
+
+        $this->assertSame(0, FormaPagamento::get()->filter(fn (FormaPagamento $f) => $f->pago_em === null && $f->getAttribute('cancelada_em') === null)->count(), 'nenhuma_pendente_de_nenhuma_versao_sobra');
+        $this->assertSame(2, FormaPagamento::whereNotNull('cancelada_em')->count());
+        $this->assertSame(1, EventoDominio::where('tipo', 'venda_anulada')->count());
+        $evento = EventoDominio::where('tipo', 'venda_anulada')->sole();
+        $this->assertSame($corrigida->id, $evento->payload['venda_original_id']);
+        $this->assertSame('anular-1:evento', $evento->chave_idempotencia);
+    }
+
+    /** DE10 — a parcela da versão ANTIGA recebida noutro dia segura o anular da versão atual. */
+    public function test_parcela_recebida_numa_versao_antiga_recusa_sem_efeito(): void
+    {
+        $original = $this->vender([
+            ['nome' => '1ª parcela', 'valor' => 3100.20, 'vencimento' => '2026-12-05'],
+            ['nome' => '2ª parcela', 'valor' => 3379.80, 'vencimento' => '2027-01-05'],
+        ]);
+        DB::table('formas_pagamento')->where('nome', '1ª parcela')->update(['pago_em' => '2026-12-01', 'meio_liquidacao' => 'dinheiro', 'valor_liquidado_reais' => 3100.20]);
+        $corrigida = $this->vendas->corrigir($this->jose, $original->id, array_slice($this->animais, 0, 2), 4310.65, 'correcao-1')['venda'];
+
+        $this->assertRecusada(function () use ($corrigida) {
+            $this->vendas->anular($this->jose, $corrigida->id, 'anular-1');
+        }, 'Não dá para anular: a 1ª parcela, de R$ 3.100,20, foi recebida em 01/12/2026.');
+    }
+
+    /** QL2 (A) — a venda da troca recusa o anular com a frase nova; o corrigir mantém a de hoje. */
+    public function test_a_venda_da_troca_recusa_com_a_frase_nova_no_anular(): void
+    {
+        $entregue = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 1640.20, 'status' => 'ativo'])->id;
+        $parcela = $this->parcela($this->fazenda, 'a_pagar', 1370.65, 'Frete #8');
+        $this->liquidar($this->token, $parcela->id, ['meio' => 'especie', 'animal_id' => $entregue, 'valor_animal' => 1905.40, 'acerto_diferenca' => 'dinheiro'])->assertOk();
+        $venda = $this->vendaDaTroca($parcela);
+
+        $this->assertRecusada(function () use ($venda) {
+            $this->vendas->anular($this->jose, $venda->id, 'anular-1');
+        }, "A venda #{$venda->id} é o animal entregue em pagamento de 'Frete #8' e não se corrige nem se anula: para voltar atrás, desfaça o pagamento de 'Frete #8'.");
+        $this->assertRecusada(function () use ($venda) {
+            $this->vendas->corrigir($this->jose, $venda->id, [$this->animais[0]], 1500.00, 'corrigir-1');
+        }, 'e não se corrige: a troca é definitiva, como qualquer liquidação.');
     }
 
     // --- apoio ---

@@ -81,6 +81,9 @@ return [
             $c->donaId, $c->fazendaDaDona, [$animalLivre($c, 1300.00), $animalLivre($c, 1380.00)], 4480.00, '2026-09-22 09:00:00', 'elenco-venda-corrigir',
         )['venda']->id,
         'din_animal_venda' => fn (Cenario $c): int => $animalLivre($c, 1450.00),
+        'din_venda_anular' => fn (Cenario $c): int => app(VendaService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, [$animalLivre($c, 1210.00), $animalLivre($c, 1470.00)], 4150.00, '2026-09-23 09:00:00', 'elenco-venda-anular',
+        )['venda']->id,
         'din_compra_desfazer' => function (Cenario $c): int {
             app(CompraService::class)->registrar($c->donaId, $c->fazendaDaDona, $c->registro('fornecedor'), [3120.00, 2870.50], '2026-09-14 10:00:00', 'elenco-compra-desfazer');
 
@@ -149,6 +152,9 @@ return [
             'novo_valor_bruto' => 2915.50,
             'chave_idempotencia' => $c->chave('corrigir'),
         ], ids: ['novos_animal_ids.0' => 'din_animal_venda']),
+        $linha('POST', 'api/vendas/{venda}/anular', 'din_venda_anular', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('anular'),
+        ]),
         $linha('POST', 'api/formas-pagamento/{forma}/desfazer-pagamento', 'din_forma_desfazer', fn (Cenario $c): array => [
             'chave_idempotencia' => $c->chave('desfazer-pagamento'),
         ]),
