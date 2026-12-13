@@ -62,6 +62,7 @@ trait DeclaraParcelas
                 'data' => $dia,
                 'vencimento' => ! empty($parcela['vencimento']) ? Carbon::parse($parcela['vencimento'])->toDateString() : $dia,
                 'diferenca_de_forma_pagamento_id' => $parcela['diferenca_de_forma_pagamento_id'] ?? null,
+                'diferenca_do_pagamento' => $parcela['diferenca_do_pagamento'] ?? null,
             ];
             if ($pago) {
                 $dados += ['pago_em' => $dia, 'meio_liquidacao' => $parcela['meio'] ?? null, 'valor_liquidado_reais' => $valor];
@@ -72,6 +73,8 @@ trait DeclaraParcelas
                 $this->registrarEvento('forma_pagamento_liquidada', $obrigacao->fazenda_id, "forma-pagamento-{$forma->id}", [
                     'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $forma->id,
                     'obrigacao_financeira_id' => $obrigacao->id, 'fazenda_id' => $obrigacao->fazenda_id,
+                    // LC12: a parcela que nasce paga foi paga uma vez; o pagamento vai no evento.
+                    'numero_pagamento' => 1, 'pago_em' => $dia, 'valor_em_reais' => $valor,
                 ], $usuarioId);
             }
             $criadas[] = $forma;

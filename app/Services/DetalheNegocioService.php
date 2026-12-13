@@ -376,7 +376,7 @@ class DetalheNegocioService
         $contas = [];
         $chaves = [];
         foreach (DB::table('vendas')->whereIn('id', $raizes)->get(['id', 'chave_idempotencia', 'animal_ids']) as $r) {
-            if (preg_match('/^forma-pagamento-(\d+):especie$/', (string) $r->chave_idempotencia, $m)) {
+            if (preg_match('/^forma-pagamento-(\d+)(?::pagamento-\d+)?:especie$/', (string) $r->chave_idempotencia, $m)) {
                 $chaves[(int) $m[1]] = [$r->id, json_decode($r->animal_ids, true) ?? []];
             }
         }

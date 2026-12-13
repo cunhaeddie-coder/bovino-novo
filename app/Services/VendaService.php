@@ -462,7 +462,7 @@ class VendaService
             $raiz = Venda::findOrFail($raiz->venda_original_id);
         }
 
-        if (! preg_match('/^forma-pagamento-(\d+):especie$/', (string) $raiz->chave_idempotencia, $achado)) {
+        if (! preg_match('/^forma-pagamento-(\d+)(?::pagamento-\d+)?:especie$/', (string) $raiz->chave_idempotencia, $achado)) {
             return;
         }
 

@@ -61,6 +61,8 @@ class FormaPagamentoController extends Controller
             'valor_animal' => ['nullable', 'numeric'],
             'acerto_diferenca' => ['nullable', 'string'],
             'vencimento_diferenca' => ['nullable', 'string'],
+            // DE8, LC22: o dia do pagamento, só `Y-m-d`; sem ele, o dia de hoje da fazenda.
+            'pago_em' => ['nullable', 'date_format:Y-m-d'],
         ]);
 
         $resultado = $this->formasPagamento->liquidar(
@@ -71,7 +73,8 @@ class FormaPagamentoController extends Controller
             $dados['meio'] ?? 'dinheiro',
             isset($dados['valor_animal']) ? (float) $dados['valor_animal'] : null,
             $dados['acerto_diferenca'] ?? null,
-            $dados['vencimento_diferenca'] ?? null
+            $dados['vencimento_diferenca'] ?? null,
+            $dados['pago_em'] ?? null
         );
 
         return response()->json([

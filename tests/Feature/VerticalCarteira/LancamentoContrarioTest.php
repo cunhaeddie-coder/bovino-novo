@@ -25,7 +25,8 @@ class LancamentoContrarioTest extends TestCase
 
     private function desfazer(string $token, int $formaId)
     {
-        return $this->como($token)->postJson("/api/formas-pagamento/{$formaId}/desfazer-pagamento", []);
+        // LC11: a chave do cliente é obrigatória em todo desfazer.
+        return $this->como($token)->postJson("/api/formas-pagamento/{$formaId}/desfazer-pagamento", ['chave_idempotencia' => 'desfaz-'.$formaId.'-'.uniqid()]);
     }
 
     private function processar(): void
@@ -102,13 +103,13 @@ class LancamentoContrarioTest extends TestCase
         [$fazenda, , $token] = $this->fazendaComDono('jose@x.com');
         $p = $this->parcela($fazenda, 'a_pagar', 905.75, 'Vacina');
         $this->liquidar($token, $p->id, ['meio' => 'dinheiro'])->assertOk();
-        $this->travelTo(Carbon::parse('2026-12-20 14:00:00', 'UTC'));
+        $this->travelTo(Carbon::parse('2026-12-13 14:00:00', 'UTC'));
         $this->desfazer($token, $p->id)->assertStatus(201);
         $this->processar();
 
         $porDia = Lancamento::all()->groupBy(fn ($l) => $l->data_lancamento->toDateString())
             ->map(fn ($dia) => round((float) $dia->sum(fn ($l) => $l->tipo === 'entrada' ? (float) $l->valor : -(float) $l->valor), 2));
 
-        $this->assertSame(['2026-12-07' => 0.0], $porDia->all(), 'o dia 07/12 fecha em zero e o dia 20/12 não aparece');
+        $this->assertSame(['2026-12-07' => 0.0], $porDia->all(), 'o dia 07/12 fecha em zero e o dia 13/12 não aparece');
     }
 }

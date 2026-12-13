@@ -40,9 +40,10 @@ class DesfazerPagamentoComAnimalTest extends TestCase
         return Piquete::create(['fazenda_id' => $fazenda, 'nome' => $nome, 'dias_descanso' => 30]);
     }
 
+    /** LC11: todo desfazer leva a chave do cliente; quem não passa uma ganha uma nova a cada pedido. */
     private function desfazer(string $token, int $formaId, array $corpo = [])
     {
-        return $this->como($token)->postJson("/api/formas-pagamento/{$formaId}/desfazer-pagamento", $corpo);
+        return $this->como($token)->postJson("/api/formas-pagamento/{$formaId}/desfazer-pagamento", $corpo + ['chave_idempotencia' => 'desfaz-'.uniqid()]);
     }
 
     private function efeitos(): array
@@ -92,6 +93,12 @@ class DesfazerPagamentoComAnimalTest extends TestCase
 
         $this->assertEquals($vendaAntes, $venda->fresh()->getAttributes(), 'a venda não muda (INV-026): o desfazer é um fato novo');
         $registroDaVenda = DB::table('desfazeres')->where('tipo', 'venda')->where('registro_id', $venda->id)->sole();
+        $registroDoPagamento = DB::table('desfazeres')->where('tipo', 'pagamento')->where('registro_id', $p->id)->sole();
+        $this->assertSame("{$registroDoPagamento->chave_idempotencia}:venda", $registroDaVenda->chave_idempotencia, 'LC11: as linhas derivadas levam a chave do pedido');
+        $this->assertSame("{$registroDoPagamento->chave_idempotencia}:troca", DB::table('desfazeres')->where('tipo', 'pagamento')->where('registro_id', $troca->id)->sole()->chave_idempotencia);
+        $this->assertSame("{$registroDoPagamento->chave_idempotencia}:diferenca", DB::table('desfazeres')->where('tipo', 'pagamento')->where('registro_id', $dif->id)->sole()->chave_idempotencia);
+        $this->assertSame(1, EventoDominio::where('tipo', 'venda_desfeita')->where('chave_idempotencia', "{$registroDoPagamento->chave_idempotencia}:venda:evento")->count());
+        $this->assertSame(3, EventoDominio::where('tipo', 'forma_pagamento_desfeita')->count(), 'um por pagamento desfeito');
         $this->assertSame($usuario, (int) $registroDaVenda->usuario_id);
         $this->assertSame(1, (int) $registroDaVenda->ocorrencia);
         $this->assertSame(1, DB::table('desfazeres')->where('tipo', 'pagamento')->where('registro_id', $p->id)->count());
@@ -110,6 +117,27 @@ class DesfazerPagamentoComAnimalTest extends TestCase
         $this->assertSame('2026-12-07', $this->lancamentoDe($dif, ':desfeito')->data_lancamento->toDateString(), 'na data em que a diferença foi paga');
         $this->assertSame('saida', $this->lancamentoDe($troca, ':desfeito')->tipo, 'a parcela da troca, na venda, também volta (um contrário por pagamento desfeito)');
         $this->assertSame(6, Lancamento::count(), 'três pagamentos, três contrários');
+    }
+
+    public function test_a_troca_e_a_diferenca_pedidas_direto_so_se_desfazem_pela_parcela_de_origem(): void
+    {
+        [$fazenda, , $token] = $this->fazendaComDono('jose@x.com');
+        $animal = $this->animal($fazenda, 1750.15);
+        $p = $this->parcela($fazenda, 'a_pagar', 1180.30, 'Frete #12');
+        $this->liquidar($token, $p->id, ['meio' => 'especie', 'animal_id' => $animal->id, 'valor_animal' => 1620.75, 'acerto_diferenca' => 'dinheiro'])->assertOk();
+        $troca = $this->obrigacaoDaVenda($this->vendaDaTroca($p))->formasPagamento()->where('nome', 'Troca: Frete #12')->sole();
+        $dif = $this->diferencaDe($p);
+        $this->saldoDaCarteira();
+        $antes = $this->efeitos();
+
+        foreach ([$troca, $dif] as $filha) {
+            $r = $this->desfazer($token, $filha->id)->assertStatus(422);
+            $this->assertSame("Esta parcela nasceu do pagamento de 'Frete #12': para voltar atrás, desfaça o pagamento de 'Frete #12'.", $r->json('mensagem'));
+        }
+
+        $this->assertSame($antes, $this->efeitos());
+        $this->assertNotNull($troca->fresh()->pago_em);
+        $this->assertNotNull($dif->fresh()->pago_em);
     }
 
     public function test_a_diferenca_em_aberto_fica_cancelada_sem_lancamento_e_sai_de_pendentes(): void
@@ -245,6 +273,72 @@ class DesfazerPagamentoComAnimalTest extends TestCase
         $this->assertNotNull($p->fresh()->pago_em);
     }
 
+    public function test_a_parcela_dividida_volta_ao_nome_ao_valor_e_a_unidade_de_antes_e_o_resto_e_desfeito(): void
+    {
+        [$fazenda, $usuario, $token] = $this->fazendaComDono('jose@x.com');
+        $animal = $this->animal($fazenda, 1300.55);
+        $p = $this->parcela($fazenda, 'a_pagar', 6, 'Arrendamento do pasto', 'arroba', totalConta: 3000);
+        $this->liquidar($token, $p->id, [
+            'meio' => 'especie', 'animal_id' => $animal->id, 'cotacao_arroba' => 320.00, 'valor_animal' => 1500.40, 'acerto_diferenca' => 'dinheiro',
+        ])->assertOk();
+        $p->refresh();
+        $this->assertSame('dinheiro', $p->unidade, 'dividida: a parcela passa a valer o animal, em reais');
+        $this->assertEqualsWithDelta(1500.40, (float) $p->valor, 0.001);
+        $resto = $this->diferencaDe($p);
+        $this->assertEqualsWithDelta(419.60, (float) $resto->valor, 0.001);
+        $this->assertSame($p->obrigacao_financeira_id, $resto->obrigacao_financeira_id, 'o resto mora na mesma conta');
+        $this->assertNotNull($resto->pago_em);
+        $this->assertEqualsWithDelta(-419.60, $this->saldoDaCarteira(), 0.001);
+
+        $this->travelTo(Carbon::parse('2026-12-10 15:00:00', 'UTC'));
+        $this->desfazer($token, $p->id)->assertStatus(201);
+
+        $p->refresh();
+        $this->assertSame('arroba', $p->unidade, 'a unidade de antes');
+        $this->assertEqualsWithDelta(6.0, (float) $p->valor, 0.001, 'o valor de antes');
+        $this->assertSame('Arrendamento do pasto', $p->nome);
+        $this->assertNull($p->pago_em);
+        $this->assertNull($p->cotacao_arroba_na_liquidacao);
+        $this->assertNull($p->animal_id);
+        $this->assertSame('ativo', $animal->fresh()->status);
+        $resto->refresh();
+        $this->assertNull($resto->pago_em);
+        $this->assertNotNull($resto->cancelada_em);
+        $this->assertSame(
+            2,
+            DB::table('formas_pagamento_historico')->where('forma_pagamento_id', $p->id)->count(),
+            'o liquidar gravou o estado de antes e o desfazer grava outra linha'
+        );
+        $registro = DB::table('desfazeres')->where('tipo', 'pagamento')->where('registro_id', $p->id)->sole();
+        $this->assertSame($usuario, (int) $registro->usuario_id);
+        $detalhe = json_decode($registro->detalhe, true);
+        $this->assertSame('Arrendamento do pasto', $detalhe['dividida']['nome']);
+        $this->assertEqualsWithDelta(6.0, (float) $detalhe['dividida']['valor'], 0.001);
+        $this->assertSame('arroba', $detalhe['dividida']['unidade']);
+        $this->assertSame(1, DB::table('desfazeres')->where('tipo', 'pagamento')->where('registro_id', $resto->id)->count());
+        $this->assertEqualsWithDelta(0.00, $this->saldoDaCarteira(), 0.001, 'o pagamento, o resto e a troca voltam');
+        $this->assertSame(6, Lancamento::count());
+    }
+
+    public function test_a_parcela_dividida_pode_ser_paga_de_novo_com_o_resto_do_pagamento_2(): void
+    {
+        [$fazenda, , $token] = $this->fazendaComDono('jose@x.com');
+        $animal = $this->animal($fazenda, 1100.25);
+        $p = $this->parcela($fazenda, 'a_pagar', 2200.00, 'Veterinário do rebanho');
+        $this->liquidar($token, $p->id, ['meio' => 'especie', 'animal_id' => $animal->id, 'valor_animal' => 1700.45, 'acerto_diferenca' => 'aberto', 'vencimento_diferenca' => '2026-12-28'])->assertOk();
+        $this->desfazer($token, $p->id)->assertStatus(201);
+        $this->assertEqualsWithDelta(2200.00, (float) $p->fresh()->valor, 0.001);
+
+        $this->liquidar($token, $p->id, ['meio' => 'especie', 'animal_id' => $animal->id, 'valor_animal' => 1650.10, 'acerto_diferenca' => 'aberto', 'vencimento_diferenca' => '2026-12-29'])->assertOk();
+
+        $restos = FormaPagamento::where('diferenca_de_forma_pagamento_id', $p->id)->orderBy('diferenca_do_pagamento')->get();
+        $this->assertSame([1, 2], $restos->pluck('diferenca_do_pagamento')->map(fn ($n) => (int) $n)->all());
+        $this->assertNotNull($restos[0]->cancelada_em);
+        $this->assertNull($restos[1]->cancelada_em);
+        $this->assertEqualsWithDelta(549.90, (float) $restos[1]->valor, 0.001);
+        $this->assertEqualsWithDelta(1650.10, (float) $p->fresh()->valor, 0.001);
+    }
+
     public function test_a_venda_da_troca_paga_de_novo_continua_reconhecida_como_troca(): void
     {
         [$fazenda, , $token] = $this->fazendaComDono('jose@x.com');
@@ -257,6 +351,7 @@ class DesfazerPagamentoComAnimalTest extends TestCase
         $this->liquidar($token, $p->id, ['meio' => 'especie', 'animal_id' => $animal->id, 'valor_animal' => 1888.65, 'acerto_diferenca' => 'dinheiro'])->assertOk();
 
         $this->assertSame(2, (int) $p->fresh()->numero_pagamento);
+        $this->assertSame([1, 2], FormaPagamento::where('diferenca_de_forma_pagamento_id', $p->id)->orderBy('diferenca_do_pagamento')->pluck('diferenca_do_pagamento')->map(fn ($n) => (int) $n)->all(), 'a diferença do pagamento 2 nasce ao lado da cancelada do 1');
         $segunda = Venda::where('chave_idempotencia', "forma-pagamento-{$p->id}:pagamento-2:especie")->sole();
         $this->assertNotSame($primeira->id, $segunda->id);
         $this->assertEqualsWithDelta(1888.65, (float) $segunda->valor_bruto, 0.001);

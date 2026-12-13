@@ -94,8 +94,9 @@ class FormaPagamento extends Model
                 if ($forma->id !== null && (int) $forma->diferenca_de_forma_pagamento_id === (int) $forma->id) {
                     throw new LogicException('A diferença da troca não pode acertar a própria parcela.');
                 }
-                // LC9: o número do pagamento que gerou a diferença vai no UNIQUE composto. Quem não o diz
-                // ganha o do pagamento em curso da parcela de origem (no mínimo 1).
+                // LC9: o número do pagamento que gerou a diferença vai no UNIQUE composto. Quem cria a diferença diz
+                // o número (o `liquidar` e o `DeclaraParcelas` sempre dizem); a reserva é o do pagamento em curso da
+                // parcela de origem (no mínimo 1) e não é o caminho de nenhum serviço.
                 if ($forma->diferenca_do_pagamento === null) {
                     $numero = (int) DB::table('formas_pagamento')->where('id', $forma->diferenca_de_forma_pagamento_id)->value('numero_pagamento');
                     $forma->diferenca_do_pagamento = max(1, $numero);
@@ -105,7 +106,22 @@ class FormaPagamento extends Model
             }
         };
         static::creating($regra);
+        static::creating(function (self $forma) {
+            // DE9: a parcela que já nasce paga (à vista, a "Troca: …", a volta do dinheiro) foi paga uma vez.
+            if ($forma->pago_em !== null && (int) $forma->numero_pagamento === 0) {
+                $forma->numero_pagamento = 1;
+            }
+        });
         static::updating($regra);
+    }
+
+    /**
+     * A chave do pagamento número `$numero` da parcela (DE9): o 1º mantém `forma-pagamento-{id}` (nada gravado muda), o
+     * n ≥ 2 usa `forma-pagamento-{id}:pagamento-{n}`. O `$sufixo` entra no fim (`:desfeito`, `:especie`, `:recebimento`).
+     */
+    public static function chaveDoPagamento(int $id, int $numero, string $sufixo = ''): string
+    {
+        return ($numero <= 1 ? "forma-pagamento-{$id}" : "forma-pagamento-{$id}:pagamento-{$numero}").$sufixo;
     }
 
     // LC8: "pendente" é sem pagamento e sem cancelamento, num escopo só. A parcela cancelada

@@ -351,4 +351,50 @@ class DesfazerCompraTest extends TestCase
         $this->assertSame($inexistente->json('mensagem'), $daOutraFazenda->json('mensagem'), 'a compra de outra fazenda e a que não existe dão a mesma resposta');
         $this->assertSame($antes, $this->retrato());
     }
+
+    // ---- a parcela paga com animal segura em qualquer dia (sessão principal, 12/12/2026) ----------------
+
+    public function test_a_parcela_paga_com_animal_segura_ate_no_dia_da_compra_e_o_desfazer_do_pagamento_a_solta(): void
+    {
+        Carbon::setTestNow('2026-12-03 15:00:00');
+        $c = $this->comprarGarrotesParcelados();
+        [$entrada, $segunda] = $c['parcelas'];
+        $entregue = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 3100.45, 'status' => 'ativo']);
+        // No mesmo dia da compra, a 2ª parcela (R$ 4.750,00) é paga com um animal que vale R$ 4.890,30; a diferença, em dinheiro.
+        $this->auth()->postJson("/api/formas-pagamento/{$segunda}/liquidar", [
+            'meio' => 'especie', 'animal_id' => $entregue->id, 'valor_animal' => 4890.30, 'acerto_diferenca' => 'dinheiro',
+        ])->assertOk();
+        $this->assertSame('2026-12-03', substr((string) DB::table('formas_pagamento')->where('id', $segunda)->value('pago_em'), 0, 10));
+
+        // 1. o desfazer da compra recusa, mesmo no dia da compra: o animal entregue só volta pelo desfazer do pagamento
+        $this->recusadoSemEfeito($c['compra'], 'Não dá para desfazer: a 2ª parcela da compra foi paga em 03/12/2026. Desfaça o pagamento antes.', [
+            'tipo' => 'forma_pagamento', 'id' => $segunda, 'animal_id' => null, 'data' => '2026-12-03',
+        ]);
+
+        // 2. desfeito o pagamento, o desfazer da compra passa; o animal entregue voltou ao rebanho
+        $this->auth()->postJson("/api/formas-pagamento/{$segunda}/desfazer-pagamento", ['chave_idempotencia' => 'desfaz-pagamento-2a'])->assertStatus(201);
+        $this->assertSame('ativo', $entregue->fresh()->status);
+        $this->desfazerCompra($c['compra'], 'desfaz-compra-depois-do-pagamento')->assertStatus(201);
+
+        // só a entrada (6.000, paga na data) volta; a 2ª parcela, solta do animal, é pendente e fica cancelada
+        $obrigacao = ObrigacaoFinanceira::whereNotNull('desfazer_id')->sole();
+        $this->assertEquals(6000, $obrigacao->valor);
+        $this->assertNotNull(DB::table('formas_pagamento')->where('id', $segunda)->value('cancelada_em'));
+        $this->assertNull(DB::table('formas_pagamento')->where('id', $entrada)->value('cancelada_em'));
+        $this->assertSame('ativo', $entregue->fresh()->status, 'o animal entregue não é tocado pelo desfazer da compra');
+    }
+
+    public function test_controle_a_mesma_parcela_paga_em_dinheiro_no_mesmo_dia_nao_segura_e_o_valor_entra_na_volta(): void
+    {
+        Carbon::setTestNow('2026-12-03 15:00:00');
+        $c = $this->comprarGarrotesParcelados();
+        [, $segunda] = $c['parcelas'];
+        $this->auth()->postJson("/api/formas-pagamento/{$segunda}/liquidar", ['meio' => 'dinheiro'])->assertOk();
+
+        $this->desfazerCompra($c['compra'], 'desfaz-compra-controle')->assertStatus(201);
+
+        $obrigacao = ObrigacaoFinanceira::whereNotNull('desfazer_id')->sole();
+        $this->assertEquals(10750, $obrigacao->valor, 'a entrada de 6.000 e a 2ª parcela de 4.750, pagas na data da compra');
+        $this->assertNull(DB::table('formas_pagamento')->where('id', $segunda)->value('cancelada_em'), 'a parcela paga não é cancelada');
+    }
 }

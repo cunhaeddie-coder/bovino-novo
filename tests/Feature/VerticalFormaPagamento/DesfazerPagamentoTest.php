@@ -2,9 +2,11 @@
 
 namespace Tests\Feature\VerticalFormaPagamento;
 
+use App\Models\Desfazer;
 use App\Models\EventoDominio;
 use App\Models\FormaPagamento;
 use App\Models\Lancamento;
+use App\Models\ObrigacaoFinanceira;
 use App\Services\OutboxService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -31,9 +33,10 @@ class DesfazerPagamentoTest extends TestCase
 
     private const TIPO_NO_REGISTRO = 'pagamento';
 
+    /** LC11: todo desfazer leva a chave do cliente; quem não passa uma ganha uma nova a cada pedido. */
     private function desfazer(string $token, int $formaId, array $corpo = [])
     {
-        return $this->como($token)->postJson("/api/formas-pagamento/{$formaId}/desfazer-pagamento", $corpo);
+        return $this->como($token)->postJson("/api/formas-pagamento/{$formaId}/desfazer-pagamento", $corpo + ['chave_idempotencia' => 'desfaz-'.uniqid()]);
     }
 
     /** @return Collection<int, Lancamento> */
@@ -56,7 +59,10 @@ class DesfazerPagamentoTest extends TestCase
         $this->assertSame('2026-12-07', $diaDoPagamento);
 
         $this->travelTo(Carbon::parse('2026-12-10 15:00:00', 'UTC'));
-        $this->desfazer($token, $p->id, ['motivo' => 'O banco devolveu a transferência'])->assertStatus(201);
+        $resposta = $this->desfazer($token, $p->id, ['motivo' => 'O banco devolveu a transferência', 'chave_idempotencia' => 'pedido-desfaz-1'])->assertStatus(201);
+        $resposta->assertJsonPath('reenvio_detectado', false);
+        $resposta->assertJsonPath('desfazer.chave_idempotencia', 'pedido-desfaz-1');
+        $resposta->assertJsonPath('forma_pagamento.id', $p->id);
 
         $p->refresh();
         $this->assertNull($p->pago_em);
@@ -84,7 +90,7 @@ class DesfazerPagamentoTest extends TestCase
         $this->assertSame($fazenda, (int) $registro->fazenda_id);
         $this->assertSame($usuario, (int) $registro->usuario_id);
         $this->assertSame('O banco devolveu a transferência', $registro->motivo);
-        $this->assertSame("forma-pagamento-{$p->id}:desfeito", $registro->chave_idempotencia);
+        $this->assertSame('pedido-desfaz-1', $registro->chave_idempotencia, 'a linha guarda a chave do pedido (LC11); a derivada fica no evento e no lançamento');
         $detalhe = json_decode($registro->detalhe, true);
         $this->assertSame($diaDoPagamento, $detalhe['pago_em']);
         $this->assertEqualsWithDelta(4750.35, (float) $detalhe['valor_em_reais'], 0.001);
@@ -92,6 +98,79 @@ class DesfazerPagamentoTest extends TestCase
         $evento = EventoDominio::where('tipo', 'forma_pagamento_desfeita')->sole();
         $this->assertSame($fazenda, $evento->fazenda_id);
         $this->assertSame($p->id, $evento->payload['forma_pagamento_id']);
+        $this->assertSame(1, $evento->payload['numero_pagamento']);
+        $this->assertSame($diaDoPagamento, $evento->payload['pago_em']);
+        $this->assertEqualsWithDelta(4750.35, (float) $evento->payload['valor_em_reais'], 0.001);
+        $this->assertSame((int) $registro->id, $evento->payload['desfazer_id']);
+        $this->assertSame("forma-pagamento-{$p->id}:desfeito:evento", $evento->chave_idempotencia);
+    }
+
+    public function test_o_reenvio_com_a_mesma_chave_devolve_200_e_nada_novo(): void
+    {
+        [$fazenda, , $token] = $this->fazendaComDono('jose@x.com');
+        $p = $this->parcela($fazenda, 'a_pagar', 1810.90, 'Cocho');
+        $this->liquidar($token, $p->id, ['meio' => 'dinheiro'])->assertOk();
+        $primeira = $this->desfazer($token, $p->id, ['chave_idempotencia' => 'pedido-unico'])->assertStatus(201);
+        $this->lancamentosDa($p);
+        $antes = [Lancamento::count(), DB::table('desfazeres')->count(), EventoDominio::count()];
+
+        $segunda = $this->desfazer($token, $p->id, ['chave_idempotencia' => 'pedido-unico'])->assertStatus(200);
+
+        $segunda->assertJsonPath('reenvio_detectado', true);
+        $this->assertSame($primeira->json('desfazer.id'), $segunda->json('desfazer.id'));
+        $this->lancamentosDa($p);
+        $this->assertSame($antes, [Lancamento::count(), DB::table('desfazeres')->count(), EventoDominio::count()]);
+    }
+
+    public function test_sem_a_chave_do_cliente_o_desfazer_e_recusado_sem_efeito(): void
+    {
+        [$fazenda, , $token] = $this->fazendaComDono('jose@x.com');
+        $p = $this->parcela($fazenda, 'a_pagar', 1320.55, 'Arame');
+        $this->liquidar($token, $p->id, ['meio' => 'dinheiro'])->assertOk();
+
+        $this->como($token)->postJson("/api/formas-pagamento/{$p->id}/desfazer-pagamento", [])->assertStatus(422);
+        $this->como($token)->postJson("/api/formas-pagamento/{$p->id}/desfazer-pagamento", ['motivo' => 'Sem chave'])->assertStatus(422);
+
+        $this->assertNotNull($p->fresh()->pago_em);
+        $this->assertSame(0, DB::table('desfazeres')->count());
+        $this->assertSame(0, EventoDominio::where('tipo', 'forma_pagamento_desfeita')->count());
+    }
+
+    public function test_o_reenvio_atrasado_depois_do_pagamento_2_devolve_200_e_o_pagamento_2_continua(): void
+    {
+        [$fazenda, , $token] = $this->fazendaComDono('jose@x.com');
+        $p = $this->parcela($fazenda, 'a_pagar', 2650.75, 'Silo');
+        $this->liquidar($token, $p->id, ['meio' => 'dinheiro'])->assertOk();
+        $this->desfazer($token, $p->id, ['chave_idempotencia' => 'pedido-atrasado'])->assertStatus(201);
+        $this->travelTo(Carbon::parse('2026-12-11 14:00:00', 'UTC'));
+        $this->liquidar($token, $p->id, ['meio' => 'dinheiro'])->assertOk();
+        $this->lancamentosDa($p);
+        $antes = [Lancamento::count(), DB::table('desfazeres')->count(), EventoDominio::count()];
+
+        $atrasado = $this->desfazer($token, $p->id, ['chave_idempotencia' => 'pedido-atrasado'])->assertStatus(200);
+
+        $atrasado->assertJsonPath('reenvio_detectado', true);
+        $p->refresh();
+        $this->assertNotNull($p->pago_em, 'o pagamento 2 continua');
+        $this->assertSame('2026-12-11', $p->pago_em->toDateString());
+        $this->assertSame(2, (int) $p->numero_pagamento);
+        $this->lancamentosDa($p);
+        $this->assertSame($antes, [Lancamento::count(), DB::table('desfazeres')->count(), EventoDominio::count()]);
+    }
+
+    public function test_a_chave_de_outro_desfazer_nao_serve_para_este(): void
+    {
+        [$fazenda, , $token] = $this->fazendaComDono('jose@x.com');
+        $a = $this->parcela($fazenda, 'a_pagar', 710.20, 'Sementes');
+        $b = $this->parcela($fazenda, 'a_pagar', 833.65, 'Adubo');
+        $this->liquidar($token, $a->id, ['meio' => 'dinheiro'])->assertOk();
+        $this->liquidar($token, $b->id, ['meio' => 'dinheiro'])->assertOk();
+        $this->desfazer($token, $a->id, ['chave_idempotencia' => 'chave-do-a'])->assertStatus(201);
+
+        $this->desfazer($token, $b->id, ['chave_idempotencia' => 'chave-do-a'])->assertStatus(422);
+
+        $this->assertNotNull($b->fresh()->pago_em);
+        $this->assertSame(1, DB::table('desfazeres')->count());
     }
 
     public function test_a_receber_em_dinheiro_o_contrario_e_uma_saida_na_data_do_recebimento(): void
@@ -192,8 +271,9 @@ class DesfazerPagamentoTest extends TestCase
         $this->lancamentosDa($p);
         $antes = [Lancamento::count(), DB::table('desfazeres')->count(), EventoDominio::count()];
 
-        $this->desfazer($token, $p->id)->assertStatus(422);
+        $r = $this->desfazer($token, $p->id)->assertStatus(422);
 
+        $this->assertSame('Este pagamento já foi desfeito em '.Carbon::now('America/Sao_Paulo')->format('d/m/Y').'.', $r->json('mensagem'));
         $this->lancamentosDa($p);
         $this->assertSame($antes, [Lancamento::count(), DB::table('desfazeres')->count(), EventoDominio::count()]);
         $this->assertSame(1, (int) $p->fresh()->numero_pagamento);
@@ -204,8 +284,9 @@ class DesfazerPagamentoTest extends TestCase
         [$fazenda, , $token] = $this->fazendaComDono('jose@x.com');
         $p = $this->parcela($fazenda, 'a_pagar', 410.25, 'Frete');
 
-        $this->desfazer($token, $p->id)->assertStatus(422);
+        $r = $this->desfazer($token, $p->id)->assertStatus(422);
 
+        $this->assertSame('Esta parcela ainda não foi paga: não há pagamento para desfazer.', $r->json('mensagem'));
         $this->assertSame(0, DB::table('desfazeres')->count());
         $this->assertSame(0, EventoDominio::where('tipo', 'forma_pagamento_desfeita')->count());
         $this->assertSame(0, (int) $p->fresh()->numero_pagamento);
@@ -237,5 +318,65 @@ class DesfazerPagamentoTest extends TestCase
         $this->assertNotNull($p->fresh()->pago_em);
         $this->assertSame(0, DB::table('desfazeres')->count());
         $this->assertSame(0, EventoDominio::where('tipo', 'forma_pagamento_desfeita')->count());
+    }
+
+    /** Marca a operação da parcela como desfeita, como se o desfazer dela tivesse rodado (a parcela paga na data continua paga). */
+    private function desfazerAOperacao(FormaPagamento $p, int $usuario, string $tipo, int $registroId): Desfazer
+    {
+        return Desfazer::create([
+            'fazenda_id' => $p->obrigacaoFinanceira->fazenda_id, 'tipo' => $tipo, 'registro_id' => $registroId, 'ocorrencia' => 1,
+            'usuario_id' => $usuario, 'detalhe' => [], 'chave_idempotencia' => 'operacao-'.uniqid(),
+        ]);
+    }
+
+    public function test_a_parcela_de_compra_desfeita_nao_tem_o_pagamento_desfeito(): void
+    {
+        [$fazenda, $usuario, $token] = $this->fazendaComDono('jose@x.com');
+        $p = $this->parcela($fazenda, 'a_pagar', 1990.45, 'Entrada do gado');
+        $this->liquidar($token, $p->id, ['meio' => 'dinheiro'])->assertOk();
+        $compraId = (int) $p->fresh()->obrigacaoFinanceira->compra_id;
+        $this->desfazerAOperacao($p->fresh(), $usuario, 'compra', $compraId);
+        $dia = Carbon::now('America/Sao_Paulo')->format('d/m/Y');
+        $antes = [Lancamento::count(), DB::table('desfazeres')->count(), EventoDominio::count()];
+
+        $r = $this->desfazer($token, $p->id)->assertStatus(422);
+
+        $this->assertSame("Esta parcela é da compra #{$compraId}, desfeita em {$dia}: o pagamento dela não se desfaz.", $r->json('mensagem'));
+        $this->assertNotNull($p->fresh()->pago_em);
+        $this->assertSame($antes, [Lancamento::count(), DB::table('desfazeres')->count(), EventoDominio::count()]);
+    }
+
+    public function test_a_parcela_de_venda_desfeita_nao_tem_o_pagamento_desfeito(): void
+    {
+        [$fazenda, $usuario, $token] = $this->fazendaComDono('jose@x.com');
+        $p = $this->parcela($fazenda, 'a_receber', 2345.60, 'Entrada da venda');
+        $this->liquidar($token, $p->id, ['meio' => 'dinheiro'])->assertOk();
+        $vendaId = (int) $p->fresh()->obrigacaoFinanceira->venda_id;
+        $this->desfazerAOperacao($p->fresh(), $usuario, 'venda', $vendaId);
+        $dia = Carbon::now('America/Sao_Paulo')->format('d/m/Y');
+
+        $r = $this->desfazer($token, $p->id)->assertStatus(422);
+
+        $this->assertSame("Esta parcela é da venda #{$vendaId}, desfeita em {$dia}: o pagamento dela não se desfaz.", $r->json('mensagem'));
+        $this->assertNotNull($p->fresh()->pago_em);
+    }
+
+    public function test_a_volta_do_dinheiro_de_um_desfazer_nao_se_desfaz(): void
+    {
+        [$fazenda, $usuario, $token] = $this->fazendaComDono('jose@x.com');
+        $p = $this->parcela($fazenda, 'a_pagar', 905.10, 'Compra de bezerros');
+        $desfazer = $this->desfazerAOperacao($p, $usuario, 'compra', (int) $p->obrigacaoFinanceira->compra_id);
+        $obrigacao = ObrigacaoFinanceira::create(['fazenda_id' => $fazenda, 'desfazer_id' => $desfazer->id, 'direcao' => 'a_receber', 'valor' => 777.35]);
+        $volta = FormaPagamento::create([
+            'obrigacao_financeira_id' => $obrigacao->id, 'nome' => 'à vista', 'unidade' => 'dinheiro', 'valor' => 777.35,
+            'data' => '2026-12-07', 'vencimento' => '2026-12-07', 'pago_em' => '2026-12-07', 'valor_liquidado_reais' => 777.35,
+        ]);
+        $this->assertSame(1, (int) $volta->numero_pagamento, 'a parcela criada já paga conta como paga uma vez');
+
+        $r = $this->desfazer($token, $volta->id)->assertStatus(422);
+
+        $this->assertSame('Esta parcela é a volta do dinheiro de um desfazer e não se desfaz.', $r->json('mensagem'));
+        $this->assertNotNull($volta->fresh()->pago_em);
+        $this->assertSame(1, DB::table('desfazeres')->count());
     }
 }
