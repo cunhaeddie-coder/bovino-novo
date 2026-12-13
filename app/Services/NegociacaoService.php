@@ -304,7 +304,9 @@ class NegociacaoService
             $animalIds,
             $preco,
             $horarioDoVendedor->agora(),
-            $negociacao->chave_idempotencia.':venda'
+            $negociacao->chave_idempotencia.':venda',
+            null,
+            $animais
         )['venda'];
 
         $compra = app(CompraService::class)->registrarSemAcesso(

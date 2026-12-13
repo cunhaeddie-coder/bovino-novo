@@ -53,6 +53,34 @@ final class PresencaNoRebanho
         }
     }
 
+    /**
+     * O dia da SAÍDA (venda, morte, transferência), sobre as linhas já travadas dos animais que saem (E4-A1.10b). Recusa, sem
+     * efeito: o dia antes da `data_entrada` (a frase da FD2) e o primeiro fato do animal com data DEPOIS do dia, pela frase de
+     * `FraseDoFato::daSaida`. O fato no mesmo dia da saída passa. O fato é o do `FatoQueSegura` com o filtro `DA_SAIDA`
+     * (a saúde, o leite, a pesagem, o cio e a prenhez não desfeitos, o começo do protocolo e as etapas feitas, a mãe do
+     * nascimento e o movimento de pastagem não desfeito). As mudanças de categoria e de finalidade ficam para o pacote 2.
+     * Só lê; roda depois da conferência de fazenda e de `status`, sob a trava dos animais.
+     *
+     * @param  iterable<object>  $linhas  as linhas travadas dos animais que saem
+     */
+    public static function conferirSaida(iterable $linhas, string $dia): void
+    {
+        $animais = collect($linhas)->sortBy('id')->values();
+
+        foreach ($animais as $animal) {
+            $entrada = self::dia($animal->data_entrada ?? null);
+            if ($entrada !== null && $dia < $entrada) {
+                throw new DomainException(RotuloDoAnimal::de($animal->sexo ?? null, $animal->categoria ?? null, (int) $animal->id, true).' chegou à fazenda em '.self::br($entrada).'. A data não pode ser antes disso.');
+            }
+        }
+
+        $depois = Carbon::createFromFormat('!Y-m-d', $dia)->addDay()->format('Y-m-d');
+        $fato = FatoQueSegura::primeiro($animais->pluck('id')->map(fn ($id) => (int) $id)->all(), $depois, [], FatoQueSegura::DA_SAIDA);
+        if ($fato !== null) {
+            throw new DomainException(FraseDoFato::daSaida($fato));
+        }
+    }
+
     /** O dia (AAAA-MM-DD) de uma data de fato, como ela foi escrita (o texto, sem trocar de fuso). */
     public static function diaDoFato(string $data): string
     {

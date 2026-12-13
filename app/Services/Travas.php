@@ -44,6 +44,11 @@ use Illuminate\Support\Facades\DB;
  *  - os animais nos serviços de fato (saúde, leite, protocolo, cio, prenhez, pesagem, a mãe do nascimento): travam as linhas
  *    pelo `animais()` e conferem sob a trava a `PresencaNoRebanho` (a data) e, no desfazer, o `FatoQueSegura`; assim o desfazer
  *    e o fato se enfileiram;
+ *  - as saídas (venda, morte, transferência, E4-A1.10b): os animais pelo `animais()` (só pela chave, em ordem de id; a fazenda e o
+ *    `status` se conferem em PHP, sem filtro de `status` na consulta, o risco M1), e a `PresencaNoRebanho::conferirSaida` (a chegada
+ *    e os fatos com data depois do dia) sob a trava, antes de mudar qualquer linha. Na venda, a troca da negociação passa pelo mesmo
+ *    caminho (`registrarSemAcesso`), e a volta do `corrigir` também trava pelo `animais()`. O fato que grava depois da saída trava
+ *    os mesmos animais primeiro e vê `status` e `data_saida`; a saída que grava depois vê o fato. Os dois se enfileiram na linha do animal;
  *  - o desfazer da compra: a compra primeiro, depois os animais dela em ordem de id (lidos fora da transação para saber quais
  *    são, nota D3), depois as parcelas em ordem de id;
  *  - a parcela, no `liquidar` e no desfazer do pagamento: a linha da parcela por id, e o estado (paga, cancelada, número do

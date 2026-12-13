@@ -15,6 +15,7 @@ use App\Services\Concerns\DeclaraParcelas;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
 use App\Support\PiqueteNaFrase;
+use App\Support\Rebanho\PresencaNoRebanho;
 use App\Support\Rebanho\SaidaDoRebanho;
 use App\Support\RotuloDoAnimal;
 use Carbon\Carbon;
@@ -85,8 +86,12 @@ class VendaService
      * A venda sem a conferência do `Acesso`, só para a conclusão da negociação (P12 = a, DA21): a confirmação é da fazenda, e quem
      * confirmou o lado fica como autor mesmo que já tenha saído da equipe. O `Acesso` de quem faz a segunda confirmação fica no
      * `NegociacaoService::confirmar`. Nenhum outro serviço chama este método.
+     *
+     * `$animaisJaTravados`: as linhas dos animais que o chamador já travou nesta transação (a troca da negociação os trava na
+     * ordem da DA23, antes do fornecedor e das fazendas). Com elas, a venda não trava de novo: nenhuma trava nova depois da
+     * primeira gravação (DA13). Sem elas (a venda direta), a venda trava pela `Travas::animais`.
      */
-    public function registrarSemAcesso(int $usuarioId, int $fazendaId, array $animalIds, float $valorBruto, string $dataVenda, string $chaveIdempotencia, ?array $parcelas = null): array
+    public function registrarSemAcesso(int $usuarioId, int $fazendaId, array $animalIds, float $valorBruto, string $dataVenda, string $chaveIdempotencia, ?array $parcelas = null, ?Collection $animaisJaTravados = null): array
     {
         // Gate de Decisão de Domínio do Vertical Compra (27/08/2026) —
         // correção simétrica: a mesma lacuna (chave vazia aceita
@@ -116,12 +121,13 @@ class VendaService
         }
 
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $valorBruto, $dataVenda, $chaveIdempotencia, $parcelas) {
-                $animais = Animal::where('fazenda_id', $fazendaId)
-                    ->whereIn('id', $animalIds)
-                    ->where('status', 'ativo')
-                    ->lockForUpdate()
-                    ->get();
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $valorBruto, $dataVenda, $chaveIdempotencia, $parcelas, $animaisJaTravados) {
+                // DAp15, regra 1: os animais travados só pela chave, em ordem de id; a fazenda e o `status` se
+                // conferem em PHP, nas linhas travadas (que vêm atuais). Sem filtro de `status` na consulta (M1).
+                $linhas = $animaisJaTravados ?? app(Travas::class)->animais(array_map('intval', $animalIds));
+                $animais = Animal::hydrate(
+                    $linhas->filter(fn ($a) => (int) $a->fazenda_id === $fazendaId && $a->status === 'ativo')->map(fn ($a) => (array) $a)->values()->all()
+                );
 
                 if ($animais->count() !== count($animalIds)) {
                     // Achado real, confirmado contra MySQL (Spike 007, Ataque
@@ -148,6 +154,8 @@ class VendaService
                 // ficam na data real da venda, nunca na da digitação (mesma
                 // disciplina de MorteService e CompraService).
                 $diaDaVenda = Carbon::parse($dataVenda)->toDateString();
+                // INV-072, do lado da saída: o dia antes da chegada ou antes de um fato já lançado é recusado, sem efeito.
+                PresencaNoRebanho::conferirSaida($animais->map(fn (Animal $a) => (object) $a->getAttributes()), $diaDaVenda);
                 $animais->each(fn (Animal $a) => $a->update(['status' => 'vendido', 'data_saida' => $diaDaVenda]));
 
                 $idsVendidos = $animais->pluck('id')->values()->all();
@@ -365,11 +373,11 @@ class VendaService
                     // violado — o lote passava a "ter" um animal a mais do
                     // que fisicamente existe). Espelha o filtro que
                     // registrar() já usa pro caminho inverso (vender).
-                    $animaisQueVoltam = Animal::where('fazenda_id', $fazendaId)
-                        ->whereIn('id', $idsQueSaem)
-                        ->where('status', 'vendido')
-                        ->lockForUpdate()
-                        ->get();
+                    // Agora pela `Travas::animais` (só pela chave, em ordem de id); a fazenda e o `status` se conferem em PHP.
+                    $animaisQueVoltam = Animal::hydrate(
+                        app(Travas::class)->animais(array_map('intval', $idsQueSaem))
+                            ->filter(fn ($a) => (int) $a->fazenda_id === $fazendaId && $a->status === 'vendido')->map(fn ($a) => (array) $a)->values()->all()
+                    );
 
                     // DAp13: o devolvido volta ao último piquete. Os piquetes deles são travados em
                     // ordem de id e o arquivado_em é conferido sob a trava, antes de mudar qualquer

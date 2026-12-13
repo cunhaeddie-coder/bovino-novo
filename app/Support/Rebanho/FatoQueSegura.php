@@ -29,10 +29,25 @@ final class FatoQueSegura
 {
     /** A ordem fixa dos tipos, para o empate de data (LC6). @var list<string> */
     public const TIPOS = [
-        'evento_saude', 'pesagem', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'producao_leiteira',
-        'reclassificacao_categoria', 'reclassificacao_finalidade', 'venda', 'separacao_venda', 'gta', 'morte',
+        'evento_saude', 'pesagem', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'etapa_protocolo', 'producao_leiteira',
+        'nascimento', 'movimento_pastagem', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'venda', 'separacao_venda', 'gta', 'morte',
         'transferencia', 'forma_pagamento',
     ];
+
+    /**
+     * Os tipos que valem para o dia da SAÍDA (E4-A1.10b): os sete lugares da INV-072, a etapa feita do protocolo, a mãe do
+     * nascimento e o movimento de pastagem. Os negócios (venda, separação, GTA, parcela) e a mudança de categoria e de
+     * finalidade ficam de fora. `etapa_protocolo`, `nascimento` e `movimento_pastagem` só entram quando o chamador pede.
+     *
+     * @var list<string>
+     */
+    public const DA_SAIDA = [
+        'evento_saude', 'pesagem', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'etapa_protocolo',
+        'producao_leiteira', 'nascimento', 'movimento_pastagem',
+    ];
+
+    /** Os tipos de sempre (o desfazer): os três novos só vêm pelo filtro. */
+    private const SO_PELO_FILTRO = ['etapa_protocolo', 'nascimento', 'movimento_pastagem'];
 
     /** @var array<int, HojeDaFazenda> */
     private array $horarios = [];
@@ -41,11 +56,12 @@ final class FatoQueSegura
      * @param  array<int, int>  $animalIds
      * @param  list<array{tipo: string, id: int, animal_id: ?int, data: string}>  $tambem  fatos que o chamador já achou (a parcela
      *                                                                                     paga noutro dia, por exemplo) e que disputam o "primeiro"
+     * @param  list<string>|null  $tipos  só estes tipos (o filtro da saída, `DA_SAIDA`); nulo = os tipos de sempre
      * @return array{tipo: string, id: int, animal_id: ?int, data: string}|null
      */
-    public static function primeiro(array $animalIds, string $desdeODia, array $tambem = []): ?array
+    public static function primeiro(array $animalIds, string $desdeODia, array $tambem = [], ?array $tipos = null): ?array
     {
-        return (new self)->achar(array_values(array_unique(array_map('intval', $animalIds))), $desdeODia, $tambem);
+        return (new self)->achar(array_values(array_unique(array_map('intval', $animalIds))), $desdeODia, $tambem, $tipos);
     }
 
     /**
@@ -71,27 +87,35 @@ final class FatoQueSegura
     }
 
     /** @return array{tipo: string, id: int, animal_id: ?int, data: string}|null */
-    private function achar(array $ids, string $desde, array $tambem): ?array
+    private function achar(array $ids, string $desde, array $tambem, ?array $tipos = null): ?array
     {
         $candidatos = $tambem;
         if ($ids !== []) {
             $fazendas = DB::table('animais')->whereIn('id', $ids)->distinct()->pluck('fazenda_id')->map(fn ($f) => (int) $f)->all();
-            foreach ([
-                $this->saude($fazendas, $ids, $desde),
-                $this->deUmAnimal('pesagem', 'pesagens', 'animal_id', 'data_pesagem', $fazendas, $ids, $desde),
-                $this->cio($fazendas, $ids, $desde),
-                $this->deUmAnimal('confirmacao_prenhez', 'confirmacoes_prenhez', 'vaca_id', 'data_confirmacao', $fazendas, $ids, $desde),
-                $this->deVarios('protocolo_reprodutivo', 'protocolos_reprodutivos', 'data_inicio', $fazendas, $ids, $desde),
-                $this->deUmAnimal('producao_leiteira', 'producoes_leiteiras', 'animal_id', 'data_producao', $fazendas, $ids, $desde),
-                $this->reclassificacao('reclassificacao_categoria', 'reclassificacoes_categoria', $fazendas, $ids, $desde),
-                $this->reclassificacao('reclassificacao_finalidade', 'reclassificacoes_finalidade', $fazendas, $ids, $desde),
-                $this->venda($fazendas, $ids, $desde),
-                $this->deVarios('separacao_venda', 'separacoes_venda', 'data_separacao', $fazendas, $ids, $desde, fn ($q) => $q->where('status', 'aberta')),
-                $this->deVarios('gta', 'gtas', 'data_emissao', $fazendas, $ids, $desde, fn ($q) => $q->whereIn('status', ['emitida', 'concluida'])),
-                $this->deVarios('morte', 'mortes', 'data_morte', $fazendas, $ids, $desde),
-                $this->transferencia($ids, $desde),
-                $this->animalEntregueEmPagamento($ids, $desde),
-            ] as $doTipo) {
+            $produtores = [
+                'evento_saude' => fn () => $this->saude($fazendas, $ids, $desde),
+                'pesagem' => fn () => $this->deUmAnimal('pesagem', 'pesagens', 'animal_id', 'data_pesagem', $fazendas, $ids, $desde),
+                'marcacao_cio' => fn () => $this->cio($fazendas, $ids, $desde),
+                'confirmacao_prenhez' => fn () => $this->deUmAnimal('confirmacao_prenhez', 'confirmacoes_prenhez', 'vaca_id', 'data_confirmacao', $fazendas, $ids, $desde),
+                'protocolo_reprodutivo' => fn () => $this->deVarios('protocolo_reprodutivo', 'protocolos_reprodutivos', 'data_inicio', $fazendas, $ids, $desde),
+                'etapa_protocolo' => fn () => $this->etapaFeita($fazendas, $ids, $desde),
+                'producao_leiteira' => fn () => $this->deUmAnimal('producao_leiteira', 'producoes_leiteiras', 'animal_id', 'data_producao', $fazendas, $ids, $desde),
+                'nascimento' => fn () => $this->nascimentoComMae($fazendas, $ids, $desde),
+                'movimento_pastagem' => fn () => $this->movimento($fazendas, $ids, $desde),
+                'reclassificacao_categoria' => fn () => $this->reclassificacao('reclassificacao_categoria', 'reclassificacoes_categoria', $fazendas, $ids, $desde),
+                'reclassificacao_finalidade' => fn () => $this->reclassificacao('reclassificacao_finalidade', 'reclassificacoes_finalidade', $fazendas, $ids, $desde),
+                'venda' => fn () => $this->venda($fazendas, $ids, $desde),
+                'separacao_venda' => fn () => $this->deVarios('separacao_venda', 'separacoes_venda', 'data_separacao', $fazendas, $ids, $desde, fn ($q) => $q->where('status', 'aberta')),
+                'gta' => fn () => $this->deVarios('gta', 'gtas', 'data_emissao', $fazendas, $ids, $desde, fn ($q) => $q->whereIn('status', ['emitida', 'concluida'])),
+                'morte' => fn () => $this->deVarios('morte', 'mortes', 'data_morte', $fazendas, $ids, $desde),
+                'transferencia' => fn () => $this->transferencia($ids, $desde),
+                'forma_pagamento' => fn () => $this->animalEntregueEmPagamento($ids, $desde),
+            ];
+            foreach ($produtores as $tipo => $produzir) {
+                if ($tipos === null ? in_array($tipo, self::SO_PELO_FILTRO, true) : ! in_array($tipo, $tipos, true)) {
+                    continue;
+                }
+                $doTipo = $produzir();
                 if ($doTipo !== null) {
                     $candidatos[] = $doTipo;
                 }
@@ -113,6 +137,37 @@ final class FatoQueSegura
         return $this->deVarios('evento_saude', 'eventos_saude', 'data_aplicacao', $fazendas, $ids, $desde, fn ($q) => $q->whereNotExists(
             fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'eventos_saude.id')->where('desfazeres.tipo', 'evento_saude')
         ));
+    }
+
+    /** A etapa do protocolo FEITA (`data_realizada`): o animal citado é o de menor id entre os do protocolo. */
+    private function etapaFeita(array $fazendas, array $ids, string $desde): ?array
+    {
+        $linhas = DB::table('etapas_protocolo')->join('protocolos_reprodutivos', 'protocolos_reprodutivos.id', '=', 'etapas_protocolo.protocolo_reprodutivo_id')
+            ->whereIn('etapas_protocolo.fazenda_id', $fazendas)->whereNotNull('etapas_protocolo.data_realizada')->where('etapas_protocolo.data_realizada', '>=', $desde.' 00:00:00')
+            ->orderBy('etapas_protocolo.data_realizada')->orderBy('etapas_protocolo.id')
+            ->get(['etapas_protocolo.id as id', 'protocolos_reprodutivos.animal_ids as animal_ids', 'etapas_protocolo.data_realizada as dia']);
+
+        return $this->primeiroComAnimal('etapa_protocolo', $linhas, $ids, fn ($l) => substr((string) $l->dia, 0, 10), $desde);
+    }
+
+    /** O parto como mãe: o filhote nascido na fazenda (não desfeito) que tem um dos animais por mãe, no dia da entrada dele. */
+    private function nascimentoComMae(array $fazendas, array $ids, string $desde): ?array
+    {
+        $linha = DB::table('animais')->whereIn('fazenda_id', $fazendas)->whereIn('mae_id', $ids)->where('tipo_origem', 'nascido_na_fazenda')
+            ->where('status', '!=', 'desfeito')->where('data_entrada', '>=', $desde)
+            ->orderBy('data_entrada')->orderBy('id')->first(['id', 'mae_id', 'data_entrada']);
+
+        return $linha === null ? null : $this->fato('nascimento', (int) $linha->id, (int) $linha->mae_id, $linha->data_entrada);
+    }
+
+    /** O movimento de pastagem não desfeito. */
+    private function movimento(array $fazendas, array $ids, string $desde): ?array
+    {
+        $linha = DB::table('movimento_pastagem_animais as l')->join('movimentos_pastagem as m', 'm.id', '=', 'l.movimento_id')
+            ->whereIn('m.fazenda_id', $fazendas)->whereIn('l.animal_id', $ids)->whereNull('m.desfeito_em')->where('m.data', '>=', $desde)
+            ->orderBy('m.data')->orderBy('m.id')->orderBy('l.animal_id')->first(['m.id as id', 'l.animal_id as animal', 'm.data as dia']);
+
+        return $linha === null ? null : $this->fato('movimento_pastagem', (int) $linha->id, (int) $linha->animal, $linha->dia);
     }
 
     private function cio(array $fazendas, array $ids, string $desde): ?array

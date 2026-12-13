@@ -23,6 +23,34 @@ final class FraseDoFato
         return 'Não dá para desfazer: '.self::corpo($fato, $negocio);
     }
 
+    /**
+     * A frase da SAÍDA recusada por um fato com data depois do dia dela (E4-A1.10b, nota "Lacunas da E4-A1.10"): "A vaca nº 17
+     * foi pesada em 05/12/2026. A data não pode ser antes disso." O verbo é o do fato; só os tipos de `FatoQueSegura::DA_SAIDA`.
+     *
+     * @param  array{tipo: string, id: int, animal_id: ?int, data: string}  $fato
+     */
+    public static function daSaida(array $fato): string
+    {
+        $dia = Carbon::createFromFormat('!Y-m-d', $fato['data'])->format('d/m/Y');
+        $animal = DB::table('animais')->where('id', $fato['animal_id'])->first(['id', 'sexo', 'categoria']);
+        $r = RotuloDoAnimal::de($animal->sexo, $animal->categoria, (int) $animal->id, true);
+        $o = str_starts_with($r, 'A ') ? 'a' : 'o';
+
+        $o_que = match ($fato['tipo']) {
+            'evento_saude' => 'tomou '.DB::table('eventos_saude')->where('id', $fato['id'])->value('descricao')." em {$dia}",
+            'pesagem' => "foi pesad{$o} em {$dia}",
+            'marcacao_cio' => "teve cio marcado em {$dia}",
+            'confirmacao_prenhez' => "teve a prenhez conferida em {$dia}",
+            'protocolo_reprodutivo' => "entrou num protocolo em {$dia}",
+            'etapa_protocolo' => "teve uma etapa do protocolo feita em {$dia}",
+            'producao_leiteira' => "teve leite lançado em {$dia}",
+            'nascimento' => "teve um parto em {$dia}",
+            'movimento_pastagem' => "foi movid{$o} em {$dia}",
+        };
+
+        return "{$r} {$o_que}. A data não pode ser antes disso.";
+    }
+
     /** @param  array{tipo: string, id: int, animal_id: ?int, data: string}  $fato */
     private static function corpo(array $fato, string $negocio): string
     {
