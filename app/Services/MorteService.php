@@ -6,6 +6,8 @@ use App\Models\Animal;
 use App\Models\Morte;
 use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\Rebanho\PresencaNoRebanho;
+use App\Support\Rebanho\SaidaDoRebanho;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -62,11 +64,12 @@ class MorteService
 
         try {
             return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $causa, $dataMorte, $chaveIdempotencia) {
-                $animais = Animal::where('fazenda_id', $fazendaId)
-                    ->whereIn('id', $animalIds)
-                    ->where('status', 'ativo')
-                    ->lockForUpdate()
-                    ->get();
+                // DAp15, regra 1: os animais travados só pela chave, em ordem de id; a fazenda e o `status` se
+                // conferem em PHP, nas linhas travadas (que vêm atuais). Sem filtro de `status` na consulta (M1).
+                $linhas = app(Travas::class)->animais(array_map('intval', $animalIds));
+                $animais = Animal::hydrate(
+                    $linhas->filter(fn ($a) => (int) $a->fazenda_id === $fazendaId && $a->status === 'ativo')->map(fn ($a) => (array) $a)->values()->all()
+                );
 
                 if ($animais->count() !== count($animalIds)) {
                     // Mesmo padrão de VendaService::registrar() — pode ser
@@ -86,6 +89,8 @@ class MorteService
                 }
 
                 $dataSaida = Carbon::parse($dataMorte)->toDateString();
+                // INV-072, do lado da saída: o dia antes da chegada ou antes de um fato já lançado é recusado, sem efeito.
+                PresencaNoRebanho::conferirSaida($animais->map(fn (Animal $a) => (object) $a->getAttributes()), $dataSaida);
                 $animais->each(fn (Animal $a) => $a->update(['status' => 'morto', 'data_saida' => $dataSaida]));
 
                 // E4 (DA10) — a morte não toca o lote nem o custo de ninguém: o lote só
@@ -99,6 +104,9 @@ class MorteService
                     'data_morte' => $dataMorte,
                     'chave_idempotencia' => $chaveIdempotencia,
                 ]);
+
+                // FD1 (DE7): as etapas abertas dos protocolos dos animais que morreram ficam "não feitas", pela morte.
+                SaidaDoRebanho::fecharProtocolos(array_map('intval', $animalIds), $dataSaida, 'morte', $morte->id);
 
                 $this->registrarEvento('morte_registrada', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'morte_registrada', 'morte_id' => $morte->id,

@@ -6,6 +6,7 @@ use App\Models\Animal;
 use App\Models\Papel;
 use App\Models\ProducaoLeiteira;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\Rebanho\PresencaNoRebanho;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -13,9 +14,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * O núcleo do Vertical 14 (Produção Leiteira), nascido de
  * VERTICAL-PRODUCAO-LEITEIRA.md, traduzindo
- * SCHEMA-CONTRATO-PRODUCAO-LEITEIRA.md pra código real. INSERT puro, sem
- * lockForUpdate() (mesma categoria de risco de Nascimento/Folha de
- * Pagamento/Arrendamento).
+ * SCHEMA-CONTRATO-PRODUCAO-LEITEIRA.md pra código real. INSERT puro; a vaca, quando há, é travada
+ * para a INV-072 (DE6).
  *
  * Decisão do produtor (28/10/2026): o lançamento normal é o total de todas
  * as vacas juntas (animal_id null); uma vaca separada só raramente. O leite
@@ -76,6 +76,11 @@ class ProducaoLeiteiraService
 
         try {
             $producao = DB::transaction(function () use ($usuarioId, $fazendaId, $animalId, $dataProducao, $quantidadeTotal, $quantidadeVendida, $chaveIdempotencia) {
+                // INV-072 (DE6): a vaca travada e conferida pelo dia do leite. O total da fazenda (sem animal) não tem vaca.
+                if ($animalId !== null) {
+                    PresencaNoRebanho::conferir(app(Travas::class)->animais([$animalId]), PresencaNoRebanho::diaDoFato($dataProducao));
+                }
+
                 $producao = ProducaoLeiteira::create([
                     'fazenda_id' => $fazendaId,
                     'animal_id' => $animalId,

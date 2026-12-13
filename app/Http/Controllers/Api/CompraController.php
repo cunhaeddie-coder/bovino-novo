@@ -5,10 +5,12 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Api\Concerns\ConfereFornecedorDaRota;
 use App\Http\Controllers\Controller;
 use App\Models\Compra;
+use App\Models\Desfazer;
 use App\Services\Acesso;
 use App\Services\CompraService;
 use App\Services\DetalheNegocioService;
 use App\Support\GruposDeAnimais;
+use App\Support\HojeDaFazenda;
 use Illuminate\Http\Request;
 
 /**
@@ -39,6 +41,15 @@ class CompraController extends Controller
         $origens = $this->detalhes->origensDasCompras((int) $dados['fazenda_id'], $compras);
         $compras->each(fn (Compra $c) => $c->setAttribute('origem', $origens[$c->id]));
 
+        // E4-A1.07 (DE3, DE11): a compra desfeita traz `desfeita: {em, por}` e o imposto lido como zero.
+        $desfeitas = $this->desfeitas((int) $dados['fazenda_id'], $compras->pluck('id')->all());
+        $compras->each(function (Compra $c) use ($desfeitas) {
+            $c->setAttribute('desfeita', $desfeitas[$c->id] ?? null);
+            if (isset($desfeitas[$c->id])) {
+                $c->setAttribute('deducao_fiscal', '0.00');
+            }
+        });
+
         return response()->json(['compras' => $compras]);
     }
 
@@ -50,6 +61,7 @@ class CompraController extends Controller
         // DA13: quem registrou fica no topo da resposta, ao lado do registro.
         $registradoPor = $detalhe['registrado_por'];
         unset($detalhe['registrado_por']);
+        $detalhe['desfeita'] = $this->desfeitas((int) $dados['fazenda_id'], [$compra])[$compra] ?? null;
 
         return response()->json([
             'compra' => $detalhe,
@@ -88,5 +100,25 @@ class CompraController extends Controller
             'reenvio_detectado' => $resultado['reenvio_detectado'],
             'compra' => $resultado['compra'],
         ], $resultado['reenvio_detectado'] ? 200 : 201);
+    }
+
+    /**
+     * Do desfazer de cada compra (uma consulta só, sem N+1): o dia da fazenda e quem desfez.
+     *
+     * @param  array<int, int>  $compraIds
+     * @return array<int, array{em: string, por: ?string}>
+     */
+    private function desfeitas(int $fazendaId, array $compraIds): array
+    {
+        if ($compraIds === []) {
+            return [];
+        }
+
+        $hoje = HojeDaFazenda::de($fazendaId);
+
+        return Desfazer::where('fazenda_id', $fazendaId)->where('tipo', 'compra')->whereIn('registro_id', $compraIds)
+            ->with('usuario:id,nome')->get()
+            ->mapWithKeys(fn (Desfazer $d) => [(int) $d->registro_id => ['em' => $hoje->diaDe($d->created_at), 'por' => $d->usuario?->nome]])
+            ->all();
     }
 }

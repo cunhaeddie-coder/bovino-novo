@@ -597,7 +597,7 @@ class MovimentoPastagemService
         return ['destinos' => $planos, 'ficam' => $animais->reject(fn ($a) => $movem->has($a->id))->values()];
     }
 
-    /** A data não pode ser antes do último movimento não desfeito de algum animal que se move. */
+    /** A data não pode ser antes da chegada (FD2, `data_entrada`) nem do último movimento não desfeito de algum animal que se move. */
     private function conferirData(Collection $quemSeMove, string $data): void
     {
         $ultimas = DB::table('movimento_pastagem_animais as l')
@@ -606,6 +606,13 @@ class MovimentoPastagemService
             ->selectRaw('l.animal_id as animal_id, MAX(m.data) as ultima')->groupBy('l.animal_id')->pluck('ultima', 'animal_id');
 
         foreach ($quemSeMove->sortBy('id') as $a) {
+            // Quem se move está ativo: só a chegada conta (E4-A1.10b).
+            $entrada = ($a->data_entrada ?? null) === null ? null : substr((string) $a->data_entrada, 0, 10);
+            if ($entrada !== null && $data < $entrada) {
+                $chegou = Carbon::parse($entrada)->format('d/m/Y');
+                throw new DomainException(RotuloDoAnimal::de($a->sexo, $a->categoria, (int) $a->id, true)." chegou à fazenda em {$chegou}. A data não pode ser antes disso.");
+            }
+
             $ultima = $ultimas->get($a->id);
             if ($ultima !== null && substr((string) $ultima, 0, 10) > $data) {
                 $quando = Carbon::parse(substr((string) $ultima, 0, 10))->format('d/m/Y');

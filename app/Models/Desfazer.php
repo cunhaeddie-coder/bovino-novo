@@ -1,0 +1,80 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\DB;
+use LogicException;
+
+/**
+ * O registro de todo desfazer da etapa 4 (DE3): uma linha por desfazer, na tabela `desfazeres`.
+ * O "uma vez" é o `UNIQUE(tipo, registro_id, ocorrencia)` do banco (ocorrencia 1, ou o número do
+ * pagamento desfeito) e o reenvio é o `UNIQUE(fazenda_id, chave_idempotencia)`. A linha é um fato:
+ * nasce e não muda nem se apaga. A guarda confere o `tipo` na lista e o registro na mesma fazenda.
+ */
+class Desfazer extends Model
+{
+    public const UPDATED_AT = null;
+
+    /** Cada pacote seguinte acrescenta os seus. @var list<string> */
+    public const TIPOS = ['compra', 'pagamento', 'venda', 'evento_saude', 'consumo_insumo'];
+
+    protected $table = 'desfazeres';
+
+    protected $fillable = ['fazenda_id', 'tipo', 'registro_id', 'ocorrencia', 'usuario_id', 'motivo', 'detalhe', 'chave_idempotencia'];
+
+    protected $casts = [
+        'detalhe' => 'array',
+    ];
+
+    protected static function booted(): void
+    {
+        static::creating(function (self $desfazer) {
+            if (! in_array($desfazer->tipo, self::TIPOS, true)) {
+                throw new LogicException('Desfazer.tipo precisa estar na lista de tipos (recebido: '.($desfazer->tipo ?? 'nulo').').');
+            }
+            if (self::fazendaDoRegistro($desfazer->tipo, (int) $desfazer->registro_id) !== (int) $desfazer->fazenda_id) {
+                throw new LogicException('O registro desfeito precisa existir e ser da mesma fazenda do desfazer.');
+            }
+        });
+        static::updating(function () {
+            throw new LogicException('Desfazer é um fato: não se altera depois de criado.');
+        });
+        static::deleting(function () {
+            throw new LogicException('Desfazer é um fato: não se apaga.');
+        });
+    }
+
+    /** A fazenda dona do registro de cada tipo; nulo se o registro não existe. */
+    private static function fazendaDoRegistro(string $tipo, int $registroId): ?int
+    {
+        $fazenda = match ($tipo) {
+            'compra' => DB::table('compras')->where('id', $registroId)->value('fazenda_id'),
+            'pagamento' => DB::table('formas_pagamento')
+                ->join('obrigacoes_financeiras', 'obrigacoes_financeiras.id', '=', 'formas_pagamento.obrigacao_financeira_id')
+                ->where('formas_pagamento.id', $registroId)->value('obrigacoes_financeiras.fazenda_id'),
+            'venda' => DB::table('vendas')->where('id', $registroId)->value('fazenda_id'),
+            'evento_saude' => DB::table('eventos_saude')->where('id', $registroId)->value('fazenda_id'),
+            'consumo_insumo' => DB::table('consumos_insumo')->where('id', $registroId)->value('fazenda_id'),
+        };
+
+        return $fazenda === null ? null : (int) $fazenda;
+    }
+
+    public function fazenda(): BelongsTo
+    {
+        return $this->belongsTo(Fazenda::class);
+    }
+
+    // A compra desfeita (`tipo` compra): o leitor da origem da conta que volta (E4-A1.12).
+    public function compra(): BelongsTo
+    {
+        return $this->belongsTo(Compra::class, 'registro_id');
+    }
+
+    public function usuario(): BelongsTo
+    {
+        return $this->belongsTo(Usuario::class);
+    }
+}

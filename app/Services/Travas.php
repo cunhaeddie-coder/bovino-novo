@@ -38,7 +38,22 @@ use Illuminate\Support\Facades\DB;
  * Invariante que segura a DA14: quem trava a fazenda de forma exclusiva (a ação do item 5) trava depois só papéis e
  * convites, e nenhuma gravação trava papel nem convite (o `Acesso` lê sem trava). Assim, quem segura uma fazenda
  * nunca pede outra coisa.
- * Só este arquivo chama `lockForUpdate`: o teste TravasSoNaAjudaTest garante.
+ *
+ * As travas da etapa 4 (DE5, DE6, DE9, DE10, DE11), na mesma ordem de sempre (lote, animais, movimento, piquetes, a trava
+ * compartilhada da fazenda por último):
+ *  - os animais nos serviços de fato (saúde, leite, protocolo, cio, prenhez, pesagem, a mãe do nascimento): travam as linhas
+ *    pelo `animais()` e conferem sob a trava a `PresencaNoRebanho` (a data) e, no desfazer, o `FatoQueSegura`; assim o desfazer
+ *    e o fato se enfileiram;
+ *  - as saídas (venda, morte, transferência, E4-A1.10b): os animais pelo `animais()` (só pela chave, em ordem de id; a fazenda e o
+ *    `status` se conferem em PHP, sem filtro de `status` na consulta, o risco M1), e a `PresencaNoRebanho::conferirSaida` (a chegada
+ *    e os fatos com data depois do dia) sob a trava, antes de mudar qualquer linha. Na venda, a troca da negociação passa pelo mesmo
+ *    caminho (`registrarSemAcesso`), e a volta do `corrigir` também trava pelo `animais()`. O fato que grava depois da saída trava
+ *    os mesmos animais primeiro e vê `status` e `data_saida`; a saída que grava depois vê o fato. Os dois se enfileiram na linha do animal;
+ *  - o desfazer da compra: a compra primeiro, depois os animais dela em ordem de id (lidos fora da transação para saber quais
+ *    são, nota D3), depois as parcelas em ordem de id;
+ *  - a parcela, no `liquidar` e no desfazer do pagamento: a linha da parcela por id, e o estado (paga, cancelada, número do
+ *    pagamento) se confere sob a trava, nas linhas que vêm atuais; o anular da venda trava a versão e as parcelas dela.
+ * Nenhuma trava nova depois do primeiro `registrarEvento` (DA13). Só este arquivo chama `lockForUpdate`: o teste TravasSoNaAjudaTest garante.
  */
 class Travas
 {

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Animal;
+use App\Models\Desfazer;
 use App\Models\FormaPagamento;
 use App\Models\LancamentoFiscal;
 use App\Models\ObrigacaoFinanceira;
@@ -12,11 +13,15 @@ use App\Models\ResponsavelFiscal;
 use App\Models\Venda;
 use App\Services\Concerns\DeclaraParcelas;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\HojeDaFazenda;
 use App\Support\PiqueteNaFrase;
+use App\Support\Rebanho\PresencaNoRebanho;
+use App\Support\Rebanho\SaidaDoRebanho;
 use App\Support\RotuloDoAnimal;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -81,8 +86,12 @@ class VendaService
      * A venda sem a conferência do `Acesso`, só para a conclusão da negociação (P12 = a, DA21): a confirmação é da fazenda, e quem
      * confirmou o lado fica como autor mesmo que já tenha saído da equipe. O `Acesso` de quem faz a segunda confirmação fica no
      * `NegociacaoService::confirmar`. Nenhum outro serviço chama este método.
+     *
+     * `$animaisJaTravados`: as linhas dos animais que o chamador já travou nesta transação (a troca da negociação os trava na
+     * ordem da DA23, antes do fornecedor e das fazendas). Com elas, a venda não trava de novo: nenhuma trava nova depois da
+     * primeira gravação (DA13). Sem elas (a venda direta), a venda trava pela `Travas::animais`.
      */
-    public function registrarSemAcesso(int $usuarioId, int $fazendaId, array $animalIds, float $valorBruto, string $dataVenda, string $chaveIdempotencia, ?array $parcelas = null): array
+    public function registrarSemAcesso(int $usuarioId, int $fazendaId, array $animalIds, float $valorBruto, string $dataVenda, string $chaveIdempotencia, ?array $parcelas = null, ?Collection $animaisJaTravados = null): array
     {
         // Gate de Decisão de Domínio do Vertical Compra (27/08/2026) —
         // correção simétrica: a mesma lacuna (chave vazia aceita
@@ -112,12 +121,13 @@ class VendaService
         }
 
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $valorBruto, $dataVenda, $chaveIdempotencia, $parcelas) {
-                $animais = Animal::where('fazenda_id', $fazendaId)
-                    ->whereIn('id', $animalIds)
-                    ->where('status', 'ativo')
-                    ->lockForUpdate()
-                    ->get();
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $valorBruto, $dataVenda, $chaveIdempotencia, $parcelas, $animaisJaTravados) {
+                // DAp15, regra 1: os animais travados só pela chave, em ordem de id; a fazenda e o `status` se
+                // conferem em PHP, nas linhas travadas (que vêm atuais). Sem filtro de `status` na consulta (M1).
+                $linhas = $animaisJaTravados ?? app(Travas::class)->animais(array_map('intval', $animalIds));
+                $animais = Animal::hydrate(
+                    $linhas->filter(fn ($a) => (int) $a->fazenda_id === $fazendaId && $a->status === 'ativo')->map(fn ($a) => (array) $a)->values()->all()
+                );
 
                 if ($animais->count() !== count($animalIds)) {
                     // Achado real, confirmado contra MySQL (Spike 007, Ataque
@@ -144,6 +154,8 @@ class VendaService
                 // ficam na data real da venda, nunca na da digitação (mesma
                 // disciplina de MorteService e CompraService).
                 $diaDaVenda = Carbon::parse($dataVenda)->toDateString();
+                // INV-072, do lado da saída: o dia antes da chegada ou antes de um fato já lançado é recusado, sem efeito.
+                PresencaNoRebanho::conferirSaida($animais->map(fn (Animal $a) => (object) $a->getAttributes()), $diaDaVenda);
                 $animais->each(fn (Animal $a) => $a->update(['status' => 'vendido', 'data_saida' => $diaDaVenda]));
 
                 $idsVendidos = $animais->pluck('id')->values()->all();
@@ -217,6 +229,11 @@ class VendaService
                     $this->criarParcelasDeclaradas($obrigacao, $parcelas, $diaDaVenda, $usuarioId);
                 }
 
+                // FD1 (DE7, LC20): as etapas abertas dos protocolos dos animais vendidos ficam "não feitas", e o `saida_id`
+                // é o id da RAIZ da cadeia (aqui, a própria venda) para o anular e a correção acharem as etapas qualquer
+                // que seja a versão. A venda da troca (o animal entregue em pagamento) passa por aqui também.
+                SaidaDoRebanho::fecharProtocolos(array_map('intval', $idsVendidos), $diaDaVenda, 'venda', $venda->id);
+
                 $this->registrarEvento('venda_concluida', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'venda_concluida', 'venda_id' => $venda->id, 'fazenda_id' => $fazendaId,
                 ], $usuarioId);
@@ -278,7 +295,12 @@ class VendaService
             return ['reenvio_detectado' => true, 'venda' => $existente, 'correcao' => $existente];
         }
 
-        $this->recusarCorrecaoDeVendaDeTroca($versao);
+        // O horário da fazenda (DAr13) é leitura comum: lido antes da transação e das travas.
+        $horario = HojeDaFazenda::de($fazendaId);
+
+        $this->recusarVendaDoMarketplace($versao);
+        $this->recusarVendaDeTroca($versao, anular: false);
+        $this->recusarSeAnulada($versao, $horario);
 
         if ($novoValorBruto <= 0) {
             throw new DomainException("Correção de venda exige valor maior que zero (recebido: {$novoValorBruto}).");
@@ -294,17 +316,34 @@ class VendaService
             );
         }
 
-        $this->garantirVersaoAtual($versao);
+        $this->garantirVersaoAtual($versao, $horario, 'corrigir');
 
         $idsQueSaem = array_values(array_diff($idsDaVersao, $novosAnimalIds));
+        // LC20: as etapas fechadas pela venda têm o id da raiz da cadeia; lido aqui, fora da transação (a cadeia não muda).
+        $raizId = $this->raizDaCadeia($versao)->id;
 
         try {
-            return DB::transaction(function () use ($usuarioId, $versao, $fazendaId, $idsDaVersao, $idsQueSaem, $novosAnimalIds, $novoValorBruto, $chaveIdempotencia) {
+            return DB::transaction(function () use ($usuarioId, $versao, $fazendaId, $idsDaVersao, $idsQueSaem, $novosAnimalIds, $novoValorBruto, $chaveIdempotencia, $horario, $raizId) {
                 // V2 — duas correções simultâneas da mesma versão: a segunda
                 // espera este lock, vê a primeira e é recusada. O UNIQUE em
                 // vendas.venda_original_id é a última barreira.
                 Venda::whereKey($versao->id)->lockForUpdate()->first();
-                $this->garantirVersaoAtual($versao);
+
+                // C6 (DE10) — o reenvio simultâneo: a correção de mesma chave já pode ter sido gravada entre a conferência de
+                // fora e esta trava. Reconhece o registro, com trava, antes de qualquer recusa (molde do `registrar`).
+                if ($concorrente = Venda::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->lockForUpdate()->first()) {
+                    return ['reenvio_detectado' => true, 'venda' => $concorrente, 'correcao' => $concorrente];
+                }
+
+                $this->garantirVersaoAtual($versao, $horario, 'corrigir');
+
+                // E4-A1.09b (D1, QL3 A): só se corrige a venda recebida inteira, em dinheiro, no dia dela. A cadeia inteira é
+                // travada na ordem do `anular` (as obrigações em ordem de id, depois as parcelas em ordem de id), e a recusa
+                // vem antes de qualquer efeito.
+                $versoesIds = $this->idsDaCadeia($versao);
+                $obrigacoes = ObrigacaoFinanceira::whereIn('venda_id', $versoesIds)->orderBy('id')->lockForUpdate()->get();
+                $parcelas = FormaPagamento::whereIn('obrigacao_financeira_id', $obrigacoes->pluck('id')->all())->orderBy('id')->lockForUpdate()->get();
+                $this->recusarSeNaoRecebidaInteiraNoDia($obrigacoes, $parcelas, $versoesIds, $versao->data_venda->toDateString());
 
                 // DA2 — o custo de cada animal gravado na versão que está
                 // sendo corrigida; nunca a média da venda.
@@ -334,11 +373,11 @@ class VendaService
                     // violado — o lote passava a "ter" um animal a mais do
                     // que fisicamente existe). Espelha o filtro que
                     // registrar() já usa pro caminho inverso (vender).
-                    $animaisQueVoltam = Animal::where('fazenda_id', $fazendaId)
-                        ->whereIn('id', $idsQueSaem)
-                        ->where('status', 'vendido')
-                        ->lockForUpdate()
-                        ->get();
+                    // Agora pela `Travas::animais` (só pela chave, em ordem de id); a fazenda e o `status` se conferem em PHP.
+                    $animaisQueVoltam = Animal::hydrate(
+                        app(Travas::class)->animais(array_map('intval', $idsQueSaem))
+                            ->filter(fn ($a) => (int) $a->fazenda_id === $fazendaId && $a->status === 'vendido')->map(fn ($a) => (array) $a)->values()->all()
+                    );
 
                     // DAp13: o devolvido volta ao último piquete. Os piquetes deles são travados em
                     // ordem de id e o arquivado_em é conferido sob a trava, antes de mudar qualquer
@@ -355,6 +394,10 @@ class VendaService
                     foreach ($animaisQueVoltam as $animal) {
                         $animal->update(['status' => 'ativo', 'data_saida' => null]);
                     }
+
+                    // LC20: o animal que volta reabre as etapas que a venda fechou, só as dele. A correção só tira animais da
+                    // venda (nunca põe um novo), então não há o que fechar nela: o `fecharProtocolos` é só do registrar.
+                    SaidaDoRebanho::reabrirProtocolos('venda', $raizId, $animaisQueVoltam->pluck('id')->map(fn ($id) => (int) $id)->all());
                 }
 
                 [$deducaoFiscal, $ehPremissa, $taxaAplicada] = $this->calcularDeducaoFiscal($fazendaId, $novoValorBruto);
@@ -438,31 +481,270 @@ class VendaService
                 }
                 // UNIQUE em venda_original_id: outra correção da mesma versão
                 // entrou primeiro (V2).
-                $this->garantirVersaoAtual($versao);
+                $this->garantirVersaoAtual($versao, $horario, 'corrigir');
             }
             throw $e;
         }
     }
 
     /**
-     * DA30 (1d, 01/12/2026) — a venda que nasceu de pagamento com animal não se
-     * corrige: a troca é definitiva como qualquer liquidação. Corrigir só a
-     * venda desligaria o valor dela do valor da troca e da diferença já
-     * criada, e a Carteira lançaria como recebido o que não entrou. A regra é
-     * a da DA19 (a mesma do DetalheNegocioService): a chave da RAIZ da cadeia
-     * é forma-pagamento-<id>:especie E a parcela <id> é da mesma fazenda, foi
-     * paga em espécie e o animal dela está na venda. A venda direta enviada
-     * à mão com essa chave (parcela paga em dinheiro) continua corrigível.
-     * Mudar uma regra é mudar a outra.
+     * Anular a venda (DE10, DP2, LC16, LC19, LC20, LC21). A venda que não aconteceu: cria a versão nova com zero animais e R$ 0,00
+     * (`vendas.anulacao`), na data da venda, pelo mesmo caminho da correção (INV-026, V1). Nada gravado muda.
+     *
+     * Efeitos, numa transação: os animais voltam a `ativo` e ao último piquete (DAp13); as parcelas pendentes de TODAS as versões
+     * da cadeia ficam canceladas (`cancelada_em`); as etapas de protocolo que a venda fechou reabrem (`reabrirProtocolos('venda',
+     * $raizId)`, DE7/LC20); a anulação ganha o `LancamentoFiscal` de zero e não tem obrigação nem parcela (a guarda DA9 não deixa
+     * forma de R$ 0); o evento `venda_anulada` leva a Carteira de volta pelo `LancamentoService::processarAnulacao` (só a diferença).
+     *
+     * Recusas, todas sem efeito: a venda do Marketplace (CV1) e a da troca (QL2); a anulação (terminal, LC19) e a versão antiga;
+     * a parcela de qualquer versão recebida em dia diferente do dia da venda (a paga na data volta pela diferença); o piquete
+     * arquivado (LC16).
+     *
+     * Ordem das travas (DA13: nenhuma trava nova depois do primeiro `registrarEvento`): a versão; a venda de mesma chave (C6, o
+     * reenvio simultâneo); as obrigações da cadeia em ordem de id; as parcelas dessas obrigações em ordem de id (a ordem de
+     * `liquidar` e `editar`: obrigação, depois parcela); os animais em ordem de id; os piquetes deles em ordem de id; a trava
+     * compartilhada da fazenda vem por último, no `registrarEvento`. O estado (paga, cancelada, status, arquivado) se confere sob a trava.
+     *
+     * @return array{reenvio_detectado: bool, venda: Venda, venda_original_id?: int}
      */
-    private function recusarCorrecaoDeVendaDeTroca(Venda $versao): void
+    public function anular(int $usuarioId, int $vendaId, string $chaveIdempotencia): array
     {
-        $raiz = $versao;
-        while ($raiz->venda_original_id !== null) {
-            $raiz = Venda::findOrFail($raiz->venda_original_id);
+        if (trim($chaveIdempotencia) === '') {
+            throw new DomainException('chave_idempotencia não pode ser vazia.');
         }
 
-        if (! preg_match('/^forma-pagamento-(\d+):especie$/', (string) $raiz->chave_idempotencia, $achado)) {
+        // DA12, INV-029: a venda que não existe e a de outra fazenda recebem a mesma recusa igual do Acesso.
+        $versao = Venda::find($vendaId);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $versao?->fazenda_id);
+        $fazendaId = (int) $versao->fazenda_id;
+
+        // C6: o reenvio vem antes de qualquer recusa (a versão já foi substituída justamente por este pedido).
+        if ($existente = $this->anulacaoDaChave($fazendaId, $chaveIdempotencia)) {
+            return ['reenvio_detectado' => true, 'venda' => $existente, 'venda_original_id' => $existente->venda_original_id];
+        }
+
+        $horario = HojeDaFazenda::de($fazendaId);
+
+        $this->recusarVendaDoMarketplace($versao);
+        $this->recusarVendaDeTroca($versao, anular: true);
+        $this->garantirVersaoAtual($versao, $horario, 'anular');
+
+        try {
+            return DB::transaction(function () use ($usuarioId, $versao, $fazendaId, $chaveIdempotencia, $horario) {
+                // 1. A versão, e o reenvio simultâneo (C6) antes das recusas.
+                Venda::whereKey($versao->id)->lockForUpdate()->first();
+                if ($concorrente = Venda::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->lockForUpdate()->first()) {
+                    return ['reenvio_detectado' => true, 'venda' => $concorrente, 'venda_original_id' => $concorrente->venda_original_id];
+                }
+                $this->garantirVersaoAtual($versao, $horario, 'anular');
+
+                // 2. A cadeia inteira: as obrigações e as parcelas, em ordem de id.
+                $raiz = $this->raizDaCadeia($versao);
+                $versoesIds = $this->idsDaCadeia($versao);
+                $obrigacoes = ObrigacaoFinanceira::whereIn('venda_id', $versoesIds)->orderBy('id')->lockForUpdate()->get();
+                $parcelas = FormaPagamento::whereIn('obrigacao_financeira_id', $obrigacoes->pluck('id')->all())->orderBy('id')->lockForUpdate()->get();
+
+                $diaDaVenda = $versao->data_venda->toDateString();
+                $this->recusarSeRecebidaNoutroDia($obrigacoes, $parcelas, $versoesIds, $diaDaVenda);
+
+                // 3. Os animais e os piquetes (DAp13), conferidos sob a trava antes de mudar qualquer linha.
+                $idsDosAnimais = array_map('intval', $versao->animal_ids);
+                $linhas = app(Travas::class)->animais($idsDosAnimais);
+                foreach ($linhas as $linha) {
+                    if ((int) $linha->fazenda_id !== $fazendaId || $linha->status !== 'vendido') {
+                        throw new DomainException("Um ou mais animais da venda #{$versao->id} já não estão vendidos: nenhum efeito foi aplicado.");
+                    }
+                }
+                if ($linhas->count() !== count($idsDosAnimais)) {
+                    throw new DomainException("Um ou mais animais da venda #{$versao->id} não foram achados: nenhum efeito foi aplicado.");
+                }
+                $piquetes = app(Travas::class)->piquetes($linhas->pluck('piquete_id')->filter()->all());
+                foreach ($linhas as $linha) {
+                    $piquete = $piquetes->get($linha->piquete_id);
+                    if ($piquete !== null && $piquete->arquivado_em !== null) {
+                        $nome = PiqueteNaFrase::de($piquete->nome);
+                        throw new DomainException(RotuloDoAnimal::de($linha->sexo, $linha->categoria, (int) $linha->id, true)." volta para o {$nome}, que está arquivado: reative o {$nome} antes de anular a venda.");
+                    }
+                }
+
+                // 4. Os efeitos.
+                foreach (Animal::whereIn('id', $idsDosAnimais)->orderBy('id')->get() as $animal) {
+                    $animal->update(['status' => 'ativo', 'data_saida' => null]);
+                }
+                foreach ($parcelas as $parcela) {
+                    if ($parcela->pago_em === null && $parcela->cancelada_em === null) {
+                        $parcela->update(['cancelada_em' => now()]);
+                    }
+                }
+                SaidaDoRebanho::reabrirProtocolos('venda', (int) $raiz->id);
+
+                [, $ehPremissa, $taxaAplicada] = $this->calcularDeducaoFiscal($fazendaId, 0.0);
+                $anulacao = Venda::create([
+                    'fazenda_id' => $fazendaId,
+                    'venda_original_id' => $versao->id,
+                    'chave_idempotencia' => $chaveIdempotencia,
+                    'animal_ids' => [],
+                    'data_venda' => $versao->data_venda,
+                    'valor_bruto' => 0,
+                    'cpv' => 0,
+                    'deducao_fiscal' => 0,
+                    'fiscal_e_premissa' => $ehPremissa,
+                    'receita_liquida' => 0,
+                    'anulacao' => true,
+                ]);
+
+                // O fato fiscal da anulação é seu próprio fato (INV-026, INV-061): imposto zero, que fecha o da versão atual.
+                LancamentoFiscal::create([
+                    'venda_id' => $anulacao->id,
+                    'deducao_fiscal' => 0,
+                    'taxa_aplicada' => $taxaAplicada,
+                    'fiscal_e_premissa' => $ehPremissa,
+                    'data_lancamento' => $versao->data_venda,
+                ]);
+
+                // 5. O evento, por último (DA13): a Carteira lança só a diferença, na data da venda.
+                $this->registrarEvento('venda_anulada', $fazendaId, $chaveIdempotencia, [
+                    'tipo' => 'venda_anulada', 'venda_original_id' => $versao->id,
+                    'anulacao_id' => $anulacao->id, 'fazenda_id' => $fazendaId,
+                ], $usuarioId);
+
+                return ['reenvio_detectado' => false, 'venda' => $anulacao, 'venda_original_id' => $versao->id];
+            });
+        } catch (QueryException $e) {
+            if ($this->violacaoDeUnicidade($e)) {
+                if ($existente = $this->anulacaoDaChave($fazendaId, $chaveIdempotencia)) {
+                    return ['reenvio_detectado' => true, 'venda' => $existente, 'venda_original_id' => $existente->venda_original_id];
+                }
+                // UNIQUE em venda_original_id: outra correção ou anulação da mesma versão entrou primeiro (V2).
+                $this->garantirVersaoAtual($versao, $horario, 'anular');
+            }
+            throw $e;
+        }
+    }
+
+    /** O reenvio do anular: a venda de mesma chave tem de ser uma anulação, senão a chave é de outra operação. */
+    private function anulacaoDaChave(int $fazendaId, string $chave): ?Venda
+    {
+        $existente = Venda::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chave)->first();
+        if ($existente !== null && ! $existente->anulacao) {
+            throw new DomainException('A chave de reenvio já pertence a outra venda: nenhum efeito aplicado.');
+        }
+
+        return $existente;
+    }
+
+    /** A cadeia da venda, da raiz até a versão atual (ids em ordem). */
+    private function idsDaCadeia(Venda $versao): array
+    {
+        $ids = [(int) $this->raizDaCadeia($versao)->id];
+        while (($proxima = Venda::where('venda_original_id', end($ids))->value('id')) !== null) {
+            $ids[] = (int) $proxima;
+        }
+
+        return $ids;
+    }
+
+    /**
+     * As parcelas de cada versão da cadeia, na ordem da conta (por vencimento, depois id), com a posição (1, 2, ...) que a frase
+     * usa: a "Nª parcela" é a posição na conta, nunca o nome (LC4). Serve ao anular e ao corrigir.
+     *
+     * @param  Collection<int, ObrigacaoFinanceira>  $obrigacoes
+     * @param  Collection<int, FormaPagamento>  $parcelas
+     * @param  array<int, int>  $versoesIds  da raiz até a versão atual
+     * @return list<array{0: int, 1: FormaPagamento}>
+     */
+    private function parcelasNaOrdemDaConta($obrigacoes, $parcelas, array $versoesIds): array
+    {
+        $saida = [];
+        foreach ($versoesIds as $versaoId) {
+            $obrigacao = $obrigacoes->firstWhere('venda_id', $versaoId);
+            if ($obrigacao === null) {
+                continue;
+            }
+            $daConta = $parcelas->where('obrigacao_financeira_id', $obrigacao->id)
+                ->sortBy(fn (FormaPagamento $f) => [$f->vencimento?->format('Y-m-d') ?? '', $f->id])->values();
+            foreach ($daConta as $posicao => $parcela) {
+                $saida[] = [$posicao + 1, $parcela];
+            }
+        }
+
+        return $saida;
+    }
+
+    /**
+     * DE10: a parcela recebida em dia diferente do dia da venda, ou recebida com animal em qualquer dia, em qualquer versão da
+     * cadeia, segura o anular. A paga em dinheiro no dia da venda (a "à vista" criada com ela) não segura e volta pela diferença da Carteira. A "Nª parcela" é a posição na conta
+     * (por vencimento, depois id), nunca o nome (LC4).
+     *
+     * @param  Collection<int, ObrigacaoFinanceira>  $obrigacoes
+     * @param  Collection<int, FormaPagamento>  $parcelas
+     * @param  array<int, int>  $versoesIds  da raiz até a versão atual
+     */
+    private function recusarSeRecebidaNoutroDia($obrigacoes, $parcelas, array $versoesIds, string $diaDaVenda): void
+    {
+        foreach ($this->parcelasNaOrdemDaConta($obrigacoes, $parcelas, $versoesIds) as [$posicao, $parcela]) {
+            // A paga com animal (`especie`) segura em qualquer dia, inclusive o da venda: o animal recebido não volta com a venda.
+            if ($parcela->pago_em !== null && ($parcela->pago_em->toDateString() !== $diaDaVenda || $parcela->meio_liquidacao === 'especie')) {
+                $valor = number_format((float) ($parcela->valor_liquidado_reais ?? $parcela->valor), 2, ',', '.');
+                throw new DomainException("Não dá para anular: a {$posicao}ª parcela, de R$ {$valor}, foi recebida em ".$parcela->pago_em->format('d/m/Y').'. A volta de uma venda que aconteceu é uma devolução, que ainda não existe.');
+            }
+        }
+    }
+
+    /**
+     * E4-A1.09b (D1, QL3 A, 12/12/2026): a correção cria a versão nova "à vista, recebida no dia da venda" (V1), então só se corrige
+     * a venda recebida inteira, em dinheiro, no dia dela. A parcela não cancelada de qualquer versão da cadeia que está a receber,
+     * foi recebida noutro dia, foi recebida com animal ou é em arroba recusa a correção, sem efeito (nada foi gravado quando a recusa
+     * sai). A paga no dia da venda, em dinheiro, não segura. A "Nª parcela" é a posição na conta (LC4), como no `recusarSeRecebidaNoutroDia`.
+     *
+     * @param  Collection<int, ObrigacaoFinanceira>  $obrigacoes
+     * @param  Collection<int, FormaPagamento>  $parcelas
+     * @param  array<int, int>  $versoesIds  da raiz até a versão atual
+     */
+    private function recusarSeNaoRecebidaInteiraNoDia($obrigacoes, $parcelas, array $versoesIds, string $diaDaVenda): void
+    {
+        $regra = 'Só se corrige a venda recebida inteira no dia dela';
+        foreach ($this->parcelasNaOrdemDaConta($obrigacoes, $parcelas, $versoesIds) as [$posicao, $parcela]) {
+            if ($parcela->cancelada_em !== null) {
+                continue;
+            }
+            if ($parcela->unidade === 'arroba') {
+                $arrobas = rtrim(rtrim(number_format((float) $parcela->valor, 2, ',', '.'), '0'), ',');
+                throw new DomainException("Não dá para corrigir: a {$posicao}ª parcela, de {$arrobas} arrobas, é em arroba. {$regra}, em dinheiro: para mudar esta, anule a venda e lance de novo.");
+            }
+            $valor = number_format((float) ($parcela->valor_liquidado_reais ?? $parcela->valor), 2, ',', '.');
+            if ($parcela->pago_em === null) {
+                throw new DomainException("Não dá para corrigir: a {$posicao}ª parcela, de R$ {$valor}, ainda não foi recebida. {$regra}: para mudar esta, anule a venda e lance de novo.");
+            }
+            if ($parcela->pago_em->toDateString() !== $diaDaVenda) {
+                throw new DomainException("Não dá para corrigir: a {$posicao}ª parcela, de R$ {$valor}, foi recebida em ".$parcela->pago_em->format('d/m/Y').". {$regra}: desfaça esse recebimento, anule a venda e lance de novo.");
+            }
+            if ($parcela->meio_liquidacao === 'especie') {
+                throw new DomainException("Não dá para corrigir: a {$posicao}ª parcela, de R$ {$valor}, foi recebida com um animal. {$regra}, em dinheiro: desfaça esse recebimento, anule a venda e lance de novo.");
+            }
+        }
+    }
+
+    /**
+     * DA30 (1d, 01/12/2026) — a venda que nasceu de pagamento com animal não se
+     * corrige nem se anula por aqui. Corrigir só a venda desligaria o valor dela
+     * do valor da troca e da diferença já criada, e a Carteira lançaria como
+     * recebido o que não entrou. A regra é a da DA19 (a mesma do
+     * DetalheNegocioService): a chave da RAIZ da cadeia é
+     * forma-pagamento-<id>:especie (ou `:pagamento-<n>:especie`) E a parcela <id>
+     * é da mesma fazenda, foi paga em espécie e o animal dela está na venda. A
+     * venda direta enviada à mão com essa chave (parcela paga em dinheiro)
+     * continua corrigível. Mudar uma regra é mudar a outra. A mesma detecção do
+     * `DesfazerPagamentoService`, que desfaz a troca pelo pagamento (DF3).
+     *
+     * QL2 (12/12/2026): o anular nasce com a frase nova (opção A); o corrigir
+     * mantém a de hoje até o produtor responder.
+     */
+    private function recusarVendaDeTroca(Venda $versao, bool $anular): void
+    {
+        $raiz = $this->raizDaCadeia($versao);
+
+        if (! preg_match('/^forma-pagamento-(\d+)(?::pagamento-\d+)?:especie$/', (string) $raiz->chave_idempotencia, $achado)) {
             return;
         }
 
@@ -475,16 +757,64 @@ class VendaService
             return;
         }
 
-        throw new DomainException("A venda #{$versao->id} é o animal entregue em pagamento de '{$parcela->nome}' e não se corrige: a troca é definitiva, como qualquer liquidação.");
+        throw new DomainException($anular
+            ? "A venda #{$versao->id} é o animal entregue em pagamento de '{$parcela->nome}' e não se corrige nem se anula: para voltar atrás, desfaça o pagamento de '{$parcela->nome}'."
+            : "A venda #{$versao->id} é o animal entregue em pagamento de '{$parcela->nome}' e não se corrige: a troca é definitiva, como qualquer liquidação.");
     }
 
-    // V2 (28/10/2026) — só a versão atual de uma venda pode ser corrigida;
-    // corrigir de novo é sempre sobre a correção mais recente.
-    private function garantirVersaoAtual(Venda $versao): void
+    /** CV1 (DE10) — a venda do Marketplace (a raiz da cadeia tem negociação) não se corrige nem se anula por aqui. */
+    private function recusarVendaDoMarketplace(Venda $versao): void
     {
+        if (DB::table('negociacoes')->where('venda_id', $this->raizDaCadeia($versao)->id)->exists()) {
+            throw new DomainException('Feita no Marketplace: não se corrige nem se anula por aqui.');
+        }
+    }
+
+    private function raizDaCadeia(Venda $versao): Venda
+    {
+        $raiz = $versao;
+        while ($raiz->venda_original_id !== null) {
+            $raiz = Venda::findOrFail($raiz->venda_original_id);
+        }
+
+        return $raiz;
+    }
+
+    /**
+     * LC19 — a anulação é terminal: anular ou corrigir a anulação, ou uma versão cuja substituta (em qualquer ponto da cadeia
+     * para baixo) é a anulação, recusa com a data da anulação.
+     */
+    private function recusarSeAnulada(Venda $versao, HojeDaFazenda $horario): void
+    {
+        $atual = $versao;
+        while (true) {
+            if ($atual->anulacao) {
+                throw new DomainException('Esta venda já foi anulada em '.Carbon::createFromFormat('!Y-m-d', $horario->diaDe($atual->created_at))->format('d/m/Y').'.');
+            }
+            // A venda da troca desfeita pelo desfazer do pagamento (DF3) não se anula nem se corrige: ela já não
+            // vale. Sem isto, o pedido caía na recusa genérica dos animais que já não estão vendidos.
+            $desfeita = Desfazer::where('fazenda_id', $atual->fazenda_id)->where('tipo', 'venda')->where('registro_id', $atual->id)->first();
+            if ($desfeita !== null) {
+                throw new DomainException('Esta venda já foi desfeita em '.Carbon::createFromFormat('!Y-m-d', $horario->diaDe($desfeita->created_at))->format('d/m/Y').'.');
+            }
+            $seguinte = Venda::where('venda_original_id', $atual->id)->first();
+            if ($seguinte === null) {
+                return;
+            }
+            $atual = $seguinte;
+        }
+    }
+
+    // V2 (28/10/2026) — só a versão atual de uma venda pode ser corrigida (ou anulada);
+    // corrigir de novo é sempre sobre a correção mais recente. A anulação é terminal (LC19).
+    private function garantirVersaoAtual(Venda $versao, HojeDaFazenda $horario, string $verbo = 'corrigir'): void
+    {
+        $this->recusarSeAnulada($versao, $horario);
+
         $substituta = Venda::where('venda_original_id', $versao->id)->first();
         if ($substituta) {
-            throw new DomainException("Esta venda acabou de ser corrigida (pela venda #{$substituta->id}). Abra a venda de novo para corrigir a versão atual.");
+            $acao = $verbo === 'anular' ? 'anular' : 'corrigir';
+            throw new DomainException("Esta venda acabou de ser corrigida (pela venda #{$substituta->id}). Abra a venda de novo para {$acao} a versão atual.");
         }
     }
 
@@ -533,10 +863,7 @@ class VendaService
             'valor_liquidado_reais' => $valorTotal,
         ]);
 
-        $this->registrarEvento('forma_pagamento_liquidada', $obrigacao->fazenda_id, "forma-pagamento-{$forma->id}", [
-            'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $forma->id,
-            'obrigacao_financeira_id' => $obrigacao->id, 'fazenda_id' => $obrigacao->fazenda_id,
-        ], $usuarioId);
+        $this->registrarEvento('forma_pagamento_liquidada', $obrigacao->fazenda_id, "forma-pagamento-{$forma->id}", FormaPagamento::payloadDaLiquidacao($forma), $usuarioId);
 
         return $forma;
     }

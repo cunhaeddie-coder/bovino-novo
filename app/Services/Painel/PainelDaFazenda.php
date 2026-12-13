@@ -43,7 +43,7 @@ class PainelDaFazenda
         return $quantidade > 0 ? ['tipo' => 'dados_a_completar', 'quantidade' => $quantidade] : null;
     }
 
-    /** A mesma consulta da aba "Pendentes": formas de pagamento da fazenda com `pago_em` nulo. Vencida: vencimento antes de hoje. */
+    /** A mesma consulta da aba "Pendentes": formas de pagamento da fazenda sem pagamento e sem cancelamento (`FormaPagamento::scopePendentes`, LC8). Vencida: vencimento antes de hoje. */
     private function contasPendentes(int $fazendaId): ?array
     {
         $hoje = HojeDaFazenda::de($fazendaId)->data();
@@ -51,6 +51,7 @@ class PainelDaFazenda
             ->join('obrigacoes_financeiras', 'obrigacoes_financeiras.id', '=', 'formas_pagamento.obrigacao_financeira_id')
             ->where('obrigacoes_financeiras.fazenda_id', $fazendaId)
             ->whereNull('formas_pagamento.pago_em')
+            ->whereNull('formas_pagamento.cancelada_em')
             ->selectRaw('COUNT(*) as quantidade')
             ->selectRaw('COALESCE(SUM(CASE WHEN formas_pagamento.vencimento < ? THEN 1 ELSE 0 END), 0) as vencidas', [$hoje])
             ->first();

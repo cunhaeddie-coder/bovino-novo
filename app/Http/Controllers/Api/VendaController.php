@@ -29,6 +29,18 @@ class VendaController extends Controller
         // correção traz venda_original_id apontando pra versão que substituiu.
         $vendas = Venda::atuais()->where('fazenda_id', $dados['fazenda_id'])->orderByDesc('data_venda')->get();
 
+        // E4-A1.12 (DE10, LC18): a cadeia anulada aparece pela versão de antes da anulação (o que foi vendido), com
+        // `anulada: {em, por, anulacao_id}`. A anulação (zero animais, R$ 0,00, sem obrigação) é a versão atual, mas não é o que se lista.
+        $anulacoes = $vendas->where('anulacao', true);
+        $anuladas = $this->detalhes->anuladasDasVendas((int) $dados['fazenda_id'], $anulacoes);
+        $antes = Venda::whereIn('id', $anulacoes->pluck('venda_original_id'))->get()->keyBy('id');
+        $vendas = $vendas->map(fn (Venda $v) => $v->anulacao ? $antes[$v->venda_original_id] : $v)->values();
+        $vendas->each(fn (Venda $v) => $v->setAttribute('anulada', $anuladas[$v->id] ?? null));
+
+        // E4-A1.12 (DE9, DF3): a venda da troca desfeita pelo desfazer do pagamento traz `desfeita: {em, por}`.
+        $desfeitas = $this->detalhes->desfeitasDasVendas((int) $dados['fazenda_id'], $vendas->pluck('id')->all());
+        $vendas->each(fn (Venda $v) => $v->setAttribute('desfeita', $desfeitas[$v->id] ?? null));
+
         // DA2 — o custo gravado de cada animal da venda, pra prévia da tela
         // de correção: { "<animal_id>": "<custo>" }.
         $custos = DB::table('venda_animal')
@@ -87,6 +99,20 @@ class VendaController extends Controller
             $dados['data_venda'],
             $dados['chave_idempotencia']
         );
+
+        return response()->json([
+            'reenvio_detectado' => $resultado['reenvio_detectado'],
+            'venda' => $resultado['venda'],
+        ], $resultado['reenvio_detectado'] ? 200 : 201);
+    }
+
+    public function anular(Request $request, int $venda)
+    {
+        $dados = $request->validate([
+            'chave_idempotencia' => ['required', 'string'],
+        ]);
+
+        $resultado = $this->vendas->anular($request->user()->id, $venda, $dados['chave_idempotencia']);
 
         return response()->json([
             'reenvio_detectado' => $resultado['reenvio_detectado'],

@@ -40,7 +40,7 @@ class CicloIntegradoTest extends TestCase
         $fornecedor = Fornecedor::create(['nome' => 'Marília'])->id;
 
         // ── 1. Compra de múltiplos animais, preços diferentes ──
-        $resultadoCompra = $compras->registrar($jose, $fazenda, $fornecedor, [5000.00, 7500.00, 9000.00], '2026-01-10', 'compra-abc');
+        $resultadoCompra = $compras->registrar($jose, $fazenda, $fornecedor, [5000.00, 7500.00, 9000.00], '2025-12-10', 'compra-abc');
 
         $this->assertFalse($resultadoCompra['reenvio_detectado']);
         $this->assertCount(3, $resultadoCompra['animais']);

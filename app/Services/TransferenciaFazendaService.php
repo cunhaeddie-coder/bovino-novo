@@ -8,6 +8,8 @@ use App\Models\Papel;
 use App\Models\TransferenciaAnimal;
 use App\Models\TransferenciaFazenda;
 use App\Support\HojeDaFazenda;
+use App\Support\Rebanho\PresencaNoRebanho;
+use App\Support\Rebanho\SaidaDoRebanho;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -81,13 +83,16 @@ class TransferenciaFazendaService
 
         // O dia de saída é o da origem (DAr13, FU5), lido antes da transação.
         $horarioDaOrigem = HojeDaFazenda::de($fazendaOrigem);
+        // O dia de chegada é o do destino (DAr13, "cada lado usa o horário dele"): é a `data_entrada` dos animais novos (DE6).
+        $diaNoDestino = HojeDaFazenda::de($fazendaDestino)->data();
 
         try {
-            return DB::transaction(function () use ($fazendaOrigemId, $fazendaDestinoId, $animalIds, $chaveIdempotencia, $horarioDaOrigem) {
-                $animaisOrigem = Animal::whereIn('id', $animalIds)
-                    ->where('fazenda_id', $fazendaOrigemId)
-                    ->lockForUpdate()
-                    ->get();
+            return DB::transaction(function () use ($fazendaOrigemId, $fazendaDestinoId, $animalIds, $chaveIdempotencia, $horarioDaOrigem, $diaNoDestino) {
+                // DAp15, regra 1: os animais travados só pela chave, em ordem de id; a fazenda se confere em PHP.
+                $animaisOrigem = Animal::hydrate(
+                    app(Travas::class)->animais(array_map('intval', $animalIds))
+                        ->filter(fn ($a) => (int) $a->fazenda_id === $fazendaOrigemId)->map(fn ($a) => (array) $a)->values()->all()
+                );
 
                 $elegivel = $animaisOrigem->count() === count($animalIds)
                     && $animaisOrigem->every(fn (Animal $a) => $a->status === 'ativo' && $a->lote_id === null);
@@ -130,6 +135,9 @@ class TransferenciaFazendaService
                     }
                 }
 
+                // INV-072, do lado da saída: o dia da origem antes da chegada ou antes de um fato já lançado é recusado, sem efeito.
+                PresencaNoRebanho::conferirSaida($animaisOrigem->map(fn (Animal $a) => (object) $a->getAttributes()), $horarioDaOrigem->data());
+
                 $transferencia = TransferenciaFazenda::create([
                     'fazenda_origem_id' => $fazendaOrigemId,
                     'fazenda_destino_id' => $fazendaDestinoId,
@@ -153,6 +161,7 @@ class TransferenciaFazendaService
                         'raca' => $animalOrigem->raca,
                         'sexo' => $animalOrigem->sexo,
                         'tipo_origem' => $animalOrigem->tipo_origem,
+                        'data_entrada' => $diaNoDestino,
                     ]);
 
                     TransferenciaAnimal::create([
@@ -163,6 +172,9 @@ class TransferenciaFazendaService
 
                     $animaisDestino[] = $animalDestino;
                 }
+
+                // FD1 (DE7): as etapas abertas dos protocolos dos animais que saíram ficam "não feitas", pela transferência.
+                SaidaDoRebanho::fecharProtocolos($animaisOrigem->pluck('id')->map(fn ($id) => (int) $id)->all(), $horarioDaOrigem->data(), 'transferencia', $transferencia->id);
 
                 return [
                     'reenvio_detectado' => false,

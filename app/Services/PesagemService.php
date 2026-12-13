@@ -6,6 +6,7 @@ use App\Models\Animal;
 use App\Models\Papel;
 use App\Models\Pesagem;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\Rebanho\PresencaNoRebanho;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -14,7 +15,7 @@ use Illuminate\Support\Facades\DB;
  * O núcleo do Vertical 19 (Pesagem), nascido de VERTICAL-PESAGEM.md,
  * traduzindo SCHEMA-CONTRATO-PESAGEM.md pra código real. Mesma categoria de
  * Produção Leiteira (Vertical 14) — fato individual por Animal, INSERT
- * puro, sem lockForUpdate(). Reproduz o RESULTADO já demonstrado pelo
+ * puro; o animal é travado para a INV-072 (DE6). Reproduz o RESULTADO já demonstrado pelo
  * Bovino Atual em LAB-FA-013 (lote real, acesso igual de dono/vaqueiro via
  * INV-029, GMD correto) — nunca o mecanismo (Regra Zero).
  */
@@ -58,6 +59,9 @@ class PesagemService
 
         try {
             $pesagem = DB::transaction(function () use ($usuarioId, $fazendaId, $animalId, $peso, $dataPesagem, $chaveIdempotencia) {
+                // INV-072 (DE6): o animal travado e conferido pelo dia da pesagem. No lote, as travas já estão em mãos.
+                PresencaNoRebanho::conferir(app(Travas::class)->animais([$animalId]), PresencaNoRebanho::diaDoFato($dataPesagem));
+
                 $pesagem = Pesagem::create([
                     'fazenda_id' => $fazendaId,
                     'animal_id' => $animalId,
@@ -104,7 +108,11 @@ class PesagemService
             throw new DomainException('Um ou mais animais informados não pertencem a esta Fazenda.');
         }
 
-        return DB::transaction(function () use ($usuarioId, $fazendaId, $pesagens, $dataPesagem) {
+        return DB::transaction(function () use ($usuarioId, $fazendaId, $pesagens, $dataPesagem, $animalIds) {
+            // Todos os animais do lote travados de uma vez, em ordem de id: dois lotes não se cruzam (DAp15). A conferência
+            // da data é a de cada item (`registrar`), que devolve antes dela o item já gravado (o reenvio do lote).
+            app(Travas::class)->animais(array_map('intval', $animalIds));
+
             $resultados = [];
             foreach ($pesagens as $item) {
                 $resultados[] = $this->registrar(

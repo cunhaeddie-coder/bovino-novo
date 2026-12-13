@@ -29,6 +29,17 @@ trait RegistraEventoDominio
     // evento da transação nenhuma trava nova (ver `Travas`).
     private function registrarEvento(string $tipo, int $fazendaId, string $chaveIdempotenciaDoFato, array $payload, ?int $usuarioId): EventoDominio
     {
+        // A liquidação leva o próprio pagamento (número, dia e valor): a Carteira lê o pagamento do evento, não da
+        // parcela, que pode ter sido desfeita antes da varredura (E4-A1.08). Emissor novo usa
+        // `FormaPagamento::payloadDaLiquidacao`; sem ele, para aqui, antes de gravar.
+        if ($tipo === 'forma_pagamento_liquidada') {
+            foreach (['numero_pagamento', 'pago_em', 'valor_em_reais'] as $campo) {
+                if (! array_key_exists($campo, $payload) || $payload[$campo] === null) {
+                    throw new \LogicException("O evento forma_pagamento_liquidada precisa de {$campo} no payload: use FormaPagamento::payloadDaLiquidacao.");
+                }
+            }
+        }
+
         $viva = Fazenda::whereKey($fazendaId)->whereNull('apagada_em')->sharedLock()->exists();
         if (! $viva) {
             throw new FazendaNaoEncontrada;

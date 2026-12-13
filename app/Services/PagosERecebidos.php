@@ -27,7 +27,8 @@ class PagosERecebidos
             ->orderByDesc('id')
             ->get();
 
-        $itens = $formas->map(fn (FormaPagamento $forma) => $this->item($forma))->values();
+        $desfeitos = app(PagamentosDesfeitos::class)->das($fazendaId, $formas->pluck('id')->all());
+        $itens = $formas->map(fn (FormaPagamento $forma) => $this->item($forma, $desfeitos[$forma->id] ?? []))->values();
 
         $soma = fn (string $direcao) => number_format(round((float) $itens->where('direcao', $direcao)->sum(fn ($i) => (float) $i['valor']), 2), 2, '.', '');
 
@@ -39,7 +40,7 @@ class PagosERecebidos
     }
 
     /** @return array<string, mixed> */
-    private function item(FormaPagamento $forma): array
+    private function item(FormaPagamento $forma, array $pagamentosDesfeitos): array
     {
         $obrigacao = $forma->obrigacaoFinanceira;
 
@@ -51,6 +52,10 @@ class PagosERecebidos
             'meio' => $forma->meio_liquidacao === 'especie' ? 'animal' : 'dinheiro',
             'animal_id' => $forma->meio_liquidacao === 'especie' ? $forma->animal_id : null,
             'nome' => $forma->nome,
+            // E4-A1.12 (DE9): o número deste pagamento, quando foi cancelada e os pagamentos desfeitos antes dele.
+            'numero_pagamento' => (int) $forma->numero_pagamento,
+            'cancelada_em' => $forma->cancelada_em?->toJSON(),
+            'pagamentos_desfeitos' => $pagamentosDesfeitos,
             'origem' => app(OrigemDaConta::class)->de($obrigacao),
         ];
     }

@@ -10,6 +10,7 @@ use App\Models\ObrigacaoFinanceira;
 use App\Models\Venda;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
+use Carbon\CarbonImmutable;
 use DateTimeImmutable;
 use DomainException;
 use Illuminate\Support\Facades\DB;
@@ -54,6 +55,7 @@ class FormaPagamentoService
         ?float $valorAnimal = null,
         ?string $acertoDiferenca = null,
         ?string $vencimentoDiferenca = null,
+        ?string $pagoEm = null,
     ): array {
         $forma = FormaPagamento::with('obrigacaoFinanceira')->find($formaPagamentoId);
         app(Acesso::class)->garantirOperarRegistro($usuarioId, $forma?->obrigacaoFinanceira->fazenda_id);
@@ -62,6 +64,8 @@ class FormaPagamentoService
         if ($forma->pago_em !== null) {
             return $this->jaLiquidada($forma, $fazendaId);
         }
+        $horario = HojeDaFazenda::de($fazendaId);
+        $this->recusarSeCancelada($forma, $horario);
 
         $direcao = $forma->obrigacaoFinanceira->direcao;
         if (! in_array($meio, ['dinheiro', 'especie'], true)) {
@@ -89,9 +93,13 @@ class FormaPagamentoService
         // MySQL (defeito do Ataque CC de 07/09).
         $fornecedorGenerico = ($meio === 'especie' && $direcao === 'a_receber') ? Fornecedor::genericoDeAnimalRecebido() : null;
 
-        $horario = HojeDaFazenda::de($fazendaId);
+        // DE8, LC22: o dia do pagamento é o escolhido (só `Y-m-d`; o formato o controller confere) ou o de hoje da fazenda.
+        // Não pode ser depois de hoje; antes não há limite.
+        if ($pagoEm !== null && $pagoEm > $horario->data()) {
+            throw new DomainException('A data não pode ser depois de hoje.');
+        }
 
-        return DB::transaction(function () use ($forma, $usuarioId, $fazendaId, $horario, $direcao, $animalId, $cotacaoArroba, $meio, $fornecedorGenerico, $valorAnimal, $acertoDiferenca, $vencimentoDiferenca) {
+        return DB::transaction(function () use ($forma, $usuarioId, $fazendaId, $horario, $direcao, $animalId, $cotacaoArroba, $meio, $fornecedorGenerico, $valorAnimal, $acertoDiferenca, $vencimentoDiferenca, $pagoEm) {
             // DA28 — ordem das travas: obrigação, depois parcela (a de
             // editar()). A liquidação pode dividir a parcela e criar outra na
             // mesma conta, o que é uma edição da conta; com a ordem contrária
@@ -103,15 +111,22 @@ class FormaPagamentoService
             if ($forma->pago_em !== null) {
                 return $this->jaLiquidada($forma, $fazendaId);
             }
+            // DE9: a trava da parcela confere o estado: a cancelada não se paga (outro pedido pode tê-la cancelado).
+            $this->recusarSeCancelada($forma, $horario);
 
+            // O dia do pagamento (e o da venda ou da compra da troca, que nasce no mesmo dia); a hora de parede é a de agora (DAr11).
             $agora = $horario->agora();
-            $hoje = substr($agora, 0, 10);
+            $hoje = $pagoEm ?? substr($agora, 0, 10);
+            $agoraDoPagamento = $hoje.substr($agora, 10);
+            // O número do pagamento (DE9): quantas vezes a parcela foi paga, contando este.
+            $numero = (int) $forma->numero_pagamento + 1;
             $valorEmReais = $forma->unidade === 'arroba'
                 ? round((float) $forma->valor * $cotacaoArroba, 2)
                 : (float) $forma->valor;
 
             $dados = [
                 'pago_em' => $hoje,
+                'numero_pagamento' => $numero,
                 'meio_liquidacao' => $meio,
                 'valor_liquidado_reais' => $valorEmReais,
             ];
@@ -123,6 +138,8 @@ class FormaPagamentoService
                 'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $forma->id,
                 'obrigacao_financeira_id' => $forma->obrigacao_financeira_id, 'fazenda_id' => $fazendaId,
                 'meio' => $meio,
+                // LC12: o pagamento no evento: a Carteira lança este pagamento, nunca o estado de depois de um desfazer.
+                'numero_pagamento' => $numero, 'pago_em' => $hoje,
             ];
 
             if ($meio === 'especie') {
@@ -146,16 +163,17 @@ class FormaPagamentoService
                         'nome' => $nomeDaDiferenca, 'valor' => $diferenca, 'pago' => $acertadaAgora,
                         'vencimento' => $acertadaAgora ? $hoje : $vencimentoDiferenca,
                         'meio' => $acertadaAgora ? 'dinheiro' : null, 'diferenca_de_forma_pagamento_id' => $forma->id,
+                        'diferenca_do_pagamento' => $numero,
                     ];
                 }
 
                 if ($direcao === 'a_pagar') {
-                    $venda = $this->entregarAnimal($usuarioId, $forma, $fazendaId, $animalId, $v, $agora, $parcelasDoNegocio);
+                    $venda = $this->entregarAnimal($usuarioId, $forma, $numero, $fazendaId, $animalId, $v, $agoraDoPagamento, $parcelasDoNegocio);
                     $dados['animal_id'] = $animalId;
                     $payload['venda_id'] = $venda->id;
                     $direcaoDaDiferencaNoNegocio = 'a_receber';
                 } else {
-                    $compra = $this->receberAnimal($usuarioId, $forma, $fazendaId, $fornecedorGenerico, $v, $agora, $parcelasDoNegocio);
+                    $compra = $this->receberAnimal($usuarioId, $forma, $numero, $fazendaId, $fornecedorGenerico, $v, $agoraDoPagamento, $parcelasDoNegocio);
                     $dados['animal_id'] = $compra['animais'][0]->id;
                     $payload['compra_id'] = $compra['compra']->id;
                     $direcaoDaDiferencaNoNegocio = 'a_pagar';
@@ -178,19 +196,18 @@ class FormaPagamentoService
                         'nome' => $nomeDaDiferenca, 'unidade' => 'dinheiro', 'valor' => abs($diferenca),
                         'data' => $hoje, 'vencimento' => $acertadaAgora ? $hoje : $vencimentoDiferenca,
                         'pago_em' => $acertadaAgora ? $hoje : null,
+                        'numero_pagamento' => $acertadaAgora ? 1 : 0,
                         'meio_liquidacao' => $acertadaAgora ? 'dinheiro' : null,
                         'valor_liquidado_reais' => $acertadaAgora ? abs($diferenca) : null,
                         'diferenca_de_forma_pagamento_id' => $forma->id,
+                        'diferenca_do_pagamento' => $numero,
                     ]);
                     if ($acertadaAgora) {
-                        $this->registrarEvento('forma_pagamento_liquidada', $fazendaId, "forma-pagamento-{$resto->id}", [
-                            'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $resto->id,
-                            'obrigacao_financeira_id' => $resto->obrigacao_financeira_id, 'fazenda_id' => $fazendaId,
-                        ], $usuarioId);
+                        $this->registrarEvento('forma_pagamento_liquidada', $fazendaId, "forma-pagamento-{$resto->id}", FormaPagamento::payloadDaLiquidacao($resto), $usuarioId);
                     }
                     $direcaoDaDiferenca = $direcao;
                 } else {
-                    $resto = FormaPagamento::where('diferenca_de_forma_pagamento_id', $forma->id)->first();
+                    $resto = FormaPagamento::where('diferenca_de_forma_pagamento_id', $forma->id)->where('diferenca_do_pagamento', $numero)->first();
                     $direcaoDaDiferenca = $direcaoDaDiferencaNoNegocio;
                 }
 
@@ -206,13 +223,21 @@ class FormaPagamentoService
 
             $forma->update($dados);
 
-            // VERTICAL-FORMA-PAGAMENTO.md §4 — evento na mesma transação.
-            $this->registrarEvento('forma_pagamento_liquidada', $fazendaId, "forma-pagamento-{$forma->id}", $payload, $usuarioId);
+            // VERTICAL-FORMA-PAGAMENTO.md §4 — evento na mesma transação. DE9: a chave é a do pagamento número n.
+            $this->registrarEvento('forma_pagamento_liquidada', $fazendaId, FormaPagamento::chaveDoPagamento($forma->id, $numero), FormaPagamento::payloadDaLiquidacao($forma->fresh(), $payload), $usuarioId);
 
             $forma = $forma->fresh();
 
             return ['ja_liquidada' => false, 'forma_pagamento' => $forma, 'troca' => $this->montarTroca($forma, $fazendaId)];
         });
+    }
+
+    /** DE9: a parcela cancelada (compra desfeita, venda anulada, diferença da troca desfeita) não se paga. */
+    private function recusarSeCancelada(FormaPagamento $forma, HojeDaFazenda $horario): void
+    {
+        if ($forma->cancelada_em !== null) {
+            throw new DomainException('Esta parcela foi cancelada em '.CarbonImmutable::createFromFormat('!Y-m-d', $horario->diaDe($forma->cancelada_em))->format('d/m/Y').' e não se paga.');
+        }
     }
 
     /** DA25 — campos de troca que não dependem do valor da parcela. */
@@ -287,9 +312,10 @@ class FormaPagamentoService
             return null;
         }
 
-        $venda = Venda::where('fazenda_id', $fazendaId)->where('chave_idempotencia', "forma-pagamento-{$forma->id}:especie")->first();
-        $compra = Compra::where('fazenda_id', $fazendaId)->where('chave_idempotencia', "forma-pagamento-{$forma->id}:recebimento")->first();
-        $diferenca = FormaPagamento::with('obrigacaoFinanceira')->where('diferenca_de_forma_pagamento_id', $forma->id)->first();
+        $numero = (int) $forma->numero_pagamento;
+        $venda = Venda::where('fazenda_id', $fazendaId)->where('chave_idempotencia', FormaPagamento::chaveDoPagamento($forma->id, $numero, ':especie'))->first();
+        $compra = Compra::where('fazenda_id', $fazendaId)->where('chave_idempotencia', FormaPagamento::chaveDoPagamento($forma->id, $numero, ':recebimento'))->first();
+        $diferenca = FormaPagamento::with('obrigacaoFinanceira')->where('diferenca_de_forma_pagamento_id', $forma->id)->where('diferenca_do_pagamento', $numero)->first();
 
         return [
             'valor_animal' => number_format((float) $forma->valor_troca, 2, '.', ''),
@@ -314,7 +340,7 @@ class FormaPagamentoService
      * transação da liquidação, depois da trava da parcela; o VendaService
      * trava o animal e o lote.
      */
-    private function entregarAnimal(int $usuarioId, FormaPagamento $forma, int $fazendaId, int $animalId, float $valorDaTroca, string $data, array $parcelas): Venda
+    private function entregarAnimal(int $usuarioId, FormaPagamento $forma, int $numero, int $fazendaId, int $animalId, float $valorDaTroca, string $data, array $parcelas): Venda
     {
         $resultado = app(VendaService::class)->registrar(
             $usuarioId,
@@ -322,7 +348,7 @@ class FormaPagamentoService
             [$animalId],
             $valorDaTroca,
             $data,
-            "forma-pagamento-{$forma->id}:especie",
+            FormaPagamento::chaveDoPagamento($forma->id, $numero, ':especie'),
             $parcelas
         );
 
@@ -339,7 +365,7 @@ class FormaPagamentoService
      * animal nasce sem lote, com custo = valor da troca; a compra já nasce
      * com as parcelas da DA24.
      */
-    private function receberAnimal(int $usuarioId, FormaPagamento $forma, int $fazendaId, Fornecedor $fornecedor, float $valorDaTroca, string $data, array $parcelas): array
+    private function receberAnimal(int $usuarioId, FormaPagamento $forma, int $numero, int $fazendaId, Fornecedor $fornecedor, float $valorDaTroca, string $data, array $parcelas): array
     {
         $resultado = app(CompraService::class)->registrar(
             $usuarioId,
@@ -347,7 +373,7 @@ class FormaPagamentoService
             $fornecedor->id,
             [$valorDaTroca],
             $data,
-            "forma-pagamento-{$forma->id}:recebimento",
+            FormaPagamento::chaveDoPagamento($forma->id, $numero, ':recebimento'),
             $parcelas
         );
 

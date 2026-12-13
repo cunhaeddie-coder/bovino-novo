@@ -11,6 +11,7 @@ use App\Models\Papel;
 use App\Services\Concerns\ConfereFornecedorDaGravacao;
 use App\Services\Concerns\DeclaraParcelas;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\Rebanho\PresencaNoRebanho;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -149,6 +150,7 @@ class CompraService
                         'categoria' => $item['categoria'],
                         'raca' => $item['raca'],
                         'mae_id' => $item['mae_indice'] === null ? null : $animaisCriados[$item['mae_indice']]->id,
+                        'data_entrada' => PresencaNoRebanho::diaDoFato($dataCompra),
                     ];
                     if ($item['sexo'] !== null) {
                         $atributos['sexo'] = $item['sexo'];
@@ -286,10 +288,7 @@ class CompraService
             'valor_liquidado_reais' => $valorTotal,
         ]);
 
-        $this->registrarEvento('forma_pagamento_liquidada', $obrigacao->fazenda_id, "forma-pagamento-{$forma->id}", [
-            'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $forma->id,
-            'obrigacao_financeira_id' => $obrigacao->id, 'fazenda_id' => $obrigacao->fazenda_id,
-        ], $usuarioId);
+        $this->registrarEvento('forma_pagamento_liquidada', $obrigacao->fazenda_id, "forma-pagamento-{$forma->id}", FormaPagamento::payloadDaLiquidacao($forma), $usuarioId);
 
         return $forma;
     }

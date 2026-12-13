@@ -6,6 +6,7 @@ use App\Models\Animal;
 use App\Models\Nascimento;
 use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\Rebanho\PresencaNoRebanho;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -55,8 +56,8 @@ class NascimentoService
         }
 
         // Mãe, quando informada, precisa ser um Animal real da mesma
-        // Fazenda — nenhuma validação de status (a mãe pode já não estar
-        // ativa, o vínculo é histórico, não uma condição de negócio).
+        // Fazenda. O status não é conferido aqui: a mãe pode já não estar ativa (o vínculo é
+        // histórico), e a data do parto é conferida contra a presença dela, sob a trava (INV-072, DE6).
         $maeIds = array_filter(array_column($filhotes, 'mae_id'));
         if (! empty($maeIds)) {
             $maesEncontradas = Animal::where('fazenda_id', $fazendaId)->whereIn('id', $maeIds)->count();
@@ -66,7 +67,11 @@ class NascimentoService
         }
 
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $filhotes, $dataNascimento, $chaveIdempotencia) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $filhotes, $dataNascimento, $chaveIdempotencia, $maeIds) {
+                // INV-072 (DE6): as mães travadas (ordem de id) e conferidas pelo dia do nascimento, antes de criar os filhotes.
+                $dia = PresencaNoRebanho::diaDoFato($dataNascimento);
+                PresencaNoRebanho::conferir(app(Travas::class)->animais(array_map('intval', array_values($maeIds))), $dia);
+
                 $animalIds = [];
                 foreach ($filhotes as $filhote) {
                     $animal = Animal::create([
@@ -77,6 +82,7 @@ class NascimentoService
                         'tipo_origem' => 'nascido_na_fazenda',
                         'mae_id' => $filhote['mae_id'] ?? null,
                         'peso_nascimento' => $filhote['peso_nascimento'] ?? null,
+                        'data_entrada' => $dia,
                     ]);
                     $animalIds[] = $animal->id;
                 }

@@ -7,6 +7,7 @@ use App\Models\FormaPagamento;
 use App\Models\Fornecedor;
 use App\Models\ObrigacaoFinanceira;
 use App\Services\CompraInsumoService;
+use App\Services\CompraService;
 use App\Services\VendaService;
 use Illuminate\Support\Facades\DB;
 use Tests\Feature\Acesso\Cenario;
@@ -57,6 +58,17 @@ return [
         },
         'din_fornecedor_excluir' => fn (Cenario $c): int => Fornecedor::create(['nome' => 'Fornecedor para excluir', 'fazenda_dona_id' => $c->fazendaDaDona])->id,
         'din_forma_liquidar' => fn (Cenario $c): int => $formaAberta($c, 640.00, 640.00, 'Parcela para liquidar'),
+        // Uma parcela já paga em dinheiro, para o desfazer do pagamento (a conta de uma compra da dona).
+        'din_forma_desfazer' => function (Cenario $c): int {
+            $obrigacao = ObrigacaoFinanceira::create([
+                'fazenda_id' => $c->fazendaDaDona, 'compra_id' => $c->registro('compra'), 'direcao' => 'a_pagar', 'valor' => 735.60,
+            ]);
+
+            return FormaPagamento::create([
+                'obrigacao_financeira_id' => $obrigacao->id, 'nome' => 'Parcela para desfazer', 'unidade' => 'dinheiro', 'valor' => 735.60,
+                'data' => '2026-10-01', 'vencimento' => '2026-11-01', 'pago_em' => '2026-10-02', 'meio_liquidacao' => 'dinheiro', 'valor_liquidado_reais' => 735.60,
+            ])->id;
+        },
         'din_forma_editar' => fn (Cenario $c): int => $formaAberta($c, 910.00, 310.35, 'Parcela para editar'),
         'din_compra_insumo' => function (Cenario $c): int {
             app(CompraInsumoService::class)->registrar($c->donaId, $c->fazendaDaDona, $c->registro('fornecedor'), [
@@ -69,6 +81,14 @@ return [
             $c->donaId, $c->fazendaDaDona, [$animalLivre($c, 1300.00), $animalLivre($c, 1380.00)], 4480.00, '2026-09-22 09:00:00', 'elenco-venda-corrigir',
         )['venda']->id,
         'din_animal_venda' => fn (Cenario $c): int => $animalLivre($c, 1450.00),
+        'din_venda_anular' => fn (Cenario $c): int => app(VendaService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, [$animalLivre($c, 1210.00), $animalLivre($c, 1470.00)], 4150.00, '2026-09-23 09:00:00', 'elenco-venda-anular',
+        )['venda']->id,
+        'din_compra_desfazer' => function (Cenario $c): int {
+            app(CompraService::class)->registrar($c->donaId, $c->fazendaDaDona, $c->registro('fornecedor'), [3120.00, 2870.50], '2026-09-14 10:00:00', 'elenco-compra-desfazer');
+
+            return (int) Compra::where('fazenda_id', $c->fazendaDaDona)->where('chave_idempotencia', 'elenco-compra-desfazer')->value('id');
+        },
     ],
     'a_preencher' => [],
     'linhas' => [
@@ -95,6 +115,9 @@ return [
         ]),
         $linha('POST', 'api/compras-insumo/{compra}/desfazer', 'din_compra_insumo', fn (Cenario $c): array => [
             'chave_idempotencia' => $c->chave('desfazer-compra-insumo'),
+        ]),
+        $linha('POST', 'api/compras/{compra}/desfazer', 'din_compra_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-compra'),
         ]),
         $linha('POST', 'api/formas-pagamento/{formaPagamento}/liquidar', 'din_forma_liquidar', fn (Cenario $c): array => [], ids: [
             // Pagar a parcela com um animal: o animal vai no corpo.
@@ -129,6 +152,12 @@ return [
             'novo_valor_bruto' => 2915.50,
             'chave_idempotencia' => $c->chave('corrigir'),
         ], ids: ['novos_animal_ids.0' => 'din_animal_venda']),
+        $linha('POST', 'api/vendas/{venda}/anular', 'din_venda_anular', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('anular'),
+        ]),
+        $linha('POST', 'api/formas-pagamento/{forma}/desfazer-pagamento', 'din_forma_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-pagamento'),
+        ]),
         $linha('PUT', 'api/formas-pagamento/{formaPagamento}', 'din_forma_editar', fn (Cenario $c): array => [
             'nome' => 'Parcela editada pela rota', 'valor' => 420.15, 'vencimento' => '2026-12-15',
         ]),

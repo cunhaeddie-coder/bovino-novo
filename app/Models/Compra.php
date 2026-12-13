@@ -59,6 +59,12 @@ class Compra extends Model
         return $this->hasOne(ObrigacaoFinanceira::class);
     }
 
+    // E4-A1.12 (DE11): a linha do desfazer desta compra, se ela foi desfeita.
+    public function desfeita(): HasOne
+    {
+        return $this->hasOne(Desfazer::class, 'registro_id')->where('tipo', 'compra');
+    }
+
     public function newEloquentBuilder($query): Builder
     {
         return new CompraBuilder($query);

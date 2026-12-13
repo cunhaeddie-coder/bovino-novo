@@ -1,0 +1,287 @@
+<?php
+
+namespace App\Support\Rebanho;
+
+use App\Support\HojeDaFazenda;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * O fato que segura um desfazer (DE5, LC4, LC6), num lugar só: o primeiro fato de um conjunto de
+ * animais a partir de um dia, com o animal, o tipo, a data e o id, para a frase e o atalho da tela.
+ *
+ * "A partir de um dia" é `>=` (LC4): o fato no mesmo dia da compra segura, porque todo fato num
+ * animal é um registro feito de propósito. O "primeiro" é o de menor data, depois a ordem fixa
+ * dos tipos (`TIPOS`), depois o menor id. Cada tipo é o nome do modelo.
+ *
+ * Seguram (pacote 1): saúde (a desfeita não), pesagem, cio, prenhez, protocolo (pelo `data_inicio`),
+ * leite, mudança de categoria e de finalidade, venda (a versão atual, não a desfeita), separação
+ * aberta, GTA emitida ou concluída, morte, transferência e o animal entregue em pagamento.
+ * NÃO seguram: o lote e o piquete (DF1), e o nome, a identificação e a correção de cadastro.
+ * Os fatos dos pacotes seguintes (a mãe do nascimento, a desmama, o sumiço, a troca) entram aqui
+ * com o pacote deles.
+ *
+ * Só lê. Roda sob a trava dos animais (DE6): quem chama já os travou. O `fato` devolvido é o da
+ * LC6: `{tipo, id, animal_id, data}` (`data` em AAAA-MM-DD; `animal_id` nulo no que não é de um animal).
+ */
+final class FatoQueSegura
+{
+    /** A ordem fixa dos tipos, para o empate de data (LC6). @var list<string> */
+    public const TIPOS = [
+        'evento_saude', 'pesagem', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'etapa_protocolo', 'producao_leiteira',
+        'nascimento', 'movimento_pastagem', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'venda', 'separacao_venda', 'gta', 'morte',
+        'transferencia', 'forma_pagamento',
+    ];
+
+    /**
+     * Os tipos que valem para o dia da SAÍDA (E4-A1.10b): os sete lugares da INV-072, a etapa feita do protocolo, a mãe do
+     * nascimento e o movimento de pastagem. Os negócios (venda, separação, GTA, parcela) e a mudança de categoria e de
+     * finalidade ficam de fora. `etapa_protocolo`, `nascimento` e `movimento_pastagem` só entram quando o chamador pede.
+     *
+     * @var list<string>
+     */
+    public const DA_SAIDA = [
+        'evento_saude', 'pesagem', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'etapa_protocolo',
+        'producao_leiteira', 'nascimento', 'movimento_pastagem',
+    ];
+
+    /** Os tipos de sempre (o desfazer): os três novos só vêm pelo filtro. */
+    private const SO_PELO_FILTRO = ['etapa_protocolo', 'nascimento', 'movimento_pastagem'];
+
+    /** @var array<int, HojeDaFazenda> */
+    private array $horarios = [];
+
+    /**
+     * @param  array<int, int>  $animalIds
+     * @param  list<array{tipo: string, id: int, animal_id: ?int, data: string}>  $tambem  fatos que o chamador já achou (a parcela
+     *                                                                                     paga noutro dia, por exemplo) e que disputam o "primeiro"
+     * @param  list<string>|null  $tipos  só estes tipos (o filtro da saída, `DA_SAIDA`); nulo = os tipos de sempre
+     * @return array{tipo: string, id: int, animal_id: ?int, data: string}|null
+     */
+    public static function primeiro(array $animalIds, string $desdeODia, array $tambem = [], ?array $tipos = null): ?array
+    {
+        return (new self)->achar(array_values(array_unique(array_map('intval', $animalIds))), $desdeODia, $tambem, $tipos);
+    }
+
+    /**
+     * A primeira parcela das obrigações que segura o desfazer da compra (LC4): a paga em dia diferente de `$dia` (antes
+     * ou depois) e a paga com animal (`meio_liquidacao = especie`) em qualquer dia. A paga em dinheiro na data volta como
+     * recebida e não segura; a paga com animal não volta assim, porque o animal entregue não é dinheiro e só volta pelo
+     * desfazer do pagamento (DF3, sessão principal, 12/12/2026). Devolve o fato da LC6 (`forma_pagamento`, sem animal).
+     *
+     * @param  array<int, int>  $obrigacaoIds
+     * @return array{tipo: string, id: int, animal_id: ?int, data: string}|null
+     */
+    public static function parcelaQueSegura(array $obrigacaoIds, string $dia): ?array
+    {
+        if ($obrigacaoIds === []) {
+            return null;
+        }
+        $linha = DB::table('formas_pagamento')->whereIn('obrigacao_financeira_id', $obrigacaoIds)
+            ->whereNotNull('pago_em')
+            ->where(fn ($q) => $q->whereDate('pago_em', '!=', $dia)->orWhere('meio_liquidacao', 'especie'))
+            ->orderBy('pago_em')->orderBy('id')->first(['id', 'pago_em']);
+
+        return $linha === null ? null : ['tipo' => 'forma_pagamento', 'id' => (int) $linha->id, 'animal_id' => null, 'data' => substr((string) $linha->pago_em, 0, 10)];
+    }
+
+    /** @return array{tipo: string, id: int, animal_id: ?int, data: string}|null */
+    private function achar(array $ids, string $desde, array $tambem, ?array $tipos = null): ?array
+    {
+        $candidatos = $tambem;
+        if ($ids !== []) {
+            $fazendas = DB::table('animais')->whereIn('id', $ids)->distinct()->pluck('fazenda_id')->map(fn ($f) => (int) $f)->all();
+            $produtores = [
+                'evento_saude' => fn () => $this->saude($fazendas, $ids, $desde),
+                'pesagem' => fn () => $this->deUmAnimal('pesagem', 'pesagens', 'animal_id', 'data_pesagem', $fazendas, $ids, $desde),
+                'marcacao_cio' => fn () => $this->cio($fazendas, $ids, $desde),
+                'confirmacao_prenhez' => fn () => $this->deUmAnimal('confirmacao_prenhez', 'confirmacoes_prenhez', 'vaca_id', 'data_confirmacao', $fazendas, $ids, $desde),
+                'protocolo_reprodutivo' => fn () => $this->deVarios('protocolo_reprodutivo', 'protocolos_reprodutivos', 'data_inicio', $fazendas, $ids, $desde),
+                'etapa_protocolo' => fn () => $this->etapaFeita($fazendas, $ids, $desde),
+                'producao_leiteira' => fn () => $this->deUmAnimal('producao_leiteira', 'producoes_leiteiras', 'animal_id', 'data_producao', $fazendas, $ids, $desde),
+                'nascimento' => fn () => $this->nascimentoComMae($fazendas, $ids, $desde),
+                'movimento_pastagem' => fn () => $this->movimento($fazendas, $ids, $desde),
+                'reclassificacao_categoria' => fn () => $this->reclassificacao('reclassificacao_categoria', 'reclassificacoes_categoria', $fazendas, $ids, $desde),
+                'reclassificacao_finalidade' => fn () => $this->reclassificacao('reclassificacao_finalidade', 'reclassificacoes_finalidade', $fazendas, $ids, $desde),
+                'venda' => fn () => $this->venda($fazendas, $ids, $desde),
+                'separacao_venda' => fn () => $this->deVarios('separacao_venda', 'separacoes_venda', 'data_separacao', $fazendas, $ids, $desde, fn ($q) => $q->where('status', 'aberta')),
+                'gta' => fn () => $this->deVarios('gta', 'gtas', 'data_emissao', $fazendas, $ids, $desde, fn ($q) => $q->whereIn('status', ['emitida', 'concluida'])),
+                'morte' => fn () => $this->deVarios('morte', 'mortes', 'data_morte', $fazendas, $ids, $desde),
+                'transferencia' => fn () => $this->transferencia($ids, $desde),
+                'forma_pagamento' => fn () => $this->animalEntregueEmPagamento($ids, $desde),
+            ];
+            foreach ($produtores as $tipo => $produzir) {
+                if ($tipos === null ? in_array($tipo, self::SO_PELO_FILTRO, true) : ! in_array($tipo, $tipos, true)) {
+                    continue;
+                }
+                $doTipo = $produzir();
+                if ($doTipo !== null) {
+                    $candidatos[] = $doTipo;
+                }
+            }
+        }
+        if ($candidatos === []) {
+            return null;
+        }
+
+        usort($candidatos, fn (array $a, array $b) => [$a['data'], array_search($a['tipo'], self::TIPOS, true), $a['id']] <=> [$b['data'], array_search($b['tipo'], self::TIPOS, true), $b['id']]);
+
+        return $candidatos[0];
+    }
+
+    // ---- um tipo por vez: cada um devolve o seu primeiro, ou nulo ---------------------------------
+
+    private function saude(array $fazendas, array $ids, string $desde): ?array
+    {
+        return $this->deVarios('evento_saude', 'eventos_saude', 'data_aplicacao', $fazendas, $ids, $desde, fn ($q) => $q->whereNotExists(
+            fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'eventos_saude.id')->where('desfazeres.tipo', 'evento_saude')
+        ));
+    }
+
+    /** A etapa do protocolo FEITA (`data_realizada`): o animal citado é o de menor id entre os do protocolo. */
+    private function etapaFeita(array $fazendas, array $ids, string $desde): ?array
+    {
+        $linhas = DB::table('etapas_protocolo')->join('protocolos_reprodutivos', 'protocolos_reprodutivos.id', '=', 'etapas_protocolo.protocolo_reprodutivo_id')
+            ->whereIn('etapas_protocolo.fazenda_id', $fazendas)->whereNotNull('etapas_protocolo.data_realizada')->where('etapas_protocolo.data_realizada', '>=', $desde.' 00:00:00')
+            ->orderBy('etapas_protocolo.data_realizada')->orderBy('etapas_protocolo.id')
+            ->get(['etapas_protocolo.id as id', 'protocolos_reprodutivos.animal_ids as animal_ids', 'etapas_protocolo.data_realizada as dia']);
+
+        return $this->primeiroComAnimal('etapa_protocolo', $linhas, $ids, fn ($l) => substr((string) $l->dia, 0, 10), $desde);
+    }
+
+    /** O parto como mãe: o filhote nascido na fazenda (não desfeito) que tem um dos animais por mãe, no dia da entrada dele. */
+    private function nascimentoComMae(array $fazendas, array $ids, string $desde): ?array
+    {
+        $linha = DB::table('animais')->whereIn('fazenda_id', $fazendas)->whereIn('mae_id', $ids)->where('tipo_origem', 'nascido_na_fazenda')
+            ->where('status', '!=', 'desfeito')->where('data_entrada', '>=', $desde)
+            ->orderBy('data_entrada')->orderBy('id')->first(['id', 'mae_id', 'data_entrada']);
+
+        return $linha === null ? null : $this->fato('nascimento', (int) $linha->id, (int) $linha->mae_id, $linha->data_entrada);
+    }
+
+    /** O movimento de pastagem não desfeito. */
+    private function movimento(array $fazendas, array $ids, string $desde): ?array
+    {
+        $linha = DB::table('movimento_pastagem_animais as l')->join('movimentos_pastagem as m', 'm.id', '=', 'l.movimento_id')
+            ->whereIn('m.fazenda_id', $fazendas)->whereIn('l.animal_id', $ids)->whereNull('m.desfeito_em')->where('m.data', '>=', $desde)
+            ->orderBy('m.data')->orderBy('m.id')->orderBy('l.animal_id')->first(['m.id as id', 'l.animal_id as animal', 'm.data as dia']);
+
+        return $linha === null ? null : $this->fato('movimento_pastagem', (int) $linha->id, (int) $linha->animal, $linha->dia);
+    }
+
+    private function cio(array $fazendas, array $ids, string $desde): ?array
+    {
+        $linhas = DB::table('marcacoes_cio')->whereIn('fazenda_id', $fazendas)->where('data_marcacao', '>=', $desde)
+            ->where(fn ($q) => $q->whereIn('vaca_id', $ids)->orWhereIn('rufiao_id', $ids))
+            ->orderBy('data_marcacao')->orderBy('id')->get(['id', 'vaca_id', 'rufiao_id', 'data_marcacao']);
+        $linha = $linhas->first();
+
+        return $linha === null ? null : $this->fato('marcacao_cio', (int) $linha->id, in_array((int) $linha->vaca_id, $ids, true) ? (int) $linha->vaca_id : (int) $linha->rufiao_id, $linha->data_marcacao);
+    }
+
+    /** A tabela com uma coluna de animal (`animal_id`, `vaca_id`). */
+    private function deUmAnimal(string $tipo, string $tabela, string $coluna, string $data, array $fazendas, array $ids, string $desde): ?array
+    {
+        $linha = DB::table($tabela)->whereIn('fazenda_id', $fazendas)->whereIn($coluna, $ids)->where($data, '>=', $desde)
+            ->orderBy($data)->orderBy('id')->first(['id', $coluna.' as animal', $data.' as dia']);
+
+        return $linha === null ? null : $this->fato($tipo, (int) $linha->id, (int) $linha->animal, $linha->dia);
+    }
+
+    /** A tabela com a lista `animal_ids` (JSON): o animal citado é o de menor id entre os que o fato tem. */
+    private function deVarios(string $tipo, string $tabela, string $data, array $fazendas, array $ids, string $desde, ?callable $filtro = null): ?array
+    {
+        $consulta = DB::table($tabela)->whereIn('fazenda_id', $fazendas)->where($data, '>=', $desde);
+        if ($filtro !== null) {
+            $filtro($consulta);
+        }
+
+        return $this->primeiroComAnimal($tipo, $consulta->orderBy($data)->orderBy('id')->get(['id', 'animal_ids', $data.' as dia']), $ids, fn ($l) => substr((string) $l->dia, 0, 10), $desde);
+    }
+
+    /** Mudança de categoria e de finalidade: o dia da coluna `data` (pacote 2) ou, até lá, o do `created_at` na fazenda (LC6). */
+    private function reclassificacao(string $tipo, string $tabela, array $fazendas, array $ids, string $desde): ?array
+    {
+        if (Schema::hasColumn($tabela, 'data')) {
+            return $this->deVarios($tipo, $tabela, 'data', $fazendas, $ids, $desde);
+        }
+
+        // O instante em UTC: o dia da fazenda pode ser o anterior ao do UTC, por isso a folga de um dia.
+        $limite = Carbon::createFromFormat('!Y-m-d', $desde, 'UTC')->subDay()->format('Y-m-d').' 00:00:00';
+        $linhas = DB::table($tabela)->whereIn('fazenda_id', $fazendas)->where('created_at', '>=', $limite)->orderBy('created_at')->orderBy('id')
+            ->get(['id', 'fazenda_id', 'animal_ids', 'created_at as dia']);
+
+        return $this->primeiroComAnimal($tipo, $linhas, $ids, fn ($l) => $this->horario((int) $l->fazenda_id)->diaDe($l->dia), $desde);
+    }
+
+    private function venda(array $fazendas, array $ids, string $desde): ?array
+    {
+        $linha = DB::table('venda_animal')->join('vendas', 'vendas.id', '=', 'venda_animal.venda_id')
+            ->whereIn('vendas.fazenda_id', $fazendas)->whereIn('venda_animal.animal_id', $ids)->where('vendas.data_venda', '>=', $desde)
+            ->whereNotIn('vendas.id', fn ($q) => $q->select('venda_original_id')->from('vendas')->whereNotNull('venda_original_id'))
+            ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'vendas.id')->where('desfazeres.tipo', 'venda'))
+            ->orderBy('vendas.data_venda')->orderBy('vendas.id')->orderBy('venda_animal.animal_id')
+            ->first(['vendas.id as id', 'venda_animal.animal_id as animal', 'vendas.data_venda as dia']);
+
+        return $linha === null ? null : $this->fato('venda', (int) $linha->id, (int) $linha->animal, $linha->dia);
+    }
+
+    /** Pelo animal de ORIGEM, no dia da fazenda de origem (DAr12: o instante é UTC). */
+    private function transferencia(array $ids, string $desde): ?array
+    {
+        $limite = Carbon::createFromFormat('!Y-m-d', $desde, 'UTC')->subDay()->format('Y-m-d').' 00:00:00';
+        $linhas = DB::table('transferencia_animal')->join('transferencias_fazenda', 'transferencias_fazenda.id', '=', 'transferencia_animal.transferencia_id')
+            ->whereIn('transferencia_animal.animal_origem_id', $ids)->where('transferencias_fazenda.data_transferencia', '>=', $limite)
+            ->orderBy('transferencias_fazenda.data_transferencia')->orderBy('transferencias_fazenda.id')->orderBy('transferencia_animal.animal_origem_id')
+            ->get(['transferencias_fazenda.id as id', 'transferencia_animal.animal_origem_id as animal', 'transferencias_fazenda.fazenda_origem_id as fazenda', 'transferencias_fazenda.data_transferencia as dia']);
+
+        foreach ($linhas as $l) {
+            $dia = $this->horario((int) $l->fazenda)->diaDe($l->dia);
+            if ($dia >= $desde) {
+                return ['tipo' => 'transferencia', 'id' => (int) $l->id, 'animal_id' => (int) $l->animal, 'data' => $dia];
+            }
+        }
+
+        return null;
+    }
+
+    /** O animal que pagou uma parcela, ou que a parcela entregou (o recebido): a parcela paga com `animal_id`. */
+    private function animalEntregueEmPagamento(array $ids, string $desde): ?array
+    {
+        $linha = DB::table('formas_pagamento')->whereIn('animal_id', $ids)->whereNotNull('pago_em')->where('pago_em', '>=', $desde)
+            ->orderBy('pago_em')->orderBy('id')->first(['id', 'animal_id', 'pago_em']);
+
+        return $linha === null ? null : $this->fato('forma_pagamento', (int) $linha->id, (int) $linha->animal_id, $linha->pago_em);
+    }
+
+    // ---- apoio -----------------------------------------------------------------------------------
+
+    /**
+     * Do que já vem ordenado por data, o primeiro registro cujo `animal_ids` tem algum dos animais, com o dia lido por `$dia`.
+     *
+     * @param  iterable<object>  $linhas
+     */
+    private function primeiroComAnimal(string $tipo, iterable $linhas, array $ids, callable $dia, string $desde): ?array
+    {
+        foreach ($linhas as $linha) {
+            $comuns = array_intersect(array_map('intval', json_decode((string) $linha->animal_ids, true) ?: []), $ids);
+            $data = $dia($linha);
+            if ($comuns !== [] && $data >= $desde) {
+                return ['tipo' => $tipo, 'id' => (int) $linha->id, 'animal_id' => min($comuns), 'data' => $data];
+            }
+        }
+
+        return null;
+    }
+
+    private function fato(string $tipo, int $id, ?int $animal, mixed $data): array
+    {
+        return ['tipo' => $tipo, 'id' => $id, 'animal_id' => $animal, 'data' => substr((string) $data, 0, 10)];
+    }
+
+    private function horario(int $fazendaId): HojeDaFazenda
+    {
+        return $this->horarios[$fazendaId] ??= HojeDaFazenda::de($fazendaId);
+    }
+}

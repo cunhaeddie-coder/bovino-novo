@@ -6,8 +6,10 @@ use App\Models\Animal;
 use App\Models\EventoSaude;
 use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\Rebanho\PresencaNoRebanho;
 use DomainException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 
 /**
  * O núcleo do Vertical 11 (Evento de Saúde — a ponte, pra Consumo de
@@ -18,16 +20,12 @@ use Illuminate\Database\QueryException;
  * chamar o Service real é exatamente o comportamento certo: a baixa de
  * estoque de um Evento de Saúde é idêntica à de qualquer outro consumo.
  *
- * Achado real do Spike 007 (Ataque CC), corrigido antes do produto ir pra
- * frente: NÃO envolver a chamada a ConsumoInsumoService::registrar() num
- * DB::transaction() próprio aqui. Laravel aninha transações como SAVEPOINT
- * da mesma transação externa — sob REPEATABLE READ (padrão do MySQL), a
- * consulta de "achei o vencedor da corrida" que ConsumoInsumoService faz no
- * seu próprio catch de QueryException passa a rodar dentro do snapshot da
- * transação externa (mais antigo que o commit do processo concorrente),
- * podendo não enxergar a linha já commitada por ele — ModelNotFoundException
- * em vez de reenvio_detectado=true. ConsumoInsumoService precisa rodar como
- * transação própria de verdade (topo), não como savepoint de outra.
+ * Achado do Spike 007 (Ataque CC), revisto na E4-A1.10: o consumo NÃO rodava aninhado numa transação do
+ * evento, porque a consulta de "achei o vencedor da corrida" do `ConsumoInsumoService` passava a rodar no
+ * snapshot da transação externa (REPEATABLE READ) e podia não enxergar o commit do concorrente. Com a INV-072
+ * (DE6) a transação externa nasce travando as linhas dos animais: dois pedidos da mesma chave sobre os mesmos
+ * animais se enfileiram nessa trava, e o segundo só faz a primeira leitura comum depois do commit do primeiro.
+ * Trava de animais antes de insumo; a prova em MySQL desta ordem é a E4-A1.13.
  *
  * Estendido pelo Vertical 18 (Vacinação Obrigatória, VERTICAL-VACINACAO-
  * OBRIGATORIA.md/SCHEMA-CONTRATO-VACINACAO-OBRIGATORIA.md): registrar()
@@ -97,35 +95,40 @@ class EventoSaudeService
             throw new DomainException('Um ou mais animais informados não pertencem a esta Fazenda.');
         }
 
-        // ConsumoInsumoService::registrar() roda como transação própria de
-        // verdade (nunca aninhada aqui, ver nota da classe) — a própria
-        // checagem interna dele (lockForUpdate no Insumo + recheck INV-035)
-        // já garante que o estoque nunca fica negativo, herdando de graça a
-        // defesa já provada, nenhum mecanismo novo.
-        $resultadoConsumo = app(ConsumoInsumoService::class)->registrar(
-            $usuarioId, $fazendaId, $insumoId, $quantidade, $dataAplicacao, $chaveIdempotencia.':consumo'
-        );
+        // INV-072 (DE6): trava as linhas dos animais (em ordem de id, antes do insumo e da trava da fazenda) e confere sob a trava
+        // o dia da aplicação. O consumo roda DENTRO desta transação (savepoint): a trava dos animais enfileira dois pedidos
+        // da mesma chave sobre os mesmos animais, então o perdedor só lê depois do commit do vencedor (a corrida que a
+        // nota da classe descreve, de o perdedor ler o estado de antes, não sobra). A prova em MySQL é a E4-A1.13.
+        $dia = PresencaNoRebanho::diaDoFato($dataAplicacao);
 
         try {
-            $evento = EventoSaude::create([
-                'fazenda_id' => $fazendaId,
-                'animal_ids' => array_values($animalIds),
-                'descricao' => $descricao,
-                'certificado' => $certificado,
-                'tipo_vacina' => $tipoVacina,
-                'epoca' => $epoca,
-                'consumo_insumo_id' => $resultadoConsumo['consumo']->id,
-                'data_aplicacao' => $dataAplicacao,
-                'chave_idempotencia' => $chaveIdempotencia,
-            ]);
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $insumoId, $quantidade, $descricao, $dataAplicacao, $chaveIdempotencia, $certificado, $tipoVacina, $epoca, $dia) {
+                PresencaNoRebanho::conferir(app(Travas::class)->animais($animalIds), $dia);
 
-            $this->registrarEvento('evento_saude_registrado', $fazendaId, $chaveIdempotencia, [
-                'tipo' => 'evento_saude_registrado', 'evento_saude_id' => $evento->id,
-                'consumo_insumo_id' => $resultadoConsumo['consumo']->id, 'animal_ids' => array_values($animalIds),
-                'certificado' => $certificado, 'tipo_vacina' => $tipoVacina, 'epoca' => $epoca,
-            ], $usuarioId);
+                $resultadoConsumo = app(ConsumoInsumoService::class)->registrar(
+                    $usuarioId, $fazendaId, $insumoId, $quantidade, $dataAplicacao, $chaveIdempotencia.':consumo'
+                );
 
-            return ['reenvio_detectado' => false, 'evento' => $evento];
+                $evento = EventoSaude::create([
+                    'fazenda_id' => $fazendaId,
+                    'animal_ids' => array_values($animalIds),
+                    'descricao' => $descricao,
+                    'certificado' => $certificado,
+                    'tipo_vacina' => $tipoVacina,
+                    'epoca' => $epoca,
+                    'consumo_insumo_id' => $resultadoConsumo['consumo']->id,
+                    'data_aplicacao' => $dataAplicacao,
+                    'chave_idempotencia' => $chaveIdempotencia,
+                ]);
+
+                $this->registrarEvento('evento_saude_registrado', $fazendaId, $chaveIdempotencia, [
+                    'tipo' => 'evento_saude_registrado', 'evento_saude_id' => $evento->id,
+                    'consumo_insumo_id' => $resultadoConsumo['consumo']->id, 'animal_ids' => array_values($animalIds),
+                    'certificado' => $certificado, 'tipo_vacina' => $tipoVacina, 'epoca' => $epoca,
+                ], $usuarioId);
+
+                return ['reenvio_detectado' => false, 'evento' => $evento];
+            });
         } catch (QueryException $e) {
             if ($this->violacaoDeUnicidade($e)) {
                 return ['reenvio_detectado' => true, 'evento' => EventoSaude::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->firstOrFail()];

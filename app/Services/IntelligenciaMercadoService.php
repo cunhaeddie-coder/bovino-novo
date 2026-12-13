@@ -54,6 +54,9 @@ class IntelligenciaMercadoService
                     ->from('vendas')
                     ->whereNotNull('venda_original_id');
             })
+            // A venda desfeita (o animal entregue em pagamento que voltou, DF3) não é venda confirmada: não entra no preço.
+            ->whereNotExists(fn ($desfeita) => $desfeita->select(DB::raw(1))->from('desfazeres')
+                ->whereColumn('desfazeres.registro_id', 'vendas.id')->where('desfazeres.tipo', 'venda'))
             ->where('vendas.created_at', '>=', now()->subDays(self::JANELA_DIAS))
             ->whereNotNull('animais.raca')
             ->whereNotNull('fazendas.estado')

@@ -7,6 +7,7 @@ use App\Models\FormaPagamento;
 use App\Services\Acesso;
 use App\Services\FormaPagamentoService;
 use App\Services\OrigemDaConta;
+use App\Services\PagamentosDesfeitos;
 use Illuminate\Http\Request;
 
 /**
@@ -31,18 +32,22 @@ class FormaPagamentoController extends Controller
             ->whereHas('obrigacaoFinanceira', fn ($q) => $q->where('fazenda_id', $dados['fazenda_id']));
 
         if (($dados['status'] ?? null) === 'pendente') {
-            $query->whereNull('pago_em');
+            $query->pendentes();
         } elseif (($dados['status'] ?? null) === 'pago') {
             $query->whereNotNull('pago_em');
         }
 
         $origem = app(OrigemDaConta::class);
-        $formas = $query->orderBy('vencimento')->get()->map(function (FormaPagamento $forma) use ($origem) {
+        $lidas = $query->orderBy('vencimento')->get();
+        // E4-A1.12 (DE9): cada parcela traz `numero_pagamento` e `cancelada_em` (as colunas) e `pagamentos_desfeitos`.
+        $desfeitos = app(PagamentosDesfeitos::class)->das((int) $dados['fazenda_id'], $lidas->pluck('id')->all());
+        $formas = $lidas->map(function (FormaPagamento $forma) use ($origem, $desfeitos) {
             $deOnde = $origem->de($forma->obrigacaoFinanceira);
             // As relações servem só para a origem: a resposta segue com a obrigação rasa, como antes.
             $forma->obrigacaoFinanceira->setRelations([]);
             $item = $forma->toArray();
             $item['origem'] = $deOnde;
+            $item['pagamentos_desfeitos'] = $desfeitos[$forma->id] ?? [];
 
             return $item;
         });
@@ -61,6 +66,8 @@ class FormaPagamentoController extends Controller
             'valor_animal' => ['nullable', 'numeric'],
             'acerto_diferenca' => ['nullable', 'string'],
             'vencimento_diferenca' => ['nullable', 'string'],
+            // DE8, LC22: o dia do pagamento, só `Y-m-d`; sem ele, o dia de hoje da fazenda.
+            'pago_em' => ['nullable', 'date_format:Y-m-d'],
         ]);
 
         $resultado = $this->formasPagamento->liquidar(
@@ -71,7 +78,8 @@ class FormaPagamentoController extends Controller
             $dados['meio'] ?? 'dinheiro',
             isset($dados['valor_animal']) ? (float) $dados['valor_animal'] : null,
             $dados['acerto_diferenca'] ?? null,
-            $dados['vencimento_diferenca'] ?? null
+            $dados['vencimento_diferenca'] ?? null,
+            $dados['pago_em'] ?? null
         );
 
         return response()->json([
