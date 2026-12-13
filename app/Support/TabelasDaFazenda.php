@@ -30,6 +30,7 @@ final class TabelasDaFazenda
         'compras_insumo' => ['fazenda_id'],
         'compras_insumo_desfeitas' => ['fazenda_id'],
         'desfazeres' => ['fazenda_id'],
+        'desmamas' => ['fazenda_id'],
         'confirmacoes_prenhez' => ['fazenda_id'],
         'consumos_insumo' => ['fazenda_id'],
         'entradas_patrimonio_inicial' => ['fazenda_id'],
@@ -64,8 +65,10 @@ final class TabelasDaFazenda
         'separacoes_venda' => ['fazenda_id'],
         'tipos_pastagem' => ['fazenda_id'],
         'transferencias_fazenda' => ['fazenda_origem_id', 'fazenda_destino_id'],
+        'trocas_animais' => ['fazenda_id'],
         'trocas_piquete' => ['fazenda_id'],
         'vendas' => ['fazenda_id'],
+        'voltas_ao_rebanho' => ['fazenda_id'],
     ];
 
     /** @var array<string, string> tabela => o motivo de não contar como registro */

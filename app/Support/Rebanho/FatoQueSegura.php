@@ -30,7 +30,7 @@ final class FatoQueSegura
     /** A ordem fixa dos tipos, para o empate de data (LC6). @var list<string> */
     public const TIPOS = [
         'evento_saude', 'pesagem', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'etapa_protocolo', 'producao_leiteira',
-        'nascimento', 'movimento_pastagem', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'venda', 'separacao_venda', 'gta', 'morte',
+        'nascimento', 'desmama', 'movimento_pastagem', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'venda', 'separacao_venda', 'gta', 'morte',
         'transferencia', 'forma_pagamento',
     ];
 
@@ -57,11 +57,12 @@ final class FatoQueSegura
      * @param  list<array{tipo: string, id: int, animal_id: ?int, data: string}>  $tambem  fatos que o chamador já achou (a parcela
      *                                                                                     paga noutro dia, por exemplo) e que disputam o "primeiro"
      * @param  list<string>|null  $tipos  só estes tipos (o filtro da saída, `DA_SAIDA`); nulo = os tipos de sempre
+     * @param  list<string>  $menos  tipos que não contam (o fato do próprio desfazer: a desmama não se segura)
      * @return array{tipo: string, id: int, animal_id: ?int, data: string}|null
      */
-    public static function primeiro(array $animalIds, string $desdeODia, array $tambem = [], ?array $tipos = null): ?array
+    public static function primeiro(array $animalIds, string $desdeODia, array $tambem = [], ?array $tipos = null, array $menos = []): ?array
     {
-        return (new self)->achar(array_values(array_unique(array_map('intval', $animalIds))), $desdeODia, $tambem, $tipos);
+        return (new self)->achar(array_values(array_unique(array_map('intval', $animalIds))), $desdeODia, $tambem, $tipos, $menos);
     }
 
     /**
@@ -87,7 +88,7 @@ final class FatoQueSegura
     }
 
     /** @return array{tipo: string, id: int, animal_id: ?int, data: string}|null */
-    private function achar(array $ids, string $desde, array $tambem, ?array $tipos = null): ?array
+    private function achar(array $ids, string $desde, array $tambem, ?array $tipos = null, array $menos = []): ?array
     {
         $candidatos = $tambem;
         if ($ids !== []) {
@@ -101,6 +102,9 @@ final class FatoQueSegura
                 'etapa_protocolo' => fn () => $this->etapaFeita($fazendas, $ids, $desde),
                 'producao_leiteira' => fn () => $this->deUmAnimal('producao_leiteira', 'producoes_leiteiras', 'animal_id', 'data_producao', $fazendas, $ids, $desde),
                 'nascimento' => fn () => $this->nascimentoComMae($fazendas, $ids, $desde),
+                'desmama' => fn () => $this->deVarios('desmama', 'desmamas', 'dia', $fazendas, $ids, $desde, fn ($q) => $q->whereNotExists(
+                    fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'desmamas.id')->where('desfazeres.tipo', 'desmama')
+                )),
                 'movimento_pastagem' => fn () => $this->movimento($fazendas, $ids, $desde),
                 'reclassificacao_categoria' => fn () => $this->reclassificacao('reclassificacao_categoria', 'reclassificacoes_categoria', $fazendas, $ids, $desde),
                 'reclassificacao_finalidade' => fn () => $this->reclassificacao('reclassificacao_finalidade', 'reclassificacoes_finalidade', $fazendas, $ids, $desde),
@@ -112,6 +116,9 @@ final class FatoQueSegura
                 'forma_pagamento' => fn () => $this->animalEntregueEmPagamento($ids, $desde),
             ];
             foreach ($produtores as $tipo => $produzir) {
+                if (in_array($tipo, $menos, true)) {
+                    continue;
+                }
                 if ($tipos === null ? in_array($tipo, self::SO_PELO_FILTRO, true) : ! in_array($tipo, $tipos, true)) {
                     continue;
                 }
@@ -156,8 +163,19 @@ final class FatoQueSegura
         $linha = DB::table('animais')->whereIn('fazenda_id', $fazendas)->whereIn('mae_id', $ids)->where('tipo_origem', 'nascido_na_fazenda')
             ->where('status', '!=', 'desfeito')->where('data_entrada', '>=', $desde)
             ->orderBy('data_entrada')->orderBy('id')->first(['id', 'mae_id', 'data_entrada']);
+        $candidatos = $linha === null ? [] : [$this->fato('nascimento', (int) $linha->id, (int) $linha->mae_id, $linha->data_entrada)];
 
-        return $linha === null ? null : $this->fato('nascimento', (int) $linha->id, (int) $linha->mae_id, $linha->data_entrada);
+        // O parto do nascido morto (LC2.9) não tem animal: lê-se a mãe da linha do nascimento (o não desfeito).
+        $morto = DB::table('nascimentos')->whereIn('fazenda_id', $fazendas)->whereIn('mae_id', $ids)->where('mortos', '>', 0)
+            ->where('data_nascimento', '>=', $desde.' 00:00:00')
+            ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'nascimentos.id')->where('desfazeres.tipo', 'nascimento'))
+            ->orderBy('data_nascimento')->orderBy('id')->first(['id', 'mae_id', 'data_nascimento']);
+        if ($morto !== null) {
+            $candidatos[] = $this->fato('nascimento', (int) $morto->id, (int) $morto->mae_id, $morto->data_nascimento);
+        }
+        usort($candidatos, fn ($a, $b) => [$a['data'], $a['id']] <=> [$b['data'], $b['id']]);
+
+        return $candidatos[0] ?? null;
     }
 
     /** O movimento de pastagem não desfeito. */

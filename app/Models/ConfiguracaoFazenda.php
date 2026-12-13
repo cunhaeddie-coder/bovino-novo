@@ -17,13 +17,15 @@ class ConfiguracaoFazenda extends Model
 
     protected $fillable = [
         'fazenda_id', 'unidade_area', 'unidade_area_nome', 'unidade_area_hectares',
-        'capacidade_estacao', 'meses_seca', 'conta_bezerro', 'conta_jovem',
+        'capacidade_estacao', 'meses_seca', 'conta_bezerro', 'conta_jovem', 'valor_desmama_macho', 'valor_desmama_femea',
     ];
 
     protected $casts = [
         'unidade_area_hectares' => 'decimal:4',
         'conta_bezerro' => 'decimal:2',
         'conta_jovem' => 'decimal:2',
+        'valor_desmama_macho' => 'decimal:2',
+        'valor_desmama_femea' => 'decimal:2',
     ];
 
     // meses_seca: lista de 1 a 12, sempre lida como lista (ou nulo). Aceita

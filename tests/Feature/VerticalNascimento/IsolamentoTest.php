@@ -24,7 +24,7 @@ class IsolamentoTest extends TestCase
         Papel::create(['usuario_id' => $mariazinha, 'fazenda_id' => $fazendaB, 'papel' => 'dono']);
 
         $service = app(NascimentoService::class);
-        $registro = $service->registrar($jose, $fazendaA, [[]], '2026-01-01 08:00:00', 'nascimento-1');
+        $registro = $service->registrar($jose, $fazendaA, [['sexo' => 'macho']], '2026-01-01 08:00:00', 'nascimento-1');
 
         $this->assertNull($service->buscar($mariazinha, $registro['nascimento']->id));
         $this->assertNotNull($service->buscar($jose, $registro['nascimento']->id));
@@ -40,8 +40,8 @@ class IsolamentoTest extends TestCase
         Papel::create(['usuario_id' => $mariazinha, 'fazenda_id' => $fazendaB, 'papel' => 'dono']);
 
         $service = app(NascimentoService::class);
-        $resultadoA = $service->registrar($jose, $fazendaA, [[]], '2026-01-01 08:00:00', 'chave-igual');
-        $resultadoB = $service->registrar($mariazinha, $fazendaB, [[]], '2026-01-01 08:00:00', 'chave-igual');
+        $resultadoA = $service->registrar($jose, $fazendaA, [['sexo' => 'macho']], '2026-01-01 08:00:00', 'chave-igual');
+        $resultadoB = $service->registrar($mariazinha, $fazendaB, [['sexo' => 'macho']], '2026-01-01 08:00:00', 'chave-igual');
 
         $this->assertFalse($resultadoB['reenvio_detectado']);
         $this->assertNotSame($resultadoA['nascimento']->id, $resultadoB['nascimento']->id);

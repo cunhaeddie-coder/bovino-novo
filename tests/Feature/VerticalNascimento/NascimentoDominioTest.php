@@ -39,7 +39,7 @@ class NascimentoDominioTest extends TestCase
     /** LAB-SA-006 — 30 bezerros nascem em lote, sem saber qual vaca pariu qual. */
     public function test_nascimento_em_lote_sem_mae_conhecida(): void
     {
-        $filhotes = array_fill(0, 3, []);
+        $filhotes = array_fill(0, 3, ['sexo' => 'femea']);
         $registro = $this->nascimentos->registrar($this->jose, $this->fazenda, $filhotes, '2026-01-01 08:00:00', 'nascimento-lote-1');
 
         $this->assertFalse($registro['reenvio_detectado']);
@@ -61,11 +61,11 @@ class NascimentoDominioTest extends TestCase
     /** Caminho individual, com mãe conhecida — mesmo fluxo, mae_id preenchido. */
     public function test_nascimento_individual_com_mae_conhecida(): void
     {
-        $mae = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo'])->id;
+        $mae = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo', 'sexo' => 'femea', 'categoria' => 'adulto'])->id;
 
         $registro = $this->nascimentos->registrar(
             $this->jose, $this->fazenda,
-            [['mae_id' => $mae, 'peso_nascimento' => 34.2]],
+            [['mae_id' => $mae, 'sexo' => 'macho', 'peso_nascimento' => 34.2]],
             '2026-01-01 08:00:00', 'nascimento-individual-1'
         );
 
@@ -74,27 +74,23 @@ class NascimentoDominioTest extends TestCase
         $this->assertEqualsWithDelta(34.2, (float) $filhote->peso_nascimento, 0.01);
     }
 
-    /** Os 2 caminhos no mesmo evento — mae_id sempre opcional por item, nunca bifurca o fluxo. */
-    public function test_nascimento_mistura_com_e_sem_mae_no_mesmo_evento(): void
+    /** Um nascimento tem uma mãe só (`nascimentos.mae_id`, LC2.8): os filhotes de mães diferentes, ou com e sem mãe, são recusados. */
+    public function test_nascimento_mistura_com_e_sem_mae_e_recusado(): void
     {
-        $mae = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo'])->id;
+        $mae = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo', 'sexo' => 'femea', 'categoria' => 'adulto'])->id;
 
-        $registro = $this->nascimentos->registrar(
+        $this->expectException(\DomainException::class);
+        $this->nascimentos->registrar(
             $this->jose, $this->fazenda,
-            [['mae_id' => $mae], [], ['peso_nascimento' => 28.0]],
+            [['mae_id' => $mae, 'sexo' => 'macho'], ['sexo' => 'femea'], ['sexo' => 'macho', 'peso_nascimento' => 28.0]],
             '2026-01-01 08:00:00', 'nascimento-misto-1'
         );
-
-        $this->assertCount(3, $registro['nascimento']->animal_ids);
-        $filhotes = Animal::whereIn('id', $registro['nascimento']->animal_ids)->get();
-        $this->assertSame(1, $filhotes->whereNotNull('mae_id')->count());
-        $this->assertSame(1, $filhotes->whereNotNull('peso_nascimento')->count());
     }
 
     public function test_reenvio_do_registro_e_idempotente(): void
     {
-        $primeiro = $this->nascimentos->registrar($this->jose, $this->fazenda, [[]], '2026-01-01 08:00:00', 'nascimento-mesma-chave');
-        $segundo = $this->nascimentos->registrar($this->jose, $this->fazenda, [[]], '2026-01-01 08:00:00', 'nascimento-mesma-chave');
+        $primeiro = $this->nascimentos->registrar($this->jose, $this->fazenda, [['sexo' => 'macho']], '2026-01-01 08:00:00', 'nascimento-mesma-chave');
+        $segundo = $this->nascimentos->registrar($this->jose, $this->fazenda, [['sexo' => 'macho']], '2026-01-01 08:00:00', 'nascimento-mesma-chave');
 
         $this->assertTrue($segundo['reenvio_detectado']);
         $this->assertSame($primeiro['nascimento']->id, $segundo['nascimento']->id);

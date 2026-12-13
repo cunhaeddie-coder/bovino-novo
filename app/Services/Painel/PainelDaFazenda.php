@@ -5,6 +5,7 @@ namespace App\Services\Painel;
 use App\Models\Animal;
 use App\Services\Acesso;
 use App\Services\Pastagem\AvisosDaPastagem;
+use App\Services\Rebanho\PendenciasDoRebanho;
 use App\Support\HojeDaFazenda;
 use Illuminate\Support\Facades\DB;
 
@@ -37,7 +38,8 @@ class PainelDaFazenda
     private function dadosACompletar(int $fazendaId): ?array
     {
         $quantidade = Animal::where('fazenda_id', $fazendaId)->where('status', 'ativo')
-            ->where(fn ($q) => $q->where('sexo', Animal::SEXO_A_SEXAR)->orWhereNull('categoria'))
+            ->where(fn ($q) => $q->where('sexo', Animal::SEXO_A_SEXAR)->orWhereNull('categoria')
+                ->orWhere(fn ($valor) => PendenciasDoRebanho::valorPendente($valor)))
             ->count();
 
         return $quantidade > 0 ? ['tipo' => 'dados_a_completar', 'quantidade' => $quantidade] : null;

@@ -26,13 +26,14 @@ class Animal extends Model
 
     protected $table = 'animais';
 
-    protected $fillable = ['fazenda_id', 'lote_id', 'custo_aquisicao', 'status', 'categoria', 'finalidade', 'data_saida', 'tipo_origem', 'mae_id', 'peso_nascimento', 'raca', 'sexo', 'nome', 'funcao_reprodutiva', 'piquete_id', 'data_entrada'];
+    protected $fillable = ['fazenda_id', 'lote_id', 'custo_aquisicao', 'status', 'categoria', 'finalidade', 'data_saida', 'tipo_origem', 'mae_id', 'peso_nascimento', 'raca', 'sexo', 'nome', 'funcao_reprodutiva', 'piquete_id', 'data_entrada', 'identificacao', 'custo_e_estimativa'];
 
     protected $casts = [
         'data_saida' => 'date',
         'data_entrada' => 'date',
         'custo_aquisicao' => 'decimal:2',
         'peso_nascimento' => 'decimal:2',
+        'custo_e_estimativa' => 'boolean',
     ];
 
     // E4 (DA10): todo animal tem custo_aquisicao, em lote ou não (zero vale:

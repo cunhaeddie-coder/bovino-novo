@@ -71,6 +71,8 @@ final class FraseDoFato
             'confirmacao_prenhez' => "{$r} teve a prenhez conferida em {$dia}. Desfaça a confirmação antes.",
             'protocolo_reprodutivo' => "{$r} entrou num protocolo em {$dia}. Desfaça o protocolo antes.",
             'producao_leiteira' => "{$r} teve leite lançado em {$dia}. Desfaça o lançamento do leite antes.",
+            'desmama' => "{$r} foi desmamad{$o} em {$dia}. Desfaça a desmama antes.",
+            'nascimento' => "{$r} teve um parto em {$dia}. Desfaça o nascimento antes.",
             'reclassificacao_categoria' => "{$r} mudou de categoria em {$dia}. Desfaça a mudança antes.",
             'reclassificacao_finalidade' => "{$r} mudou de finalidade em {$dia}. Desfaça a mudança antes.",
             'venda' => "{$r} foi vendid{$o} em {$dia}. Anule a venda antes.",

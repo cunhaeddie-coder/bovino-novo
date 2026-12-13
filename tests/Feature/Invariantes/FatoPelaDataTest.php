@@ -173,7 +173,7 @@ class FatoPelaDataTest extends TestCase
                 $this->jose, $this->fazenda, $animal->id, 312.5, "{$dia} 08:00:00", $this->chave('pesagem')
             ),
             'mae' => app(NascimentoService::class)->registrar(
-                $this->jose, $this->fazenda, [['mae_id' => $animal->id, 'peso_nascimento' => 31.5]], "{$dia} 07:00:00", $this->chave('nasc')
+                $this->jose, $this->fazenda, [['mae_id' => $animal->id, 'sexo' => 'macho', 'peso_nascimento' => 31.5]], "{$dia} 07:00:00", $this->chave('nasc')
             ),
         };
     }

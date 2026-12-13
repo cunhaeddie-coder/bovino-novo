@@ -10,6 +10,7 @@ use App\Models\EtapaProtocolo;
 use App\Models\EventoSaude;
 use App\Models\Insumo;
 use App\Models\MarcacaoCio;
+use App\Models\Nascimento;
 use App\Models\Usuario;
 use App\Support\HojeDaFazenda;
 use App\Support\ResumoDoAnimal;
@@ -39,6 +40,7 @@ class FichaDoAnimal
             $this->prenhezes($animal),
             $this->protocolos($animal),
             $this->saude($animal),
+            $this->partos($animal),
             $this->compraDesfeita($animal),
             $this->vendaAnulada($animal),
             $this->cadastro($animal),
@@ -135,6 +137,19 @@ class FichaDoAnimal
                 'animais' => count($e->animal_ids ?? []),
             ];
         })->values()->all();
+    }
+
+    /** LC2.8: todo nascimento com a mãe (vivo ou morto), menos o desfeito (LC23): `{data, nascimento_id, filhotes, mortos, nasceu_morto}`. */
+    private function partos(Animal $animal): array
+    {
+        return Nascimento::where('fazenda_id', $animal->fazenda_id)->where('mae_id', $animal->id)
+            ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'nascimentos.id')->where('desfazeres.tipo', 'nascimento'))
+            ->get()
+            ->map(fn (Nascimento $n) => [
+                'data' => $n->data_nascimento->format('Y-m-d'), '_id' => $n->id, 'tipo' => 'parto',
+                'nascimento_id' => $n->id, 'filhotes' => array_map('intval', $n->animal_ids ?? []),
+                'mortos' => (int) $n->mortos, 'nasceu_morto' => (int) $n->mortos > 0,
+            ])->all();
     }
 
     /** E4-A1.12 (DE11): a compra que trouxe o animal e foi desfeita (a cria ao pé entra pela mesma compra). `por` é quem desfez. */

@@ -109,7 +109,7 @@ class DesmamaTest extends TestCase
         $this->assertSame($dia, $this->diaDe($linha->dia));
         $this->assertSame([...$machos, ...$femeas], array_map('intval', json_decode($linha->animal_ids, true)));
         $this->assertSame($this->bruno, (int) $linha->usuario_id);
-        $this->assertSame($this->bruno, (int) $this->eventos('desmama_registrada')->sole()->usuario_id, 'LACUNA: nome do evento');
+        $this->assertSame($this->bruno, (int) $this->eventos('desmama_registrada')->sole()->usuario_id, 'LC2.1: o nome do evento');
 
         // o rebanho passa a valer a mais: 3 x 1.950 + 2 x 1.780
         $this->assertEquals(9410, DB::table('animais')->whereIn('id', [...$machos, ...$femeas])->sum('custo_aquisicao'));
@@ -150,7 +150,7 @@ class DesmamaTest extends TestCase
 
     // ---- sem o valor: a pendência ----------------------------------------------------------
 
-    /** LACUNA: a forma das pendências (`valor_de_desmama` com os ids) é escolha minha. */
+    /** LC2.1 e LC2.12: o `valor_de_desmama` de `PendenciasDoRebanho::de()` traz os ids. */
     public function test_sem_o_valor_a_desmama_vale_e_o_valor_fica_pendente(): void
     {
         $a = $this->bezerro('macho');
@@ -195,10 +195,10 @@ class DesmamaTest extends TestCase
         $this->assertEquals(1, $this->animalDb($femea->id)->custo_e_estimativa);
         $this->assertEquals(1950, $this->animalDb($macho->id)->custo_aquisicao, 'o que já tinha valor não muda');
         $this->assertSame([], app(PendenciasDoRebanho::class)->de($this->bruno, $this->fazenda)['valor_de_desmama']);
-        $this->assertCount(1, $this->eventos('valor_de_desmama_aplicado'), 'LACUNA: nome do evento');
+        $this->assertCount(1, $this->eventos('valor_de_desmama_aplicado'), 'LC2.1: o nome do evento');
     }
 
-    /** LACUNA: as frases das duas recusas não estão no desenho; só a recusa e a falta de efeito são conferidas. */
+    /** LC2.13: as duas recusas (sem o valor do sexo; o animal não pendente), com as frases da FR1; só a recusa e a falta de efeito são conferidas. */
     public function test_usar_o_valor_recusa_sem_valor_nas_configuracoes_e_o_animal_que_nao_esta_pendente(): void
     {
         $semValor = $this->bezerro('femea');
@@ -232,7 +232,7 @@ class DesmamaTest extends TestCase
         $this->assertSame('jovem', $this->animalDb($nascida->id)->categoria);
     }
 
-    /** LACUNA: as frases de "só bezerros", "a sexar" e "não está ativo" não estão no desenho; só a recusa e a falta de efeito. */
+    /** LC2.14: sob a trava, `bezerro`, sexo informado e no rebanho; as frases estão na FR1, só a recusa e a falta de efeito são conferidas. */
     public function test_so_o_bezerro_ativo_e_com_sexo_desmama_e_nada_muda_se_um_falha(): void
     {
         $this->valores(1950.0, 1780.0);
@@ -288,7 +288,7 @@ class DesmamaTest extends TestCase
 
     // ---- as Configurações: o valor e a média das vendas ------------------------------------
 
-    /** LACUNA: o formato da leitura (`desmama.*`) e o que conta como "média das vendas" (o valor da venda por cabeça, só garrote e novilha). */
+    /** LC2.1 e LC2.11: o formato da leitura (`desmama.*`) e a média das vendas (soma dos valores sobre as cabeças, só garrote e novilha). */
     public function test_a_leitura_traz_a_media_das_vendas_de_garrotes_e_novilhas_ao_lado_do_valor(): void
     {
         $configuracoes = app(ConfiguracaoFazendaService::class);
@@ -352,7 +352,7 @@ class DesmamaTest extends TestCase
         $this->assertSame('desmama', $linha->tipo);
         $this->assertSame($r['desmama']->id, (int) $linha->registro_id);
         $this->assertSame('foi engano', $linha->motivo);
-        $this->assertSame($this->bruno, (int) $this->eventos('desmama_desfeita')->sole()->usuario_id, 'LACUNA: nome do evento');
+        $this->assertSame($this->bruno, (int) $this->eventos('desmama_desfeita')->sole()->usuario_id, 'LC2.1: o nome do evento');
         $depois = $this->retrato();
         $this->assertSame($antes['desmamas'], $depois['desmamas'], 'a desmama não muda (INV-026)');
         $this->assertSame($antes['desfazeres'] + 1, $depois['desfazeres']);
@@ -415,7 +415,7 @@ class DesmamaTest extends TestCase
 
         $mensagem = $this->recusado(fn () => $this->desfazer($r['desmama']->id, 'segunda'));
 
-        $this->assertStringContainsString('já foi desfeita', $mensagem, 'LACUNA: a frase');
+        $this->assertStringContainsString('já foi desfeita', $mensagem, 'LC2.4: a frase do já desfeito');
         $this->assertSame($antes, $this->retrato());
         $this->assertTrue($this->desfazer($r['desmama']->id, 'primeira')['reenvio_detectado']);
     }

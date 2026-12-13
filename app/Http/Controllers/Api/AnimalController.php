@@ -9,6 +9,7 @@ use App\Services\AnimalCadastroService;
 use App\Services\FichaDoAnimal;
 use App\Services\FuncaoReprodutivaService;
 use App\Services\NomeDoAnimalService;
+use App\Services\Rebanho\PendenciasDoRebanho;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -25,6 +26,7 @@ class AnimalController extends Controller
         private readonly NomeDoAnimalService $nomes,
         private readonly FuncaoReprodutivaService $funcoes,
         private readonly FichaDoAnimal $ficha,
+        private readonly PendenciasDoRebanho $pendencias,
     ) {}
 
     public function index(Request $request)
@@ -63,7 +65,8 @@ class AnimalController extends Controller
         }
         if ($request->boolean('pendente')) {
             $query->where('status', 'ativo')->where(function ($q) {
-                $q->where('sexo', Animal::SEXO_A_SEXAR)->orWhereNull('categoria');
+                $q->where('sexo', Animal::SEXO_A_SEXAR)->orWhereNull('categoria')
+                    ->orWhere(fn ($valor) => PendenciasDoRebanho::valorPendente($valor));
             });
         }
         if (! empty($dados['finalidade'])) {
@@ -87,14 +90,14 @@ class AnimalController extends Controller
         }
 
         // Resumo (DA7): animais ativos da fazenda, sem os filtros do pedido.
-        $resumo = DB::table('animais')->where('fazenda_id', $fazendaId)->where('status', 'ativo')
-            ->selectRaw('COALESCE(SUM(CASE WHEN sexo = ? THEN 1 ELSE 0 END), 0) as a_sexar', [Animal::SEXO_A_SEXAR])
-            ->selectRaw('COALESCE(SUM(CASE WHEN categoria IS NULL THEN 1 ELSE 0 END), 0) as sem_categoria')
-            ->first();
+        $pendencias = $this->pendencias->ler($fazendaId);
 
         return response()->json([
             'animais' => $query->orderBy('id')->get(),
-            'pendencias' => ['a_sexar' => (int) $resumo->a_sexar, 'sem_categoria' => (int) $resumo->sem_categoria],
+            'pendencias' => [
+                'a_sexar' => $pendencias['a_sexar'], 'sem_categoria' => $pendencias['sem_categoria'],
+                'valor_de_desmama' => count($pendencias['valor_de_desmama']), 'sugestoes' => $pendencias['sugestoes'],
+            ],
         ]);
     }
 
