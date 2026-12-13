@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\Schema;
 //    mais recente da compra que tem o animal;
 //  - nascido: o dia do nascimento (`nascimentos.data_nascimento`, hora de parede);
 //  - transferido para cá: o dia do instante da transferência, no horário da fazenda de
-//    ORIGEM (DE14; é o `diaDe()` dela), com o fuso congelado de `fazendas.fuso`.
+//    DESTINO (DAr13, "cada lado usa o horário dele"; é o `diaDe()` dela, o mesmo dia que o
+//    `TransferenciaFazendaService` grava daqui em diante), com o fuso congelado de `fazendas.fuso`.
 // O down() PARA, sem apagar nada, se houver animal `desfeito` (status que só existe com a
 // coluna: o estado não cabe sem ela).
 return new class extends Migration
@@ -42,7 +43,7 @@ return new class extends Migration
 
         $transferencias = DB::table('transferencia_animal')
             ->join('transferencias_fazenda', 'transferencias_fazenda.id', '=', 'transferencia_animal.transferencia_id')
-            ->join('fazendas', 'fazendas.id', '=', 'transferencias_fazenda.fazenda_origem_id')
+            ->join('fazendas', 'fazendas.id', '=', 'transferencias_fazenda.fazenda_destino_id')
             ->get(['transferencia_animal.animal_destino_id', 'transferencias_fazenda.data_transferencia', 'fazendas.fuso']);
         foreach ($transferencias as $linha) {
             $dia = Carbon::parse($linha->data_transferencia, 'UTC')->setTimezone($linha->fuso ?: 'America/Sao_Paulo')->format('Y-m-d');

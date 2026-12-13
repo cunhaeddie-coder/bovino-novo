@@ -226,13 +226,23 @@ class DataRealTest extends TestCase
         $this->assertNull(DB::table('etapas_protocolo')->where('protocolo_reprodutivo_id', $protocolo)->where('tipo', 'prostaglandina')->value('data_realizada'));
     }
 
-    public function test_a_feita_em_so_aceita_o_dia_no_formato_aaaa_mm_dd(): void
+    /**
+     * LC22: o site de hoje manda o dia com hora (00:00:00). A API aceita `Y-m-d` e `Y-m-d H:i:s`, grava sempre
+     * "dia 00:00:00" (descarta a hora mandada) e recusa qualquer outro formato.
+     */
+    public function test_a_feita_em_aceita_o_dia_com_ou_sem_hora_e_recusa_outro_formato(): void
     {
         $protocolo = $this->protocolo('2026-12-01');
 
         $this->como($this->token)->postJson("/api/protocolos-reprodutivos/{$protocolo}/etapas", [
-            'tipo_etapa' => 'prostaglandina', 'data_realizada' => '2026-12-04 00:00:00',
+            'tipo_etapa' => 'prostaglandina', 'data_realizada' => '04/12/2026',
         ])->assertStatus(422);
+        $this->assertNull(DB::table('etapas_protocolo')->where('protocolo_reprodutivo_id', $protocolo)->where('tipo', 'prostaglandina')->value('data_realizada'));
+
+        $this->como($this->token)->postJson("/api/protocolos-reprodutivos/{$protocolo}/etapas", [
+            'tipo_etapa' => 'prostaglandina', 'data_realizada' => '2026-12-04 09:37:12',
+        ])->assertOk();
+        $this->assertSame('2026-12-04 00:00:00', (string) DB::table('etapas_protocolo')->where('protocolo_reprodutivo_id', $protocolo)->where('tipo', 'prostaglandina')->value('data_realizada'));
     }
 
     // ---- desligado em (funcionário) ------------------------------------------
@@ -276,11 +286,16 @@ class DataRealTest extends TestCase
         $this->assertSame('ativo', DB::table('funcionarios')->where('id', $funcionario)->value('status'));
     }
 
-    public function test_o_desligado_em_so_aceita_o_dia_no_formato_aaaa_mm_dd(): void
+    /** LC22: o site de hoje manda o dia com hora (08:00:00). Aceita `Y-m-d` e `Y-m-d H:i:s`, grava "dia 00:00:00" e recusa outro formato. */
+    public function test_o_desligado_em_aceita_o_dia_com_ou_sem_hora_e_recusa_outro_formato(): void
     {
         $funcionario = $this->funcionario($this->fazenda, $this->jose, '2026-11-20');
 
-        $this->como($this->token)->postJson("/api/funcionarios/{$funcionario}/desligar", ['data_desligamento' => '2026-12-04 08:00:00'])->assertStatus(422);
+        $this->como($this->token)->postJson("/api/funcionarios/{$funcionario}/desligar", ['data_desligamento' => '04/12/2026'])->assertStatus(422);
+        $this->assertSame('ativo', DB::table('funcionarios')->where('id', $funcionario)->value('status'));
+
+        $this->como($this->token)->postJson("/api/funcionarios/{$funcionario}/desligar", ['data_desligamento' => '2026-12-04 08:00:00'])->assertOk();
+        $this->assertSame('2026-12-04 00:00:00', (string) DB::table('funcionarios')->where('id', $funcionario)->value('data_desligamento'));
     }
 
     /** O depois de hoje do desligamento é o dia da fazenda: Acre às 02:30 UTC de 08/12 ainda é 07/12. */

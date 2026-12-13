@@ -13,7 +13,8 @@ use Illuminate\Support\Carbon;
  *  - o animal `desfeito`, em qualquer dia (DE4);
  *  - o dia antes da `data_entrada` (FD2). O animal sem `data_entrada` (o rebanho que já existia)
  *    não tem limite;
- *  - o dia depois da `data_saida`, no animal que saiu (DP3).
+ *  - o dia depois da `data_saida`, no animal que saiu (DP3); o que saiu sem `data_saida` (dado antigo) não está no
+ *    rebanho para dia nenhum.
  * Vale na saúde, no leite, no protocolo (cumprir etapa), no cio, na prenhez, na pesagem e na mãe
  * do nascimento. O animal de menor id que falha é o que a frase cita.
  */
@@ -42,10 +43,20 @@ final class PresencaNoRebanho
             }
 
             $saida = self::dia($animal->data_saida ?? null);
+            if ($saida === null && ($animal->status ?? 'ativo') !== 'ativo') {
+                // Saiu sem o dia gravado (dado antigo): não há como dizer que o fato é de antes. Recusa, como o "ativo hoje" de antes.
+                throw new DomainException($rotulo(true).' não está no rebanho.');
+            }
             if ($saida !== null && ($animal->status ?? 'ativo') !== 'ativo' && $dia > $saida) {
                 throw new DomainException($rotulo(true).' saiu do rebanho em '.self::br($saida).'. A data não pode ser depois disso.');
             }
         }
+    }
+
+    /** O dia (AAAA-MM-DD) de uma data de fato, como ela foi escrita (o texto, sem trocar de fuso). */
+    public static function diaDoFato(string $data): string
+    {
+        return Carbon::parse($data)->format('Y-m-d');
     }
 
     private static function dia(mixed $valor): ?string

@@ -307,10 +307,11 @@ class MigracaoDesfazerTest extends TestCase
             'chave_idempotencia' => 'n-1', 'created_at' => now(), 'updated_at' => now(),
         ]);
 
-        // 02/12 01:30 UTC é 01/12 21:30 em Cuiabá (UTC-4): o dia é o da origem, 01/12.
+        // 02/12 03:30 UTC é 01/12 23:30 em Cuiabá (UTC-4, a origem) e 02/12 00:30 em São Paulo (UTC-3, o
+        // destino): a chegada vale pelo dia do destino, 02/12 (DAr13), como o serviço grava daqui em diante.
         $transferencia = DB::table('transferencias_fazenda')->insertGetId([
             'fazenda_origem_id' => $origem->id, 'fazenda_destino_id' => $destino->id, 'chave_idempotencia' => 't-1',
-            'data_transferencia' => '2026-12-02 01:30:00', 'created_at' => now(), 'updated_at' => now(),
+            'data_transferencia' => '2026-12-02 03:30:00', 'created_at' => now(), 'updated_at' => now(),
         ]);
         DB::table('transferencia_animal')->insert([
             'transferencia_id' => $transferencia, 'animal_origem_id' => $animalOrigem, 'animal_destino_id' => $animalDestino,
@@ -326,7 +327,7 @@ class MigracaoDesfazerTest extends TestCase
         $this->assertSame('2026-10-03', $dia($nascido));
         $this->assertNull($dia($doInicial));
         $this->assertNull($dia($animalOrigem), 'o da origem saiu: não ganha entrada');
-        $this->assertSame('2026-12-01', $dia($animalDestino));
+        $this->assertSame('2026-12-02', $dia($animalDestino), 'o dia do destino, não o da origem (01/12)');
     }
 
     public function test_down_da_entrada_para_com_animal_desfeito_e_desce_com_animal_com_e_sem_compra(): void

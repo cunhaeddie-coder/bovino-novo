@@ -179,18 +179,19 @@ class FatoPelaDataTest extends TestCase
     }
 
     /**
-     * O protocolo é montado direto no banco, com início em 01/11/2026 e só a etapa de implante feita:
+     * O protocolo é montado direto no banco, com início em 01/01/2018 (antes de toda data de fato destes testes:
+     * a feita em antes do começo é a regra da DE8, provada no DataRealTest) e só a etapa de implante feita:
      * assim o teste não depende de a saída ter fechado as etapas (FD1) e prova só a data (INV-072).
      */
     private function cumprirEtapa(Animal $animal, string $dia): void
     {
         $protocolo = ProtocoloReprodutivo::create([
-            'fazenda_id' => $this->fazenda, 'animal_ids' => [$animal->id], 'data_inicio' => '2026-11-01 08:00:00',
+            'fazenda_id' => $this->fazenda, 'animal_ids' => [$animal->id], 'data_inicio' => '2018-01-01 08:00:00',
             'status' => 'em_andamento', 'chave_idempotencia' => $this->chave('prot'),
         ]);
-        EtapaProtocolo::create(['fazenda_id' => $this->fazenda, 'protocolo_reprodutivo_id' => $protocolo->id, 'tipo' => 'implante', 'data_prevista' => '2026-11-01', 'data_realizada' => '2026-11-01 08:00:00']);
-        EtapaProtocolo::create(['fazenda_id' => $this->fazenda, 'protocolo_reprodutivo_id' => $protocolo->id, 'tipo' => 'prostaglandina', 'data_prevista' => '2026-11-08']);
-        EtapaProtocolo::create(['fazenda_id' => $this->fazenda, 'protocolo_reprodutivo_id' => $protocolo->id, 'tipo' => 'retirada_ia', 'data_prevista' => '2026-11-10']);
+        EtapaProtocolo::create(['fazenda_id' => $this->fazenda, 'protocolo_reprodutivo_id' => $protocolo->id, 'tipo' => 'implante', 'data_prevista' => '2018-01-01', 'data_realizada' => '2018-01-01 08:00:00']);
+        EtapaProtocolo::create(['fazenda_id' => $this->fazenda, 'protocolo_reprodutivo_id' => $protocolo->id, 'tipo' => 'prostaglandina', 'data_prevista' => '2018-01-08']);
+        EtapaProtocolo::create(['fazenda_id' => $this->fazenda, 'protocolo_reprodutivo_id' => $protocolo->id, 'tipo' => 'retirada_ia', 'data_prevista' => '2018-01-10']);
 
         app(ProtocoloReprodutivoService::class)->cumprirEtapa($this->jose, $protocolo->id, 'prostaglandina', "{$dia} 00:00:00");
     }
@@ -209,7 +210,8 @@ class FatoPelaDataTest extends TestCase
         return match ($lugar) {
             'saude' => EventoSaude::count() + ConsumoInsumo::count(),
             'leite' => ProducaoLeiteira::count(),
-            'protocolo' => EtapaProtocolo::whereNotNull('data_realizada')->count(),
+            // O implante já nasce feito com o protocolo montado pelo teste: só a etapa que o fato cumpre conta.
+            'protocolo' => EtapaProtocolo::where('tipo', 'prostaglandina')->whereNotNull('data_realizada')->count(),
             'cio' => MarcacaoCio::count(),
             'prenhez' => ConfirmacaoPrenhez::count(),
             'pesagem' => Pesagem::count(),

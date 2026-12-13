@@ -2,6 +2,8 @@
 
 namespace App\Support\Rebanho;
 
+use App\Support\RotuloDoAnimal;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -77,6 +79,37 @@ final class SaidaDoRebanho
                 DB::table('protocolos_reprodutivos')->where('id', $protocolo)->update(['interrompido_em' => null, 'updated_at' => now()]);
             }
         }
+    }
+
+    /**
+     * A frase da etapa fechada pela saída (LC26): "não feita: a vaca nº 17 saiu do rebanho em 05/12/2026". O animal é o do
+     * protocolo que saiu por aquela saída (LC27: a que tirou o último); com mais de um, o de menor id. `$comPrefixo` falso
+     * devolve só "a vaca nº 17 saiu do rebanho em 05/12/2026", para a recusa de cumprir a etapa.
+     *
+     * @param  object  $etapa  a linha da etapa (`nao_feita_em`, `saida_tipo`, `saida_id`)
+     * @param  array<int, int>  $animalIdsDoProtocolo
+     */
+    public static function fraseDaEtapa(object $etapa, array $animalIdsDoProtocolo, bool $comPrefixo = true): ?string
+    {
+        if ($etapa->nao_feita_em === null) {
+            return null;
+        }
+
+        $quemSaiu = match ($etapa->saida_tipo) {
+            'venda' => json_decode((string) DB::table('vendas')->where('id', $etapa->saida_id)->value('animal_ids'), true),
+            'morte' => json_decode((string) DB::table('mortes')->where('id', $etapa->saida_id)->value('animal_ids'), true),
+            'transferencia' => DB::table('transferencia_animal')->where('transferencia_id', $etapa->saida_id)->pluck('animal_origem_id')->all(),
+            default => [],
+        };
+        $candidatos = array_values(array_intersect(array_map('intval', $animalIdsDoProtocolo), array_map('intval', $quemSaiu ?: [])));
+        sort($candidatos);
+        $animalId = $candidatos[0] ?? (min($animalIdsDoProtocolo) ?: 0);
+        $animal = DB::table('animais')->where('id', $animalId)->first(['id', 'sexo', 'categoria']);
+
+        $rotulo = RotuloDoAnimal::de($animal->sexo ?? null, $animal->categoria ?? null, $animalId);
+        $dia = Carbon::parse((string) $etapa->nao_feita_em)->format('d/m/Y');
+
+        return ($comPrefixo ? 'não feita: ' : '')."{$rotulo} saiu do rebanho em {$dia}";
     }
 
     /**

@@ -6,6 +6,7 @@ use App\Models\Animal;
 use App\Models\Morte;
 use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\Rebanho\SaidaDoRebanho;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -99,6 +100,9 @@ class MorteService
                     'data_morte' => $dataMorte,
                     'chave_idempotencia' => $chaveIdempotencia,
                 ]);
+
+                // FD1 (DE7): as etapas abertas dos protocolos dos animais que morreram ficam "não feitas", pela morte.
+                SaidaDoRebanho::fecharProtocolos(array_map('intval', $animalIds), $dataSaida, 'morte', $morte->id);
 
                 $this->registrarEvento('morte_registrada', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'morte_registrada', 'morte_id' => $morte->id,

@@ -8,6 +8,7 @@ use App\Models\EtapaProtocolo;
 use App\Models\MarcacaoCio;
 use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\Rebanho\PresencaNoRebanho;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -17,7 +18,7 @@ use Illuminate\Support\Facades\DB;
  * O núcleo do Vertical 17 (Marcação de Cio + Confirmação de Prenhez —
  * metade Confirmação de Prenhez). Mesma forma exata de MarcacaoCioService —
  * fato separado, decisão do produtor (VERTICAL-MARCACAO-CIO-PRENHEZ.md §2).
- * INSERT puro, sem lockForUpdate() — hipótese a confirmar no spike.
+ * INSERT puro; a vaca é travada para a INV-072 (DE6).
  */
 class ConfirmacaoPrenhezService
 {
@@ -57,9 +58,6 @@ class ConfirmacaoPrenhezService
         if (! $vaca) {
             throw new DomainException("Vaca #{$vacaId} não encontrada ou não pertence a esta Fazenda.");
         }
-        if ($vaca->status !== 'ativo') {
-            throw new DomainException("A vaca nº {$vaca->id} não está no rebanho.");
-        }
         if ($vaca->sexo === Animal::SEXO_A_SEXAR) {
             throw new DomainException("Vaca #{$vacaId} está sem sexo definido: informe o sexo em Animais antes de usar na Reprodução.");
         }
@@ -75,18 +73,24 @@ class ConfirmacaoPrenhezService
             throw new DomainException('Escolha o tipo de exame: toque, ultrassom, exame de sangue ou exame de leite.');
         }
 
-        // SCHEMA-CONTRATO-MARCACAO-CIO-PRENHEZ.md §3 — só existe data de
-        // parto estimada quando o resultado é positivo; a duração de
-        // gestação bovina padrão (283 dias) é fato zootécnico, não decisão
-        // de produto.
-        // P10 (a): conta da cobertura (o último cio ou a última inseminação até a data do exame).
-        $base = $resultado === 'positivo' ? $this->baseDoParto($fazendaId, $vacaId, $dataConfirmacao) : null;
-        $dataPartoEstimada = $base ? Carbon::parse($base['data'])->addDays(self::DIAS_GESTACAO_BOVINA)->toDateString() : null;
-        $baseParto = $base['tipo'] ?? null;
-        $dataBaseParto = $base['data'] ?? null;
+        $dia = PresencaNoRebanho::diaDoFato($dataConfirmacao);
 
         try {
-            $confirmacao = DB::transaction(function () use ($usuarioId, $fazendaId, $vacaId, $resultado, $tipoExame, $dataConfirmacao, $dataPartoEstimada, $baseParto, $dataBaseParto, $chaveIdempotencia) {
+            $confirmacao = DB::transaction(function () use ($usuarioId, $fazendaId, $vacaId, $resultado, $tipoExame, $dataConfirmacao, $chaveIdempotencia, $dia) {
+                // INV-072 (DE6): a vaca travada e conferida pelo dia do exame (e não por "ativo hoje").
+                PresencaNoRebanho::conferir(app(Travas::class)->animais([$vacaId]), $dia);
+
+                // SCHEMA-CONTRATO-MARCACAO-CIO-PRENHEZ.md §3 — só existe data de
+                // parto estimada quando o resultado é positivo; a duração de
+                // gestação bovina padrão (283 dias) é fato zootécnico, não decisão
+                // de produto.
+                // P10 (a): conta da cobertura (o último cio ou a última inseminação até a data do exame).
+                // Lida sob a trava da vaca: um cio lançado ao mesmo tempo entra ou sai por inteiro.
+                $base = $resultado === 'positivo' ? $this->baseDoParto($fazendaId, $vacaId, $dataConfirmacao) : null;
+                $dataPartoEstimada = $base ? Carbon::parse($base['data'])->addDays(self::DIAS_GESTACAO_BOVINA)->toDateString() : null;
+                $baseParto = $base['tipo'] ?? null;
+                $dataBaseParto = $base['data'] ?? null;
+
                 $confirmacao = ConfirmacaoPrenhez::create([
                     'fazenda_id' => $fazendaId,
                     'vaca_id' => $vacaId,

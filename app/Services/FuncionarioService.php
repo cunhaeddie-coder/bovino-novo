@@ -10,6 +10,7 @@ use App\Models\ObrigacaoFinanceira;
 use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
+use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -98,8 +99,19 @@ class FuncionarioService
             return $funcionario;
         }
 
-        DB::transaction(function () use ($funcionario, $dataDesligamento, $usuarioId) {
-            $funcionario->update(['status' => 'desligado', 'data_desligamento' => $dataDesligamento]);
+        // INV-008 (DE8): o dia escolhido, gravado como "dia 00:00:00" (a hora que vier é descartada, LC22). Nem depois de hoje
+        // (no horário da fazenda), nem antes da contratação.
+        $dia = Carbon::parse($dataDesligamento)->format('Y-m-d');
+        if ($dia > HojeDaFazenda::de($funcionario->fazenda_id)->data()) {
+            throw new DomainException('A data não pode ser depois de hoje.');
+        }
+        $contratacao = Carbon::parse($funcionario->data_contratacao)->format('Y-m-d');
+        if ($dia < $contratacao) {
+            throw new DomainException('A data não pode ser antes da contratação ('.Carbon::createFromFormat('!Y-m-d', $contratacao)->format('d/m/Y').').');
+        }
+
+        DB::transaction(function () use ($funcionario, $dia, $usuarioId) {
+            $funcionario->update(['status' => 'desligado', 'data_desligamento' => $dia.' 00:00:00']);
 
             $this->registrarEvento('funcionario_desligado', $funcionario->fazenda_id, $funcionario->chave_idempotencia.':desligamento', [
                 'tipo' => 'funcionario_desligado', 'funcionario_id' => $funcionario->id,

@@ -7,6 +7,9 @@ use App\Models\EtapaProtocolo;
 use App\Models\Papel;
 use App\Models\ProtocoloReprodutivo;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\HojeDaFazenda;
+use App\Support\Rebanho\PresencaNoRebanho;
+use App\Support\Rebanho\SaidaDoRebanho;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -121,7 +124,14 @@ class ProtocoloReprodutivoService
             throw new DomainException("tipo_etapa precisa ser 'implante', 'prostaglandina' ou 'retirada_ia' (recebido: {$tipoEtapa}).");
         }
 
-        return DB::transaction(function () use ($usuarioId, $protocoloId, $tipoEtapa, $dataRealizada) {
+        // INV-008 (DE8): o dia escolhido (a hora que vier é descartada: grava "dia 00:00:00", LC22). O "hoje" é o da fazenda.
+        $dia = PresencaNoRebanho::diaDoFato($dataRealizada);
+        $hoje = HojeDaFazenda::de($protocolo->fazenda_id);
+        $animalIds = array_map('intval', $protocolo->animal_ids ?? []);
+
+        return DB::transaction(function () use ($usuarioId, $protocoloId, $tipoEtapa, $dia, $hoje, $animalIds) {
+            // INV-072 (DE6): os animais primeiro, em ordem de id, como a venda e a morte, que depois mexem nas etapas.
+            $linhas = app(Travas::class)->animais($animalIds);
             $protocolo = ProtocoloReprodutivo::lockForUpdate()->findOrFail($protocoloId);
 
             $etapa = EtapaProtocolo::where('protocolo_reprodutivo_id', $protocoloId)
@@ -133,11 +143,39 @@ class ProtocoloReprodutivoService
                 return ['reenvio_detectado' => true, 'protocolo' => $protocolo, 'etapa' => $etapa];
             }
 
+            if ($etapa->nao_feita_em !== null) {
+                // FD1: a saída fechou a etapa. A frase é a da lista ("não feita: …"), com a recusa na frente.
+                throw new DomainException('Esta etapa não pode ser feita: '.SaidaDoRebanho::fraseDaEtapa($etapa, $animalIds, false).'.');
+            }
+
             if ($protocolo->status !== 'em_andamento') {
                 throw new DomainException("Protocolo #{$protocoloId} não está em andamento (status atual: {$protocolo->status}).");
             }
 
-            $etapa->update(['data_realizada' => $dataRealizada]);
+            if ($dia > $hoje->data()) {
+                throw new DomainException('A data não pode ser depois de hoje.');
+            }
+            $comeco = $protocolo->data_inicio->format('Y-m-d');
+            if ($dia < $comeco) {
+                throw new DomainException('A data não pode ser antes do começo do protocolo ('.Carbon::createFromFormat('!Y-m-d', $comeco)->format('d/m/Y').').');
+            }
+
+            // O protocolo de vários animais vale enquanto algum deles estava no rebanho no dia (LC27): só recusa quando nenhum estava.
+            $recusa = null;
+            foreach ($linhas as $linha) {
+                try {
+                    PresencaNoRebanho::conferir([$linha], $dia);
+                    $recusa = null;
+                    break;
+                } catch (DomainException $e) {
+                    $recusa ??= $e;
+                }
+            }
+            if ($recusa !== null) {
+                throw $recusa;
+            }
+
+            $etapa->update(['data_realizada' => $dia.' 00:00:00']);
 
             $etapasCumpridas = EtapaProtocolo::where('protocolo_reprodutivo_id', $protocoloId)
                 ->whereNotNull('data_realizada')

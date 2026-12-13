@@ -221,6 +221,11 @@ class VendaService
                     $this->criarParcelasDeclaradas($obrigacao, $parcelas, $diaDaVenda, $usuarioId);
                 }
 
+                // FD1 (DE7, LC20): as etapas abertas dos protocolos dos animais vendidos ficam "não feitas", e o `saida_id`
+                // é o id da RAIZ da cadeia (aqui, a própria venda) para o anular e a correção acharem as etapas qualquer
+                // que seja a versão. A venda da troca (o animal entregue em pagamento) passa por aqui também.
+                SaidaDoRebanho::fecharProtocolos(array_map('intval', $idsVendidos), $diaDaVenda, 'venda', $venda->id);
+
                 $this->registrarEvento('venda_concluida', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'venda_concluida', 'venda_id' => $venda->id, 'fazenda_id' => $fazendaId,
                 ], $usuarioId);
@@ -306,9 +311,11 @@ class VendaService
         $this->garantirVersaoAtual($versao, $horario, 'corrigir');
 
         $idsQueSaem = array_values(array_diff($idsDaVersao, $novosAnimalIds));
+        // LC20: as etapas fechadas pela venda têm o id da raiz da cadeia; lido aqui, fora da transação (a cadeia não muda).
+        $raizId = $this->raizDaCadeia($versao)->id;
 
         try {
-            return DB::transaction(function () use ($usuarioId, $versao, $fazendaId, $idsDaVersao, $idsQueSaem, $novosAnimalIds, $novoValorBruto, $chaveIdempotencia, $horario) {
+            return DB::transaction(function () use ($usuarioId, $versao, $fazendaId, $idsDaVersao, $idsQueSaem, $novosAnimalIds, $novoValorBruto, $chaveIdempotencia, $horario, $raizId) {
                 // V2 — duas correções simultâneas da mesma versão: a segunda
                 // espera este lock, vê a primeira e é recusada. O UNIQUE em
                 // vendas.venda_original_id é a última barreira.
@@ -371,6 +378,10 @@ class VendaService
                     foreach ($animaisQueVoltam as $animal) {
                         $animal->update(['status' => 'ativo', 'data_saida' => null]);
                     }
+
+                    // LC20: o animal que volta reabre as etapas que a venda fechou, só as dele. A correção só tira animais da
+                    // venda (nunca põe um novo), então não há o que fechar nela: o `fecharProtocolos` é só do registrar.
+                    SaidaDoRebanho::reabrirProtocolos('venda', $raizId, $animaisQueVoltam->pluck('id')->map(fn ($id) => (int) $id)->all());
                 }
 
                 [$deducaoFiscal, $ehPremissa, $taxaAplicada] = $this->calcularDeducaoFiscal($fazendaId, $novoValorBruto);

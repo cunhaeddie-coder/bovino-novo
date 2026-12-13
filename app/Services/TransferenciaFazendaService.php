@@ -8,6 +8,7 @@ use App\Models\Papel;
 use App\Models\TransferenciaAnimal;
 use App\Models\TransferenciaFazenda;
 use App\Support\HojeDaFazenda;
+use App\Support\Rebanho\SaidaDoRebanho;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -81,9 +82,11 @@ class TransferenciaFazendaService
 
         // O dia de saída é o da origem (DAr13, FU5), lido antes da transação.
         $horarioDaOrigem = HojeDaFazenda::de($fazendaOrigem);
+        // O dia de chegada é o do destino (DAr13, "cada lado usa o horário dele"): é a `data_entrada` dos animais novos (DE6).
+        $diaNoDestino = HojeDaFazenda::de($fazendaDestino)->data();
 
         try {
-            return DB::transaction(function () use ($fazendaOrigemId, $fazendaDestinoId, $animalIds, $chaveIdempotencia, $horarioDaOrigem) {
+            return DB::transaction(function () use ($fazendaOrigemId, $fazendaDestinoId, $animalIds, $chaveIdempotencia, $horarioDaOrigem, $diaNoDestino) {
                 $animaisOrigem = Animal::whereIn('id', $animalIds)
                     ->where('fazenda_id', $fazendaOrigemId)
                     ->lockForUpdate()
@@ -153,6 +156,7 @@ class TransferenciaFazendaService
                         'raca' => $animalOrigem->raca,
                         'sexo' => $animalOrigem->sexo,
                         'tipo_origem' => $animalOrigem->tipo_origem,
+                        'data_entrada' => $diaNoDestino,
                     ]);
 
                     TransferenciaAnimal::create([
@@ -163,6 +167,9 @@ class TransferenciaFazendaService
 
                     $animaisDestino[] = $animalDestino;
                 }
+
+                // FD1 (DE7): as etapas abertas dos protocolos dos animais que saíram ficam "não feitas", pela transferência.
+                SaidaDoRebanho::fecharProtocolos($animaisOrigem->pluck('id')->map(fn ($id) => (int) $id)->all(), $horarioDaOrigem->data(), 'transferencia', $transferencia->id);
 
                 return [
                     'reenvio_detectado' => false,

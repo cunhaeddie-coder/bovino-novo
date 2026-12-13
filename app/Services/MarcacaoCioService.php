@@ -6,6 +6,7 @@ use App\Models\Animal;
 use App\Models\MarcacaoCio;
 use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\Rebanho\PresencaNoRebanho;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -55,9 +56,6 @@ class MarcacaoCioService
         if (! $vaca) {
             throw new DomainException("Vaca #{$vacaId} não encontrada ou não pertence a esta Fazenda.");
         }
-        if ($vaca->status !== 'ativo') {
-            throw new DomainException("A vaca nº {$vaca->id} não está no rebanho.");
-        }
         $this->exigirSexo($vaca, Animal::SEXO_FEMEA, 'Vaca');
 
         $rufiao = Animal::where('fazenda_id', $fazendaId)->where('id', $rufiaoId)->first();
@@ -69,9 +67,18 @@ class MarcacaoCioService
         }
         $this->exigirSexo($rufiao, Animal::SEXO_MACHO, 'Rufião');
         $this->exigirQuemMonta($rufiao);
+        $dia = PresencaNoRebanho::diaDoFato($dataMarcacao);
 
         try {
-            $marcacao = DB::transaction(function () use ($usuarioId, $fazendaId, $vacaId, $rufiaoId, $dataMarcacao, $chaveIdempotencia) {
+            $marcacao = DB::transaction(function () use ($usuarioId, $fazendaId, $vacaId, $rufiaoId, $dataMarcacao, $chaveIdempotencia, $dia) {
+                // INV-072 (DE6): a vaca e o rufião travados em ordem de id. A vaca vale pela data do cio (e não por "ativo hoje":
+                // o cio de antes da venda, lançado depois, entra); o rufião tem de estar no rebanho agora, sob a trava.
+                $linhas = app(Travas::class)->animais([$vacaId, $rufiaoId]);
+                PresencaNoRebanho::conferir($linhas->where('id', $vacaId), $dia);
+                if ($linhas->firstWhere('id', $rufiaoId)?->status !== 'ativo') {
+                    throw new DomainException("O nº {$rufiaoId} não está no rebanho.");
+                }
+
                 $marcacao = MarcacaoCio::create([
                     'fazenda_id' => $fazendaId,
                     'vaca_id' => $vacaId,

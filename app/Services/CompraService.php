@@ -11,6 +11,7 @@ use App\Models\Papel;
 use App\Services\Concerns\ConfereFornecedorDaGravacao;
 use App\Services\Concerns\DeclaraParcelas;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\Rebanho\PresencaNoRebanho;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -149,6 +150,7 @@ class CompraService
                         'categoria' => $item['categoria'],
                         'raca' => $item['raca'],
                         'mae_id' => $item['mae_indice'] === null ? null : $animaisCriados[$item['mae_indice']]->id,
+                        'data_entrada' => PresencaNoRebanho::diaDoFato($dataCompra),
                     ];
                     if ($item['sexo'] !== null) {
                         $atributos['sexo'] = $item['sexo'];

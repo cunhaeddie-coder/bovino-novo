@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\ProtocoloReprodutivo;
 use App\Services\Acesso;
 use App\Services\ProtocoloReprodutivoService;
+use App\Support\Rebanho\SaidaDoRebanho;
 use Illuminate\Http\Request;
 
 /**
@@ -27,6 +28,13 @@ class ProtocoloReprodutivoController extends Controller
             ->with('etapas')
             ->orderByDesc('data_inicio')
             ->get();
+
+        // LC26: a frase da etapa fechada pela saída, escrita pela API ("não feita: a vaca nº 17 saiu do rebanho em 05/12/2026").
+        foreach ($protocolos as $protocolo) {
+            foreach ($protocolo->etapas as $etapa) {
+                $etapa->setAttribute('nao_feita', SaidaDoRebanho::fraseDaEtapa($etapa, $protocolo->animal_ids ?? []));
+            }
+        }
 
         return response()->json(['protocolos' => $protocolos]);
     }
@@ -59,7 +67,8 @@ class ProtocoloReprodutivoController extends Controller
     {
         $dados = $request->validate([
             'tipo_etapa' => ['required', 'string'],
-            'data_realizada' => ['required', 'string'],
+            // LC22: o dia, com ou sem hora (o site de hoje manda "AAAA-MM-DD 00:00:00"); a API grava o dia.
+            'data_realizada' => ['required', 'date_format:Y-m-d,Y-m-d H:i:s'],
         ]);
 
         $resultado = $this->protocolos->cumprirEtapa(

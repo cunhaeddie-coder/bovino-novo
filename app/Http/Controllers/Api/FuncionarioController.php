@@ -59,7 +59,10 @@ class FuncionarioController extends Controller
 
     public function desligar(Request $request, int $funcionario)
     {
-        $dados = $request->validate(['data_desligamento' => ['required', 'string']]);
+        $dados = $request->validate([
+            // LC22: o dia, com ou sem hora (o site de hoje manda "AAAA-MM-DD 08:00:00"); a API grava o dia.
+            'data_desligamento' => ['required', 'date_format:Y-m-d,Y-m-d H:i:s'],
+        ]);
 
         $resultado = $this->funcionarios->desligar($request->user()->id, $funcionario, $dados['data_desligamento']);
 

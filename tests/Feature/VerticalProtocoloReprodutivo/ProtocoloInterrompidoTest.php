@@ -217,4 +217,68 @@ class ProtocoloInterrompidoTest extends TestCase
         $this->assertNotNull($etapas['prostaglandina']->nao_feita_em);
         $this->assertSame('morte', $etapas['prostaglandina']->saida_tipo);
     }
+
+    /**
+     * LC20: a correção que devolve um animal reabre só as etapas dele, e as do outro animal da mesma venda continuam
+     * fechadas, com o id da raiz da cadeia. A correção só tira animais da venda (nunca põe um), então não há etapa a fechar nela.
+     */
+    public function test_corrigir_a_venda_reabre_so_as_etapas_do_animal_que_volta(): void
+    {
+        $mimosa = $this->vaca(2840.0);
+        $estrela = $this->vaca(3195.0);
+        $daMimosa = $this->protocoloDe($mimosa);
+        $daEstrela = $this->protocoloDe($estrela, '2026-12-02');
+        $vendaId = app(VendaService::class)->registrar($this->jose, $this->fazenda, [$mimosa->id, $estrela->id], 9120.0, '2026-12-05 10:00:00', 'venda-'.(++$this->contador).'-'.uniqid())['venda']->id;
+
+        $correcao = app(VendaService::class)->corrigir($this->jose, $vendaId, [$estrela->id], 4630.0, 'corrigir-'.uniqid());
+        $this->assertFalse($correcao['reenvio_detectado']);
+
+        foreach ($this->etapas($daMimosa) as $tipo => $etapa) {
+            $this->assertNull($etapa->nao_feita_em, "{$tipo} da Mimosa reabriu");
+            $this->assertNull($etapa->saida_id);
+        }
+        $this->assertNull(DB::table('protocolos_reprodutivos')->where('id', $daMimosa)->value('interrompido_em'));
+
+        $etapasDaEstrela = $this->etapas($daEstrela);
+        $this->assertNotNull($etapasDaEstrela['prostaglandina']->nao_feita_em);
+        $this->assertSame('venda', $etapasDaEstrela['prostaglandina']->saida_tipo);
+        $this->assertSame($vendaId, (int) $etapasDaEstrela['prostaglandina']->saida_id, 'o id da raiz, e não o da versão');
+        $this->assertNotNull(DB::table('protocolos_reprodutivos')->where('id', $daEstrela)->value('interrompido_em'));
+
+        // Anular a versão nova (a atual) reabre o que sobrou, pelo id da raiz.
+        app(VendaService::class)->anular($this->jose, $correcao['venda']->id, 'anular-'.uniqid());
+        foreach ($this->etapas($daEstrela) as $etapa) {
+            $this->assertNull($etapa->nao_feita_em);
+        }
+    }
+
+    /** LC27: o protocolo com mais de um animal só fecha quando nenhum animal dele continua no rebanho; a saída que tira o último fica gravada. */
+    public function test_o_protocolo_de_dois_animais_so_fecha_quando_sai_o_ultimo(): void
+    {
+        $mimosa = $this->vaca(2710.0);
+        $estrela = $this->vaca(3330.0);
+        $protocolo = app(ProtocoloReprodutivoService::class)->iniciar(
+            $this->jose, $this->fazenda, [$mimosa->id, $estrela->id], '2026-12-01 08:00:00', 'protocolo-'.(++$this->contador).'-'.uniqid()
+        )['protocolo']->id;
+
+        $this->vender($mimosa, 4870.0);
+        foreach ($this->etapas($protocolo) as $etapa) {
+            $this->assertNull($etapa->nao_feita_em, 'a Estrela continua no rebanho: o protocolo segue aberto');
+        }
+        $this->assertNull(DB::table('protocolos_reprodutivos')->where('id', $protocolo)->value('interrompido_em'));
+
+        $morteId = $this->morrer($estrela);
+        $etapas = $this->etapas($protocolo);
+        $this->assertSame('morte', $etapas['prostaglandina']->saida_tipo);
+        $this->assertSame($morteId, (int) $etapas['prostaglandina']->saida_id);
+
+        $resposta = $this->withHeader('Authorization', "Bearer {$this->token}")
+            ->getJson("/api/protocolos-reprodutivos?fazenda_id={$this->fazenda}")->assertOk();
+        $this->assertSame(
+            "não feita: a vaca nº {$estrela->id} saiu do rebanho em 05/12/2026",
+            $resposta->json('protocolos.0.etapas.1.nao_feita'),
+            'a frase fala do animal que saiu por último'
+        );
+        $this->assertNull($resposta->json('protocolos.0.etapas.0.nao_feita'), 'a etapa feita não traz frase');
+    }
 }
