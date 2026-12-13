@@ -9,6 +9,7 @@ use App\Models\Fazenda;
 use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\Genero;
 use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -185,11 +186,9 @@ class ConviteService
         $this->conferirContaDoConvite($usuario, $previo);
 
         return DB::transaction(function () use ($usuario, $previo) {
-            // AL8: a conta primeiro (só no papel de gerente), depois a fazenda e o convite. A mesma trava da conta põe em fila a criação
-            // de fazenda dela; a conferência "é dono?" vem depois das travas, com a foto atual.
-            if ($previo->papel === 'gerente') {
-                app(Travas::class)->conta($usuario->id);
-            }
+            // AL8: a conta primeiro (nos dois papéis), depois a fazenda e o convite. A mesma trava da conta põe em fila a criação de
+            // fazenda, o outro aceite e o tornar dono dela; as conferências "é dono?" e "é gerente?" vêm depois das travas, com a foto atual.
+            app(Travas::class)->conta($usuario->id);
             $fazenda = $this->travarDoConvite($previo);
             $convite = $this->valido(app(Travas::class)->convite($previo->id));
             $this->conferirContaDoConvite($usuario, $convite);
@@ -261,6 +260,12 @@ class ConviteService
         // AL8: quem é dono de fazenda não entra como gerente com o mesmo login. O convite segue aberto para outra conta.
         if ($convite->papel === 'gerente' && ($donoDe = $this->fazendaOndeEDono($usuario->id)) !== null) {
             throw new DomainException("Esta conta é dona da {$donoDe} e não entra como gerente em outra fazenda. Aceite o convite com outro e-mail.");
+        }
+        // AL8: quem é gerente de uma fazenda não entra como dono de outra com o mesmo login. O convite segue aberto para outra conta.
+        if ($convite->papel === 'dono' && ($gerenteDe = app(FazendaService::class)->fazendaOndeEGerente($usuario->id)) !== null) {
+            $produtor = Genero::mencaoGeral('dono');
+
+            throw new DomainException("Esta conta é de gerente da {$gerenteDe} e não entra como {$produtor} em outra fazenda. Aceite o convite com outro e-mail.");
         }
     }
 

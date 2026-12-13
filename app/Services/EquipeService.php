@@ -114,9 +114,17 @@ class EquipeService
     {
         app(Acesso::class)->garantirDono($usuarioId, $fazendaId);
 
-        DB::transaction(function () use ($usuarioId, $fazendaId, $papelId) {
+        // AL8: a conta de quem é promovido se trava antes da fazenda (a ordem de sempre: conta, fazenda). Quem é só se sabe lendo o papel,
+        // então a leitura vem antes da transação e se repete sob as travas; se mudou nesse meio tempo, a recusa é a uniforme (INV-029).
+        $alvoId = $this->papelAtivoDaFazenda($fazendaId, $papelId)->usuario_id;
+
+        DB::transaction(function () use ($usuarioId, $fazendaId, $papelId, $alvoId) {
+            app(Travas::class)->conta($alvoId);
             $this->travarDoDono($usuarioId, $fazendaId);
             $antigo = $this->papelAtivoDaFazenda($fazendaId, $papelId);
+            if ($antigo->usuario_id !== $alvoId) {
+                throw new FazendaNaoEncontrada;
+            }
 
             if ($antigo->usuario_id === $usuarioId) {
                 throw new DomainException('Ninguém muda o próprio papel.');
@@ -125,6 +133,12 @@ class EquipeService
                 $produtor = Genero::mencaoGeral('dono');
 
                 throw new DomainException("Esta pessoa já tem o papel de {$produtor}.");
+            }
+
+            // AL8: quem é gerente de outra fazenda não vira dono desta. A frase não diz de qual fazenda (INV-029): o dono que promove
+            // não pode saber onde a pessoa trabalha.
+            if ($this->fazendas->fazendaOndeEGerente($antigo->usuario_id, $fazendaId) !== null) {
+                throw new DomainException('Não dá para tornar esta pessoa '.Genero::mencaoGeral('dono').' por aqui.');
             }
 
             $antigo->update(['ativo' => null, 'encerrado_em' => now(), 'encerrado_por_id' => $usuarioId, 'motivo_encerramento' => 'papel_alterado']);

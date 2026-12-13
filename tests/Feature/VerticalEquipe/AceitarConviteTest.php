@@ -619,4 +619,48 @@ class AceitarConviteTest extends TestCase
         $this->assertSame('pendente', $convite->fresh()->situacao);
         $this->assertSame(0, Papel::where('usuario_id', $bruno->id)->where('fazenda_id', $this->fazenda->id)->count());
     }
+
+    /** AL8: quem é gerente de uma fazenda não entra como dono de outra; o convite segue aberto; sem ser gerente, aceita. */
+    public function test_conta_gerente_nao_aceita_convite_de_dono_e_o_convite_continua_aberto(): void
+    {
+        $bruno = $this->pessoa('Bruno Costa', 'bruno.costa@exemplo.test');
+        $papelGerente = Papel::create(['usuario_id' => $bruno->id, 'fazenda_id' => $this->fazenda->id, 'papel' => 'gerente']);
+        $carla = $this->pessoa('Carla Dias', 'carla.dias@exemplo.test');
+        $deCarla = $this->fazendaDaDona($carla, 'Fazenda da Carla', 'MS', '11144477735');
+        $token = $this->tokenNovo();
+        $convite = $this->conviteGravado($deCarla, $carla, 'bruno.costa@exemplo.test', $token, ['papel' => 'dono']);
+
+        $efeitos = Efeitos::de(fn () => $this->como($bruno)->aceitar($token));
+        $efeitos->nadaNovo('conta gerente aceita convite de dono');
+        $efeitos->retorno->assertStatus(422)->assertJsonPath('mensagem', 'Esta conta é de gerente da Fazenda Boa Esperança e não entra como produtor em outra fazenda. Aceite o convite com outro e-mail.');
+        $this->assertSame('pendente', $convite->fresh()->situacao);
+
+        // Deixou de ser gerente: o mesmo convite vale.
+        $this->encerrar($papelGerente, 'saiu');
+        $this->como($bruno)->aceitar($token)->assertOk()->assertJsonPath('fazenda.papel', 'dono');
+    }
+
+    /** AL8: o aceite de convite de dono também trava a conta antes de conferir; o papel de gerente que nasce enquanto espera vale. */
+    public function test_a_conferencia_de_gerente_no_aceite_de_dono_vem_depois_da_trava_da_conta(): void
+    {
+        $bruno = $this->pessoa('Bruno Costa', 'bruno.costa@exemplo.test');
+        $carla = $this->pessoa('Carla Dias', 'carla.dias@exemplo.test');
+        $deCarla = $this->fazendaDaDona($carla, 'Fazenda da Carla', 'MS', '11144477735');
+        $token = $this->tokenNovo();
+        $convite = $this->conviteGravado($deCarla, $carla, 'bruno.costa@exemplo.test', $token, ['papel' => 'dono']);
+        $fazenda = $this->fazenda;
+        $this->app->bind(Travas::class, fn () => new class(fn () => Papel::create(['usuario_id' => $bruno->id, 'fazenda_id' => $fazenda->id, 'papel' => 'gerente'])) extends Travas
+        {
+            public function __construct(private \Closure $grava) {}
+
+            public function conta(int $id): void
+            {
+                parent::conta($id);
+                ($this->grava)();
+            }
+        });
+
+        $this->como($bruno)->aceitar($token)->assertStatus(422)->assertJsonPath('mensagem', 'Esta conta é de gerente da Fazenda Boa Esperança e não entra como produtor em outra fazenda. Aceite o convite com outro e-mail.');
+        $this->assertSame('pendente', $convite->fresh()->situacao);
+    }
 }

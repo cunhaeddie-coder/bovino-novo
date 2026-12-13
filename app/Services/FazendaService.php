@@ -46,10 +46,16 @@ class FazendaService
         return sprintf(self::GERENTE_NAO_CRIA, $nomeDaFazenda);
     }
 
-    /** O nome na frase da primeira fazenda (por nome) onde a conta é gerente ativa ou `null` se não é gerente. */
-    private function fazendaOndeEGerente(int $usuarioId): ?string
+    /**
+     * O nome na frase da primeira fazenda (por nome) onde a conta é gerente ativa ou `null` se não é gerente; `$exceto` deixa uma
+     * fazenda de fora. É a regra "uma conta não é gerente e dona ao mesmo tempo" (AL8): vale para criar fazenda, aceitar convite de
+     * dono e tornar dono. A ferramenta da agência (`$exigirEmailConfirmado` falso, `CriarFazenda`) fica fora dela de propósito: ela
+     * cadastra a fazenda de um cliente e não passa por esta conferência.
+     */
+    public function fazendaOndeEGerente(int $usuarioId, ?int $exceto = null): ?string
     {
         $papeis = Papel::ativos()->where('usuario_id', $usuarioId)->where('papel', 'gerente')
+            ->when($exceto !== null, fn ($q) => $q->where('fazenda_id', '!=', $exceto))
             ->whereIn('fazenda_id', Fazenda::naoApagadas()->select('id'))->with('fazenda')->get();
 
         return $papeis->isEmpty() ? null : (string) $papeis->map(fn (Papel $p) => $p->fazenda->nomeNaFrase())->sort()->first();
