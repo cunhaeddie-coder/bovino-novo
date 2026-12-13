@@ -112,7 +112,7 @@ class TitularNoCadastroTest extends TestCase
         $this->assertRecusaSemDizerDeQuem($resposta, 2, 2, 1, ['Bruno', 'Tavares', 'bruno.tavares', 'Rio Claro', 'Serra Alta']);
     }
 
-    public function test_quem_e_so_gerente_da_fazenda_do_titular_tambem_e_recusado(): void
+    public function test_quem_e_so_gerente_da_fazenda_do_titular_e_recusado_como_gerente(): void
     {
         $ana = $this->pessoa('Ana Ribeiro', 'ana@exemplo.test');
         $bruno = $this->pessoa('Bruno Tavares', 'bruno.tavares@exemplo.test');
@@ -122,7 +122,10 @@ class TitularNoCadastroTest extends TestCase
 
         $resposta = $this->criar($ana, '12345678909', 'c-gerente');
 
-        $this->assertRecusaSemDizerDeQuem($resposta, 2, 2, 1, ['Bruno', 'Rio Claro']);
+        // AL8: a conta gerente já é recusada antes de olhar o documento; nada nasce.
+        $resposta->assertStatus(422)->assertJsonPath('mensagem', 'Esta conta é de gerente da Fazenda do Bruno e não cria fazenda. Para cadastrar a sua fazenda, crie uma conta de produtor com outro e-mail.');
+        $this->assertSame(2, Fazenda::count());
+        $this->assertSame(1, Titular::count());
     }
 
     // DA10 (T42): "dono ativo" é papel ativo `dono` de fazenda não apagada.

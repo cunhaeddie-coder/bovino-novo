@@ -437,4 +437,26 @@ class ConviteTest extends TestCase
         $efeitos->retorno->assertStatus(429)->assertJsonPath('mensagem', self::MUITOS_NO_DIA);
         $this->assertSame(20, Convite::count());
     }
+
+    /** AL8 e INV-029: o convite não conta se o e-mail é de dono de outra fazenda; a resposta é a de qualquer e-mail (a regra fica no aceite). */
+    public function test_convidar_o_email_de_uma_conta_dona_de_fazenda_responde_como_qualquer_outro(): void
+    {
+        $dono = $this->gente('Bruno Costa', 'bruno.costa@exemplo.test');
+        $this->fazendaDaDona($dono, 'Fazenda do Bruno', 'MS', '11144477735');
+        $this->gente('Diego Melo', 'diego.melo@exemplo.test');
+        $this->como($this->ana);
+
+        $deDono = $this->convidar()->assertCreated();
+        $comum = $this->convidar(null, ['email' => 'diego.melo@exemplo.test', 'chave_idempotencia' => 'c2'])->assertCreated();
+
+        $this->assertSame(2, Convite::count());
+        $this->assertSame(
+            array_keys($comum->json()),
+            array_keys($deDono->json()),
+        );
+        $this->assertSame(
+            collect($comum->json('convite'))->except(['id', 'email', 'nome', 'expira_em'])->all(),
+            collect($deDono->json('convite'))->except(['id', 'email', 'nome', 'expira_em'])->all(),
+        );
+    }
 }

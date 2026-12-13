@@ -9,6 +9,7 @@ use App\Models\Fazenda;
 use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\Genero;
 use App\Support\HojeDaFazenda;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -22,7 +23,8 @@ use Throwable;
  * O convite para a equipe (DA14, item 5): convidar, reenviar, cancelar (só o dono), consultar (sem login), aceitar (logado) e
  * aceitar criando a conta. O link vale 7 dias e serve uma vez; o token só existe em claro no e-mail (no banco fica o sha256).
  *
- * Toda ação que grava começa a transação com a trava exclusiva da fazenda (a primeira consulta, DA14); o convite se lê e trava
+ * Toda ação que grava começa a transação com a trava exclusiva da fazenda (a primeira consulta, DA14), salvo o aceite de gerente,
+ * que antes pega a trava da conta (AL8: a mesma que a criação de fazenda pega, sempre antes de qualquer fazenda, sem volta); o convite se lê e trava
  * depois dela (a ordem é fazenda, papéis, convites). O e-mail sai depois do commit. O convite que não vale (inexistente, vencido,
  * cancelado, aceito ou de fazenda apagada) responde sempre a mesma coisa, e a validade vem antes do "outro e-mail".
  */
@@ -184,6 +186,9 @@ class ConviteService
         $this->conferirContaDoConvite($usuario, $previo);
 
         return DB::transaction(function () use ($usuario, $previo) {
+            // AL8: a conta primeiro (nos dois papéis), depois a fazenda e o convite. A mesma trava da conta põe em fila a criação de
+            // fazenda, o outro aceite e o tornar dono dela; as conferências "é dono?" e "é gerente?" vêm depois das travas, com a foto atual.
+            app(Travas::class)->conta($usuario->id);
             $fazenda = $this->travarDoConvite($previo);
             $convite = $this->valido(app(Travas::class)->convite($previo->id));
             $this->conferirContaDoConvite($usuario, $convite);
@@ -252,6 +257,30 @@ class ConviteService
         if (Papel::ativos()->where('usuario_id', $usuario->id)->where('fazenda_id', $convite->fazenda_id)->exists()) {
             throw new DomainException('Você já faz parte da equipe desta fazenda.');
         }
+        // AL8: quem é dono de fazenda não entra como gerente com o mesmo login. O convite segue aberto para outra conta.
+        if ($convite->papel === 'gerente' && ($donoDe = $this->fazendaOndeEDono($usuario->id)) !== null) {
+            throw new DomainException("Esta conta é dona da {$donoDe} e não entra como gerente em outra fazenda. Aceite o convite com outro e-mail.");
+        }
+        // AL8: quem é gerente de uma fazenda não entra como dono de outra com o mesmo login. O convite segue aberto para outra conta.
+        if ($convite->papel === 'dono' && ($gerenteDe = app(FazendaService::class)->fazendaOndeEGerente($usuario->id)) !== null) {
+            $produtor = Genero::mencaoGeral('dono');
+
+            throw new DomainException("Esta conta é de gerente da {$gerenteDe} e não entra como {$produtor} em outra fazenda. Aceite o convite com outro e-mail.");
+        }
+    }
+
+    /** O nome na frase da primeira fazenda (por nome) onde a conta é dona ativa, ou `null` se não é dona de nenhuma. */
+    private function fazendaOndeEDono(?int $usuarioId): ?string
+    {
+        if ($usuarioId === null) {
+            return null;
+        }
+
+        $nomes = Papel::ativos()->where('usuario_id', $usuarioId)->where('papel', 'dono')
+            ->whereIn('fazenda_id', Fazenda::naoApagadas()->select('id'))->with('fazenda')->get()
+            ->map(fn (Papel $p) => $p->fazenda->nomeNaFrase())->sort();
+
+        return $nomes->isEmpty() ? null : (string) $nomes->first();
     }
 
     private function recusarSeJaTemConta(string $email): void

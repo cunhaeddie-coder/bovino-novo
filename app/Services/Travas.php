@@ -10,6 +10,7 @@ use App\Models\Lote;
 use App\Models\MovimentoPastagem;
 use App\Models\Negociacao;
 use App\Models\Piquete;
+use App\Models\Usuario;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -150,6 +151,15 @@ class Travas
     public function fazendaExclusiva(int $id): ?Fazenda
     {
         return Fazenda::where('id', $id)->lockForUpdate()->first();
+    }
+
+    /**
+     * A conta (a linha de `usuarios`, exclusiva), AL8: a criação de fazenda e o aceite de convite de gerente se enfileiram por ela.
+     * Vem antes de qualquer fazenda na transação (quem a tem pede fazendas depois, nunca o contrário): sem volta, sem deadlock.
+     */
+    public function conta(int $id): void
+    {
+        Usuario::where('id', $id)->lockForUpdate()->first();
     }
 
     /** O convite, só pela chave (exclusiva), depois da fazenda: a ordem é fazenda, papéis, convites (DA14). */
