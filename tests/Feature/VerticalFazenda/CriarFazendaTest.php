@@ -211,4 +211,35 @@ class CriarFazendaTest extends TestCase
 
         $this->assertSame('America/Sao_Paulo', Fazenda::sole()->fuso);
     }
+
+    /** AL8: só o dono cria fazenda. A conta gerente é recusada sem efeito; dono e conta nova criam; sair da equipe devolve o direito. */
+    public function test_conta_gerente_nao_cria_fazenda_e_volta_a_criar_ao_sair_da_equipe(): void
+    {
+        $dono = $this->pessoa('dono@exemplo.test');
+        Sanctum::actingAs($dono, ['*']);
+        $fazendaId = $this->postJson('/api/fazendas', $this->corpo(['nome' => 'Sítio Lua', 'chave_idempotencia' => 'chave-sol']))->assertCreated()->json('fazenda.id');
+
+        $gerente = $this->pessoa('gerente@exemplo.test');
+        $papel = Papel::create(['usuario_id' => $gerente->id, 'fazenda_id' => $fazendaId, 'papel' => 'gerente']);
+        $fazendas = Fazenda::count();
+        $papeis = Papel::count();
+        $eventos = EventoDominio::count();
+
+        Sanctum::actingAs($gerente, ['*']);
+        $this->postJson('/api/fazendas', $this->corpo(['chave_idempotencia' => 'chave-do-gerente']))
+            ->assertStatus(422)
+            ->assertJsonPath('mensagem', 'Esta conta é de gerente da Fazenda Sítio Lua e não cria fazenda. Para cadastrar a sua fazenda, crie uma conta de produtor com outro e-mail.');
+        $this->assertSame($fazendas, Fazenda::count());
+        $this->assertSame($papeis, Papel::count());
+        $this->assertSame($eventos, EventoDominio::count());
+
+        // Controle (AL2): o dono cria a segunda fazenda no mesmo CPF.
+        Sanctum::actingAs($dono, ['*']);
+        $this->postJson('/api/fazendas', $this->corpo(['nome' => 'Fazenda Lua', 'chave_idempotencia' => 'chave-lua']))->assertCreated();
+
+        // Removida da equipe, a conta volta a criar.
+        $papel->forceFill(['ativo' => null, 'encerrado_em' => now(), 'motivo_encerramento' => 'tirado'])->save();
+        Sanctum::actingAs($gerente, ['*']);
+        $this->postJson('/api/fazendas', $this->corpo(['nome' => 'Fazenda Do Ex-Gerente', 'documento' => self::CNPJ, 'chave_idempotencia' => 'chave-ex']))->assertCreated();
+    }
 }

@@ -560,4 +560,36 @@ class AceitarConviteTest extends TestCase
         $efeitos->nadaNovo('o 4º pedido do mesmo e-mail na hora');
         $efeitos->retorno->assertStatus(429);
     }
+
+    /** AL8: quem é dono de fazenda não entra como gerente com o mesmo login; o convite segue aberto; deixou de ser dono, aceita. */
+    public function test_conta_dona_nao_aceita_convite_de_gerente_e_o_convite_continua_aberto(): void
+    {
+        $bruno = $this->pessoa('Bruno Costa', 'bruno.costa@exemplo.test');
+        $propria = $this->fazendaDaDona($bruno, 'Fazenda do Bruno', 'MS', '11144477735');
+        $token = $this->tokenNovo();
+        $convite = $this->conviteGravado($this->fazenda, $this->ana, 'bruno.costa@exemplo.test', $token);
+
+        $efeitos = Efeitos::de(fn () => $this->como($bruno)->aceitar($token));
+        $efeitos->nadaNovo('conta dona aceita convite de gerente');
+        $efeitos->retorno->assertStatus(422)->assertJsonPath('mensagem', 'Esta conta é dona da Fazenda do Bruno e não entra como gerente em outra fazenda. Aceite o convite com outro e-mail.');
+        $this->assertSame('pendente', $convite->fresh()->situacao);
+        $this->assertSame(0, Papel::where('usuario_id', $bruno->id)->where('fazenda_id', $this->fazenda->id)->count());
+
+        // Deixou de ser dono (o papel encerrado): o mesmo convite vale.
+        $this->encerrar(Papel::where('usuario_id', $bruno->id)->where('fazenda_id', $propria->id)->sole());
+        $this->como($bruno)->aceitar($token)->assertOk()->assertJsonPath('fazenda.papel', 'gerente');
+        $this->assertSame('aceito', $convite->fresh()->situacao);
+    }
+
+    public function test_conta_sem_fazenda_aceita_o_convite_de_gerente_e_conta_nova_passa(): void
+    {
+        $diego = $this->pessoa('Diego Melo', 'diego.melo@exemplo.test');
+        $token = $this->tokenNovo();
+        $this->conviteGravado($this->fazenda, $this->ana, 'diego.melo@exemplo.test', $token);
+        $this->como($diego)->aceitar($token)->assertOk()->assertJsonPath('fazenda.papel', 'gerente');
+
+        $novo = $this->tokenNovo();
+        $this->conviteGravado($this->fazenda, $this->ana, 'bruno.costa@exemplo.test', $novo);
+        $this->criarConta($novo)->assertStatus(201);
+    }
 }

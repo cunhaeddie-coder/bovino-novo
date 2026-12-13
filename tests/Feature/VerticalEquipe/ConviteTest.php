@@ -437,4 +437,21 @@ class ConviteTest extends TestCase
         $efeitos->retorno->assertStatus(429)->assertJsonPath('mensagem', self::MUITOS_NO_DIA);
         $this->assertSame(20, Convite::count());
     }
+
+    /** AL8: o e-mail de uma conta dona de fazenda não é convidado como gerente; sem efeito. */
+    public function test_nao_convida_como_gerente_o_email_de_uma_conta_dona_de_fazenda(): void
+    {
+        $dono = $this->gente('Bruno Costa', 'bruno.costa@exemplo.test');
+        $this->fazendaDaDona($dono, 'Fazenda do Bruno', 'MS', '11144477735');
+        $this->como($this->ana);
+
+        $efeitos = Efeitos::de(fn () => $this->convidar());
+        $efeitos->nadaNovo('convidar o e-mail de um dono');
+        $efeitos->retorno->assertStatus(422)->assertJsonPath('mensagem', 'O e-mail bruno.costa@exemplo.test é de um dono de fazenda e não pode entrar como gerente. Convide outro e-mail.');
+        $this->assertSame(0, Convite::count());
+
+        // Controle: e-mail sem conta ou de conta sem fazenda convida.
+        $this->gente('Diego Melo', 'diego.melo@exemplo.test');
+        $this->convidar(null, ['email' => 'diego.melo@exemplo.test', 'chave_idempotencia' => 'c2'])->assertCreated();
+    }
 }

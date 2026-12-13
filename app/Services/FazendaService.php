@@ -39,6 +39,22 @@ class FazendaService
 
     public const NOME_NAO_CONFERE = 'Digite o nome da fazenda para confirmar.';
 
+    public const GERENTE_NAO_CRIA = 'Esta conta é de gerente da %s e não cria fazenda. Para cadastrar a sua fazenda, crie uma conta de produtor com outro e-mail.';
+
+    public static function fraseDoGerente(string $nomeDaFazenda): string
+    {
+        return sprintf(self::GERENTE_NAO_CRIA, $nomeDaFazenda);
+    }
+
+    /** O nome na frase da primeira fazenda (por nome) onde a conta é gerente ativa ou `null` se não é gerente. */
+    private function fazendaOndeEGerente(int $usuarioId): ?string
+    {
+        $papeis = Papel::ativos()->where('usuario_id', $usuarioId)->where('papel', 'gerente')
+            ->whereIn('fazenda_id', Fazenda::naoApagadas()->select('id'))->with('fazenda')->get();
+
+        return $papeis->isEmpty() ? null : (string) $papeis->map(fn (Papel $p) => $p->fazenda->nomeNaFrase())->sort()->first();
+    }
+
     /**
      * @return array{reenvio_detectado: bool, fazenda: Fazenda, papel: string}
      */
@@ -60,6 +76,11 @@ class FazendaService
 
         if ($existente = $this->porChave($usuario->id, $chaveIdempotencia)) {
             return $this->resposta($existente, true);
+        }
+
+        // Só o dono cria fazenda (AL8): a conta que é gerente de alguma fazenda cadastra a sua numa conta de produtor.
+        if ($exigirEmailConfirmado && ($fazendaDoGerente = $this->fazendaOndeEGerente($usuario->id)) !== null) {
+            throw new DomainException(self::fraseDoGerente($fazendaDoGerente));
         }
 
         // O limite é do pedido de gente (a ferramenta da agência não passa por ele) e conta aqui, antes da transação.

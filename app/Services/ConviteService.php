@@ -65,6 +65,9 @@ class ConviteService
                 if ($jaNaEquipe) {
                     throw new DomainException('Esta pessoa já faz parte da equipe.');
                 }
+                if ($papel === 'gerente' && $this->fazendaOndeEDono(Usuario::where('email', $email)->value('id')) !== null) {
+                    throw new DomainException("O e-mail {$email} é de um dono de fazenda e não pode entrar como gerente. Convide outro e-mail.");
+                }
                 if (Convite::pendentes()->where('fazenda_id', $fazendaId)->where('email', $email)->exists()) {
                     throw new DomainException('Já existe um convite pendente para este e-mail.');
                 }
@@ -252,6 +255,24 @@ class ConviteService
         if (Papel::ativos()->where('usuario_id', $usuario->id)->where('fazenda_id', $convite->fazenda_id)->exists()) {
             throw new DomainException('Você já faz parte da equipe desta fazenda.');
         }
+        // AL8: quem é dono de fazenda não entra como gerente com o mesmo login. O convite segue aberto para outra conta.
+        if ($convite->papel === 'gerente' && ($donoDe = $this->fazendaOndeEDono($usuario->id)) !== null) {
+            throw new DomainException("Esta conta é dona da {$donoDe} e não entra como gerente em outra fazenda. Aceite o convite com outro e-mail.");
+        }
+    }
+
+    /** O nome na frase da primeira fazenda (por nome) onde a conta é dona ativa, ou `null` se não é dona de nenhuma. */
+    private function fazendaOndeEDono(?int $usuarioId): ?string
+    {
+        if ($usuarioId === null) {
+            return null;
+        }
+
+        $nomes = Papel::ativos()->where('usuario_id', $usuarioId)->where('papel', 'dono')
+            ->whereIn('fazenda_id', Fazenda::naoApagadas()->select('id'))->with('fazenda')->get()
+            ->map(fn (Papel $p) => $p->fazenda->nomeNaFrase())->sort();
+
+        return $nomes->isEmpty() ? null : (string) $nomes->first();
     }
 
     private function recusarSeJaTemConta(string $email): void
