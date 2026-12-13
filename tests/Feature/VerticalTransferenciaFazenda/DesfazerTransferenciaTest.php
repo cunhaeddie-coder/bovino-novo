@@ -4,6 +4,7 @@ namespace Tests\Feature\VerticalTransferenciaFazenda;
 
 use App\Models\Animal;
 use App\Models\Fazenda;
+use App\Services\LoteService;
 use App\Services\PesagemService;
 use App\Services\ProtocoloReprodutivoService;
 use App\Services\VendaService;
@@ -119,6 +120,37 @@ class DesfazerTransferenciaTest extends TestCase
         $this->assertEqualsCanonicalizing($t['animais'], $registro['animal_ids']);
         $this->assertSame('Bruno Costa', $registro['usuario']);
         $this->assertSame(3, count($lote->json('lote.animais') ?? $lote->json('animais')));
+    }
+
+    public function test_a_volta_ao_lote_vem_do_lote_guardado_e_o_lote_desfeito_volta_sem_lote(): void
+    {
+        // LC2.23: a linha da transferência guarda o lote de antes; o desfazer devolve o animal a ele, e só a ele.
+        $t = $this->transferirAsTres('transferencia-lote-vivo');
+        $outroLote = (int) DB::table('lotes')->insertGetId(['fazenda_id' => $this->fazenda, 'nome' => 'Outro lote', 'created_at' => now(), 'updated_at' => now()]);
+        $this->assertSame([$t['lote'], $t['lote'], $t['lote']], DB::table('transferencia_animal')->where('transferencia_id', $t['transferencia'])->orderBy('animal_origem_id')->pluck('lote_id')->map(fn ($id) => (int) $id)->all());
+
+        $this->desfazerTransferencia($t['transferencia'], 'desfaz-lote-vivo')->assertStatus(201);
+
+        $this->assertSame(3, DB::table('animais')->whereIn('id', $t['animais'])->where('lote_id', $t['lote'])->count(), 'voltam ao lote guardado');
+        $this->assertSame(0, DB::table('animais')->where('lote_id', $outroLote)->count(), 'a nenhum outro');
+        $this->assertSame(1, DB::table('lote_historico')->where('lote_id', $t['lote'])->where('tipo', 'voltaram')->count());
+
+        // o controle: com o lote desfeito antes do desfazer, o animal volta sem lote e sem linha de `voltaram`
+        $lote = (int) DB::table('lotes')->insertGetId(['fazenda_id' => $this->fazenda, 'nome' => 'Lote que vai ser desfeito', 'created_at' => now(), 'updated_at' => now()]);
+        $a = $this->animalNaOrigem(['lote_id' => $lote]);
+        $b = $this->animalNaOrigem(['lote_id' => $lote]);
+        $this->transferir([$a->id, $b->id], null, $this->dia(2), 'transferencia-lote-desfeito')->assertStatus(201);
+        $segunda = (int) DB::table('transferencias_fazenda')->where('chave_idempotencia', 'transferencia-lote-desfeito')->value('id');
+        app(LoteService::class)->desfazer($this->usuarioId, $this->fazenda, $lote, 'lote-desfeito-antes');
+
+        $this->desfazerTransferencia($segunda, 'desfaz-lote-desfeito')->assertStatus(201);
+
+        foreach ([$a->id, $b->id] as $id) {
+            $this->assertSame('ativo', DB::table('animais')->where('id', $id)->value('status'));
+            $this->assertNull(DB::table('animais')->where('id', $id)->value('lote_id'), 'nenhum animal aponta para lote desfeito');
+        }
+        $this->assertSame(0, DB::table('lote_historico')->where('lote_id', $lote)->where('tipo', 'voltaram')->count());
+        $this->assertSame(1, DB::table('lote_historico')->where('lote_id', $lote)->where('tipo', 'transferidos')->count());
     }
 
     public function test_as_etapas_do_protocolo_fechadas_pela_transferencia_reabrem(): void

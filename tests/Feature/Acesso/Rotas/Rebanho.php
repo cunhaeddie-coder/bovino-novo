@@ -60,7 +60,8 @@ return [
         'rb_animal_tirar' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 2400.00, 'lote_id' => $c->registro('rb_lote_tirar')])->id,
         'rb_lote_desfazer' => fn (Cenario $c): int => Lote::create(['fazenda_id' => $c->fazendaDaDona, 'nome' => 'Lote para desfazer'])->id,
     ],
-    'a_preencher' => [],
+    // As duas rotas da transferência (E4-A2.08) ganham a linha na E4-A2.10, com as leituras do pacote.
+    'a_preencher' => ['POST api/transferencias', 'POST api/transferencias/{transferencia}/desfazer'],
     'linhas' => [
         $linha('api/animais/completar', null, fn (Cenario $c): array => [
             'chave_idempotencia' => $c->chave('completar'),

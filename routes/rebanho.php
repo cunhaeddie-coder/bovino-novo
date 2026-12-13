@@ -4,8 +4,11 @@
 // Incluído dentro do grupo auth:sanctum de routes/api.php.
 
 use App\Http\Controllers\Api\AnimalController;
+use App\Http\Controllers\Api\Rebanho\TransferenciaController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/animais/{animal}/nome', [AnimalController::class, 'nomear'])->whereNumber('animal');
 Route::post('/animais/{animal}/funcao-reprodutiva', [AnimalController::class, 'funcaoReprodutiva'])->whereNumber('animal');
 Route::get('/animais/{animal}', [AnimalController::class, 'show'])->whereNumber('animal');
+Route::post('/transferencias', [TransferenciaController::class, 'store']);
+Route::post('/transferencias/{transferencia}/desfazer', [TransferenciaController::class, 'desfazer'])->whereNumber('transferencia');

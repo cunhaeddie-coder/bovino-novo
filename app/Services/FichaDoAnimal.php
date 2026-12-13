@@ -14,7 +14,9 @@ use App\Models\Nascimento;
 use App\Models\Usuario;
 use App\Support\HojeDaFazenda;
 use App\Support\ResumoDoAnimal;
+use App\Support\RotuloDoAnimal;
 use DomainException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -34,18 +36,35 @@ class FichaDoAnimal
             throw new DomainException('Animal não encontrado.');
         }
 
-        $itens = array_merge(
-            $this->cios($animal),
-            $this->montou($animal),
-            $this->prenhezes($animal),
-            $this->protocolos($animal),
-            $this->saude($animal),
-            $this->partos($animal),
+        $itens = array_map(fn (array $i) => $i + ['fazenda' => null], array_merge(
+            $this->itensDoAnimal($animal),
             $this->compraDesfeita($animal),
             $this->vendaAnulada($animal),
-            $this->saidas($animal),
-            $this->cadastro($animal),
-        );
+        ));
+
+        // E4-A2.08 (LC2.24, RB5): o histórico de antes segue a cadeia de transferências (A, B, C), marcado com a fazenda de cada
+        // trecho; as contas e as vendas de antes (`compra_desfeita`, `venda_anulada`) ficam de fora.
+        $vieDa = null;
+        $atual = $animal;
+        while ($elo = $this->transferenciaQueTrouxe($atual)) {
+            $origem = Animal::find($elo->animal_origem_id);
+            if ($origem === null) {
+                break;
+            }
+            $nomeDaFazenda = (string) DB::table('fazendas')->where('id', $origem->fazenda_id)->value('nome');
+            $vieDa ??= [
+                'fazenda' => $nomeDaFazenda,
+                'data' => substr((string) $elo->data, 0, 10),
+                'animal_id' => (int) $origem->id,
+                'categoria' => $origem->categoria,
+                'sexo' => $origem->sexo,
+                'frase' => "Veio da {$nomeDaFazenda} em ".Carbon::createFromFormat('!Y-m-d', substr((string) $elo->data, 0, 10))->format('d/m/Y').', onde era '.RotuloDoAnimal::de($origem->sexo, $origem->categoria, (int) $origem->id).'.',
+            ];
+            foreach ($this->itensDoAnimal($origem) as $item) {
+                $itens[] = $item + ['fazenda' => $nomeDaFazenda];
+            }
+            $atual = $origem;
+        }
 
         // Do mais novo ao mais antigo: data, depois id da origem.
         usort($itens, fn ($a, $b) => [$b['data'], $b['_id']] <=> [$a['data'], $a['_id']]);
@@ -70,9 +89,34 @@ class FichaDoAnimal
                 'mae' => $animal->mae ? ResumoDoAnimal::de($animal->mae) : null,
                 'funcao_reprodutiva' => $animal->funcao_reprodutiva,
                 'data_saida' => $animal->data_saida?->format('Y-m-d'),
+                'veio_da' => $vieDa,
             ],
             'historico' => array_values($historico),
         ];
+    }
+
+    /** O que o animal tem de histórico próprio, sem as contas e as vendas (que só valem na fazenda dele). */
+    private function itensDoAnimal(Animal $animal): array
+    {
+        return array_merge(
+            $this->cios($animal),
+            $this->montou($animal),
+            $this->prenhezes($animal),
+            $this->protocolos($animal),
+            $this->saude($animal),
+            $this->partos($animal),
+            $this->saidas($animal),
+            $this->cadastro($animal),
+        );
+    }
+
+    /** A transferência (não desfeita) que trouxe o animal: o animal de origem e o dia dela. */
+    private function transferenciaQueTrouxe(Animal $animal): ?object
+    {
+        return DB::table('transferencia_animal')->join('transferencias_fazenda', 'transferencias_fazenda.id', '=', 'transferencia_animal.transferencia_id')
+            ->where('transferencia_animal.animal_destino_id', $animal->id)
+            ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'transferencias_fazenda.id')->where('desfazeres.tipo', 'transferencia'))
+            ->first(['transferencia_animal.animal_origem_id', 'transferencias_fazenda.data']);
     }
 
     private function cios(Animal $animal): array

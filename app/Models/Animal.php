@@ -119,7 +119,7 @@ class Animal extends Model
         static::updating($guardaPiquete);
 
         static::updating(function (self $animal) {
-            if ($animal->getOriginal('status') === 'transferido') {
+            if ($animal->getOriginal('status') === 'transferido' && ! self::reabertoPeloDesfazerDaTransferencia($animal)) {
                 throw new LogicException(
                     "Animal com status original 'transferido' é terminal — nenhuma alteração é permitida."
                 );
@@ -136,6 +136,23 @@ class Animal extends Model
                 );
             }
         });
+    }
+
+    /**
+     * INV-052 (E4-A2.08): a única exceção à terminalidade do `transferido`. O animal volta a `ativo` (com `data_saida` e `lote_id`
+     * de antes) só quando a ÚLTIMA transferência dele, como origem, já tem a linha em `desfazeres`: o desfazer grava a linha antes de
+     * reabrir os animais. A transferência seguinte (depois de um desfazer) é a última, e sem desfazer a linha não reabre.
+     */
+    private static function reabertoPeloDesfazerDaTransferencia(self $animal): bool
+    {
+        if ($animal->getAttribute('status') !== 'ativo' || array_diff(array_keys($animal->getDirty()), ['status', 'data_saida', 'lote_id', 'updated_at']) !== []) {
+            return false;
+        }
+
+        $ultima = DB::table('transferencia_animal')->where('animal_origem_id', $animal->getKey())->orderByDesc('id')->value('transferencia_id');
+
+        return $ultima !== null
+            && DB::table('desfazeres')->where('tipo', 'transferencia')->where('registro_id', $ultima)->exists();
     }
 
     public function fazenda(): BelongsTo

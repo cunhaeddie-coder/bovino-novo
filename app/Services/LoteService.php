@@ -275,6 +275,12 @@ class LoteService
             ->filter(fn ($a) => (int) $a->fazenda_id === $fazendaId && $a->status === 'ativo' && $a->lote_id === null);
     }
 
+    /** E4-A2.08 (LC2.2): o registro do lote na saída e na volta por transferência (`transferidos`, `voltaram`), com o lote já travado. */
+    public function registrarDaTransferencia(int $usuarioId, int $fazendaId, Lote $lote, string $tipo, array $animalIds, string $chave, string $evento, array $extra = []): void
+    {
+        $this->gravar($usuarioId, $fazendaId, $lote, $tipo, $animalIds, $chave, $evento, $extra);
+    }
+
     private function gravar(int $usuarioId, int $fazendaId, Lote $lote, string $tipo, array $animalIds, string $chave, string $evento, array $extra = []): void
     {
         LoteHistorico::create([

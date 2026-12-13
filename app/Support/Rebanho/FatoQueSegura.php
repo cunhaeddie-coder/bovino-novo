@@ -300,23 +300,16 @@ final class FatoQueSegura
         return $linha === null ? null : $this->fato('venda', (int) $linha->id, (int) $linha->animal, $linha->dia);
     }
 
-    /** Pelo animal de ORIGEM, no dia da fazenda de origem (DAr12: o instante é UTC). */
+    /** Pelo animal de ORIGEM, no dia da transferência (`data`, DE8), a não desfeita. */
     private function transferencia(array $ids, string $desde): ?array
     {
-        $limite = Carbon::createFromFormat('!Y-m-d', $desde, 'UTC')->subDay()->format('Y-m-d').' 00:00:00';
-        $linhas = DB::table('transferencia_animal')->join('transferencias_fazenda', 'transferencias_fazenda.id', '=', 'transferencia_animal.transferencia_id')
-            ->whereIn('transferencia_animal.animal_origem_id', $ids)->where('transferencias_fazenda.data_transferencia', '>=', $limite)
-            ->orderBy('transferencias_fazenda.data_transferencia')->orderBy('transferencias_fazenda.id')->orderBy('transferencia_animal.animal_origem_id')
-            ->get(['transferencias_fazenda.id as id', 'transferencia_animal.animal_origem_id as animal', 'transferencias_fazenda.fazenda_origem_id as fazenda', 'transferencias_fazenda.data_transferencia as dia']);
+        $linha = DB::table('transferencia_animal')->join('transferencias_fazenda', 'transferencias_fazenda.id', '=', 'transferencia_animal.transferencia_id')
+            ->whereIn('transferencia_animal.animal_origem_id', $ids)->where('transferencias_fazenda.data', '>=', $desde)
+            ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'transferencias_fazenda.id')->where('desfazeres.tipo', 'transferencia'))
+            ->orderBy('transferencias_fazenda.data')->orderBy('transferencias_fazenda.id')->orderBy('transferencia_animal.animal_origem_id')
+            ->first(['transferencias_fazenda.id as id', 'transferencia_animal.animal_origem_id as animal', 'transferencias_fazenda.data as dia']);
 
-        foreach ($linhas as $l) {
-            $dia = $this->horario((int) $l->fazenda)->diaDe($l->dia);
-            if ($dia >= $desde) {
-                return ['tipo' => 'transferencia', 'id' => (int) $l->id, 'animal_id' => (int) $l->animal, 'data' => $dia];
-            }
-        }
-
-        return null;
+        return $linha === null ? null : $this->fato('transferencia', (int) $linha->id, (int) $linha->animal, $linha->dia);
     }
 
     /** O animal que pagou uma parcela, ou que a parcela entregou (o recebido): a parcela paga com `animal_id`. */

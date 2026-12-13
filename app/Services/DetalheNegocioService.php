@@ -345,7 +345,7 @@ class DetalheNegocioService
         $transferencias = DB::table('transferencia_animal')
             ->join('transferencias_fazenda', 'transferencias_fazenda.id', '=', 'transferencia_animal.transferencia_id')
             ->whereIn('transferencia_animal.animal_destino_id', $ids)
-            ->pluck('transferencias_fazenda.data_transferencia', 'transferencia_animal.animal_destino_id')->all();
+            ->pluck('transferencias_fazenda.data', 'transferencia_animal.animal_destino_id')->all();
 
         $entradas = DB::table('entrada_patrimonio_inicial_animais')
             ->join('entradas_patrimonio_inicial', 'entradas_patrimonio_inicial.id', '=', 'entrada_patrimonio_inicial_animais.entrada_id')
@@ -353,15 +353,13 @@ class DetalheNegocioService
             ->whereIn('entrada_patrimonio_inicial_animais.animal_id', $ids)
             ->pluck('entradas_patrimonio_inicial.data_referencia', 'entrada_patrimonio_inicial_animais.animal_id')->all();
 
-        // A chegada é o dia do destino, a fazenda do detalhe (DAr13, FU5).
-        $horario = HojeDaFazenda::de($fazendaId);
-
+        // A chegada é o dia da transferência (`data`, DE8): o dia escolhido, igual nas duas fazendas.
         $resultado = [];
         foreach ($animais as $id => $animal) {
             if (isset($compras[$id])) {
                 $resultado[$id] = ['tipo' => 'compra', 'data' => Carbon::parse($compras[$id]->data_compra)->toDateString(), 'fornecedor' => $compras[$id]->nome];
             } elseif (isset($transferencias[$id])) {
-                $resultado[$id] = ['tipo' => 'transferencia', 'data' => $horario->diaDe($transferencias[$id]), 'fornecedor' => null];
+                $resultado[$id] = ['tipo' => 'transferencia', 'data' => substr((string) $transferencias[$id], 0, 10), 'fornecedor' => null];
             } elseif (isset($entradas[$id])) {
                 $resultado[$id] = ['tipo' => 'patrimonio_inicial', 'data' => Carbon::parse($entradas[$id])->toDateString(), 'fornecedor' => null];
             } elseif ($animal->tipo_origem === 'nascido_na_fazenda') {
