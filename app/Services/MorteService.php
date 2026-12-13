@@ -148,11 +148,8 @@ class MorteService
             throw new DomainException('Escolha se o animal morreu ou sumiu.');
         }
         $causa = trim($causa);
-        if ($causa === '') {
-            throw new DomainException('Escolha a causa.');
-        }
-        if (! in_array($causa, $tipo === 'morte' ? self::CAUSAS_DA_MORTE : self::CAUSAS_DO_SUMICO, true)) {
-            throw new DomainException($tipo === 'morte' ? 'Escolha uma causa da lista de morte.' : 'Escolha uma causa da lista de sumiço: desaparecido ou roubado.');
+        if ($causa === '' || ! in_array($causa, $tipo === 'morte' ? self::CAUSAS_DA_MORTE : self::CAUSAS_DO_SUMICO, true)) {
+            throw new DomainException($tipo === 'morte' ? "Escolha a causa da lista ou 'Outra'." : 'Escolha se o animal desapareceu ou foi roubado.');
         }
         if ($causa !== 'outra') {
             return $causa;
@@ -160,10 +157,10 @@ class MorteService
 
         $texto = trim((string) $causaOutra);
         if ($texto === '') {
-            throw new DomainException('Escreva qual foi a causa.');
+            throw new DomainException('Escreva a causa.');
         }
         if (mb_strlen($texto) > self::CAUSA_OUTRA_MAXIMO) {
-            throw new DomainException('A causa tem até '.self::CAUSA_OUTRA_MAXIMO.' caracteres.');
+            throw new DomainException('A causa tem no máximo '.self::CAUSA_OUTRA_MAXIMO.' letras e números.');
         }
 
         return $texto;

@@ -10,6 +10,7 @@ use App\Support\HojeDaFazenda;
 use App\Support\PiqueteNaFrase;
 use App\Support\Rebanho\Identificacao;
 use App\Support\Rebanho\PresencaNoRebanho;
+use App\Support\RotuloDoAnimal;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -94,7 +95,7 @@ class NascimentoService
         }
         $maeId = $maeIds[0] ?? null;
         if ($mortos > 0 && $maeId === null) {
-            throw new DomainException('O nascido morto precisa da mãe: sem ela não há onde guardá-lo.');
+            throw new DomainException('O bezerro que nasceu morto fica no histórico da mãe: escolha a mãe.');
         }
 
         return $this->gravar($usuarioId, $fazendaId, $dia, $chaveIdempotencia, 'um_a_um', $vivos, $mortos, $maeId, null);
@@ -115,7 +116,7 @@ class NascimentoService
         }
 
         if ($machos < 0 || $femeas < 0 || $machos + $femeas === 0) {
-            throw new DomainException('Informe quantos bezerros nasceram.');
+            throw new DomainException('Informe pelo menos um bezerro.');
         }
 
         $dia = $this->diaConferido($fazendaId, $dataNascimento);
@@ -152,7 +153,7 @@ class NascimentoService
                         throw new DomainException("Informe o sexo do nº {$mae->id} em Animais antes.");
                     }
                     if ($mae->sexo !== Animal::SEXO_FEMEA) {
-                        throw new DomainException("O nº {$mae->id} é macho: só uma fêmea pode ser a mãe.");
+                        throw new DomainException(RotuloDoAnimal::de($mae->sexo, $mae->categoria, (int) $mae->id, true).' não pode ser a mãe: é macho.');
                     }
                     PresencaNoRebanho::conferir($linhas, $dia);
                 }
@@ -213,6 +214,14 @@ class NascimentoService
             if ($e->getCode() === '23000' && ($existente = $this->pelaChave($fazendaId, $chave))) {
                 return ['reenvio_detectado' => true, 'nascimento' => $existente];
             }
+            if ($e->getCode() === '23000') {
+                // O UNIQUE do brinco pegou o que a conferência não viu (a correção do brinco chegou junto): a mesma frase.
+                foreach ($vivos as $vivo) {
+                    if (($vivo['identificacao'] ?? null) !== null) {
+                        Identificacao::conferirLivre($fazendaId, $vivo['identificacao']);
+                    }
+                }
+            }
             throw $e;
         }
     }
@@ -228,7 +237,7 @@ class NascimentoService
             }
             $chave = mb_strtolower($identificacao);
             if (isset($vistas[$chave])) {
-                throw new DomainException("A identificação {$identificacao} está em mais de um filhote.");
+                throw new DomainException("A identificação {$identificacao} está em mais de um bezerro.");
             }
             $vistas[$chave] = true;
             Identificacao::conferirLivre($fazendaId, $identificacao);

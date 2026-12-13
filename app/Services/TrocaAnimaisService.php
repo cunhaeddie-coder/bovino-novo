@@ -70,7 +70,7 @@ class TrocaAnimaisService
             throw new DomainException('Informe com quem foi a troca.');
         }
         if (mb_strlen($contraparte) > self::CONTRAPARTE_MAXIMO) {
-            throw new DomainException('A contraparte tem no máximo '.self::CONTRAPARTE_MAXIMO.' letras e números.');
+            throw new DomainException("O campo 'Com quem' tem no máximo ".self::CONTRAPARTE_MAXIMO.' letras e números.');
         }
         $total = $this->centavos($valorCombinado);
         if ($total === null || $total <= 0) {
@@ -219,7 +219,7 @@ class TrocaAnimaisService
             if (($grupo['valor'] ?? null) !== null) {
                 $valor = $this->centavos($grupo['valor']);
                 if ($valor === null || $valor <= 0) {
-                    throw new DomainException("Grupo {$n}: o valor de cada um deve ser maior que zero, com até 2 casas decimais.");
+                    throw new DomainException("Grupo {$n}: o valor de cada um tem de ser maior que zero, com até duas casas.");
                 }
                 $comValor++;
                 $somaDosGrupos += $valor * $quantidade;

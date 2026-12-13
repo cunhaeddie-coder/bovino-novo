@@ -7,6 +7,7 @@ use App\Services\ConfirmacaoPrenhezService;
 use App\Services\EventoSaudeService;
 use App\Services\MarcacaoCioService;
 use App\Services\ProtocoloReprodutivoService;
+use App\Services\TransferenciaFazendaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\Feature\VerticalAnimal\Concerns\PreparaCorrecaoETroca;
@@ -181,13 +182,67 @@ class CorrigirCadastroTest extends TestCase
         $resposta = $this->corrigir($vaca->id, ['sexo' => 'macho'], 'corrige-protocolo');
 
         $resposta->assertStatus(422);
-        $resposta->assertJsonPath('mensagem', "O sexo não se corrige: a vaca nº {$vaca->id} começou o protocolo em {$this->br($this->dia(4))}.");
+        $resposta->assertJsonPath('mensagem', "O sexo não se corrige: a vaca nº {$vaca->id} entrou num protocolo em {$this->br($this->dia(4))}.");
         $this->assertSame($foto, $this->fotografia());
         $this->assertSame('femea', DB::table('animais')->where('id', $vaca->id)->value('sexo'));
 
         // o controle: a outra, sem protocolo (protocolo de outro animal não conta), corrige
         $this->corrigir($outra->id, ['sexo' => 'macho'], 'corrige-sem-protocolo')->assertSuccessful();
         $this->assertSame('macho', DB::table('animais')->where('id', $outra->id)->value('sexo'));
+    }
+
+    /** LC2.39 (RB5, RB6): o fato que veio com o animal na transferência segura o sexo no destino; a frase leva a fazenda de origem. */
+    public function test_o_sexo_nao_se_corrige_com_a_prenhez_da_origem_e_o_controle_sem_fato_corrige(): void
+    {
+        $destino = $this->outraFazendaDoTitular();
+        $vaca = $this->animal(['sexo' => 'femea', 'categoria' => 'adulto']);
+        $outra = $this->animal(['sexo' => 'femea', 'categoria' => 'adulto']);
+        app(ConfirmacaoPrenhezService::class)->registrar($this->usuarioId, $this->fazenda, $vaca->id, 'positivo', 'toque', $this->dia(5).' 09:00:00', 'prenhez-origem');
+        $this->transferirPara($destino, [$vaca->id, $outra->id], 'transfere-prenhez');
+        $vacaNoDestino = $this->noDestino($vaca->id);
+        $outraNoDestino = $this->noDestino($outra->id);
+        $foto = $this->fotografia();
+
+        $resposta = $this->corrigir($vacaNoDestino, ['sexo' => 'macho'], 'corrige-destino', $destino);
+
+        $resposta->assertStatus(422);
+        $resposta->assertJsonPath('mensagem', "O sexo não se corrige: a vaca nº {$vacaNoDestino} tem uma prenhez confirmada na Fazenda Boa Vista em {$this->br($this->dia(5))}.");
+        $this->assertSame($foto, $this->fotografia());
+        $this->assertSame('femea', DB::table('animais')->where('id', $vacaNoDestino)->value('sexo'));
+
+        // o controle: a mesma transferência, a vaca sem fato na origem, corrige no destino
+        $this->corrigir($outraNoDestino, ['sexo' => 'macho'], 'corrige-destino-controle', $destino)->assertSuccessful();
+        $this->assertSame('macho', DB::table('animais')->where('id', $outraNoDestino)->value('sexo'));
+    }
+
+    /** LC2.39: a cadeia A para B para C: o cio da primeira fazenda segura o sexo na terceira, com o nome da fazenda dele. */
+    public function test_o_sexo_nao_se_corrige_com_o_cio_de_duas_transferencias_atras(): void
+    {
+        $meio = $this->outraFazendaDoTitular();
+        $fim = $this->outraFazendaDoTitular();
+        $vaca = $this->animal(['sexo' => 'femea', 'categoria' => 'adulto']);
+        $touro = $this->animal(['sexo' => 'macho', 'categoria' => 'reprodutor']);
+        app(MarcacaoCioService::class)->registrar($this->usuarioId, $this->fazenda, $vaca->id, $touro->id, $this->dia(6), 'cio-origem');
+        $this->transferirPara($meio, [$vaca->id], 'transfere-a-b', $this->dia(4));
+        $noMeio = $this->noDestino($vaca->id);
+        app(TransferenciaFazendaService::class)->transferir($this->usuarioId, $meio, $fim, [$noMeio], 'transfere-b-c', $this->dia(2));
+        $noFim = $this->noDestino($noMeio);
+
+        $resposta = $this->corrigir($noFim, ['sexo' => 'macho'], 'corrige-no-fim', $fim);
+
+        $resposta->assertStatus(422);
+        $resposta->assertJsonPath('mensagem', "O sexo não se corrige: a vaca nº {$noFim} teve cio marcado na Fazenda Boa Vista em {$this->br($this->dia(6))}.");
+    }
+
+    private function transferirPara(int $destino, array $animalIds, string $chave, ?string $dia = null): void
+    {
+        app(TransferenciaFazendaService::class)->transferir($this->usuarioId, $this->fazenda, $destino, $animalIds, $chave, $dia ?? $this->dia(2));
+    }
+
+    /** O animal do destino que nasceu do animal da origem. */
+    private function noDestino(int $animalDaOrigem): int
+    {
+        return (int) DB::table('transferencia_animal')->where('animal_origem_id', $animalDaOrigem)->orderByDesc('id')->value('animal_destino_id');
     }
 
     public function test_o_sexo_nao_se_corrige_com_cio_marcado(): void

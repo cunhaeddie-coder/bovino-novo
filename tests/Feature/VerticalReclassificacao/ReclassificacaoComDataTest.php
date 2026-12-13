@@ -184,12 +184,14 @@ class ReclassificacaoComDataTest extends TestCase
     {
         $bezerro = $this->animal(['sexo' => 'macho', 'categoria' => 'bezerro', 'custo_aquisicao' => 0, 'tipo_origem' => 'nascido_na_fazenda', 'data_entrada' => $this->dia(-60)]);
         $garrote = $this->garrote(['custo_aquisicao' => 1780]);
+        $bezerra = $this->animal(['sexo' => 'femea', 'categoria' => 'bezerro', 'custo_aquisicao' => 0, 'tipo_origem' => 'nascido_na_fazenda', 'data_entrada' => $this->dia(-50)]);
         $antes = $this->retrato();
 
-        // a frase está na FR1: só a recusa e a ausência de efeito são conferidas
-        $this->recusado(fn () => $this->mudarCategoria([$bezerro->id], 'jovem', $this->dia(-1), 'q1-sai'));
+        // as frases da FR1, cada uma com o gênero do animal
+        $this->recusado(fn () => $this->mudarCategoria([$bezerro->id], 'jovem', $this->dia(-1), 'q1-sai'), "O bezerro nº {$bezerro->id} só deixa de ser bezerro pela desmama.");
+        $this->recusado(fn () => $this->mudarCategoria([$bezerra->id], 'jovem', $this->dia(-1), 'q1-sai-f'), "A bezerra nº {$bezerra->id} só deixa de ser bezerra pela desmama.");
         $this->recusado(fn () => $this->mudarCategoria([$bezerro->id], 'adulto', $this->dia(-1), 'q1-sai-2'));
-        $this->recusado(fn () => $this->mudarCategoria([$garrote->id], 'bezerro', $this->dia(-1), 'q1-volta'));
+        $this->recusado(fn () => $this->mudarCategoria([$garrote->id], 'bezerro', $this->dia(-1), 'q1-volta'), 'Nenhum animal volta a ser bezerro por aqui: desfaça a desmama dele.');
         // o pedido misto também cai inteiro: o garrote não muda sozinho
         $this->recusado(fn () => $this->mudarCategoria([$garrote->id, $bezerro->id], 'adulto', $this->dia(-1), 'q1-misto'));
 

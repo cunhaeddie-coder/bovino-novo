@@ -85,11 +85,11 @@ class ReclassificacaoCategoriaService
 
                 // LC2.21 (QR1, A): o bezerro só sai da categoria pela desmama e ninguém volta a bezerro por aqui. O pedido cai inteiro.
                 if ($categoriaNova === 'bezerro') {
-                    throw new DomainException('Ninguém passa a bezerro por mudança de categoria. Para voltar à categoria de bezerro, desfaça a desmama.');
+                    throw new DomainException('Nenhum animal volta a ser bezerro por aqui: desfaça a desmama dele.');
                 }
                 foreach ($linhas as $linha) {
                     if ($linha->categoria === 'bezerro') {
-                        throw new DomainException(RotuloDoAnimal::de($linha->sexo, $linha->categoria, (int) $linha->id, true).' é bezerro: ele só sai de bezerro pela desmama.');
+                        throw new DomainException(RotuloDoAnimal::de($linha->sexo, $linha->categoria, (int) $linha->id, true).' só deixa de ser '.($linha->sexo === 'femea' ? 'bezerra' : 'bezerro').' pela desmama.');
                     }
                 }
 

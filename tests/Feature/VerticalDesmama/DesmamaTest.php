@@ -198,21 +198,21 @@ class DesmamaTest extends TestCase
         $this->assertCount(1, $this->eventos('valor_de_desmama_aplicado'), 'LC2.1: o nome do evento');
     }
 
-    /** LC2.13: as duas recusas (sem o valor do sexo; o animal não pendente), com as frases da FR1; só a recusa e a falta de efeito são conferidas. */
+    /** LC2.13: as duas recusas (sem o valor do sexo; o animal não pendente), com as frases da FR1. */
     public function test_usar_o_valor_recusa_sem_valor_nas_configuracoes_e_o_animal_que_nao_esta_pendente(): void
     {
         $semValor = $this->bezerro('femea');
         $this->desmamar([$semValor->id]);
         $antes = $this->retrato();
 
-        $this->recusado(fn () => $this->desmamas->usarValorDasConfiguracoes($this->bruno, $this->fazenda, [$semValor->id], 'usar-sem-valor'));
+        $this->recusado(fn () => $this->desmamas->usarValorDasConfiguracoes($this->bruno, $this->fazenda, [$semValor->id], 'usar-sem-valor'), 'O valor de desmama da fêmea não está nas Configurações. Informe o valor lá antes.');
         $this->assertSame($antes, $this->retrato());
 
         $this->valores(1950.0, 1780.0);
         $comValor = $this->bezerro('macho');
         $this->desmamar([$comValor->id], null, 'desmama-2');
         $antes = $this->retrato();
-        $this->recusado(fn () => $this->desmamas->usarValorDasConfiguracoes($this->bruno, $this->fazenda, [$comValor->id], 'usar-sem-pendencia'));
+        $this->recusado(fn () => $this->desmamas->usarValorDasConfiguracoes($this->bruno, $this->fazenda, [$comValor->id], 'usar-sem-pendencia'), "O garrote nº {$comValor->id} não está com o valor pendente.");
         $this->assertSame($antes, $this->retrato());
     }
 
@@ -232,7 +232,7 @@ class DesmamaTest extends TestCase
         $this->assertSame('jovem', $this->animalDb($nascida->id)->categoria);
     }
 
-    /** LC2.14: sob a trava, `bezerro`, sexo informado e no rebanho; as frases estão na FR1, só a recusa e a falta de efeito são conferidas. */
+    /** LC2.14: sob a trava, `bezerro`, sexo informado e no rebanho; a frase do que não é bezerro é a da FR1 (com o gênero certo). */
     public function test_so_o_bezerro_ativo_e_com_sexo_desmama_e_nada_muda_se_um_falha(): void
     {
         $this->valores(1950.0, 1780.0);
@@ -240,10 +240,15 @@ class DesmamaTest extends TestCase
         $garrote = $this->animal(['sexo' => 'macho', 'categoria' => 'jovem', 'custo_aquisicao' => 1900]);
         $aSexar = $this->bezerro('a_sexar');
         $vendido = $this->bezerro('femea', ['status' => 'vendido', 'data_saida' => $this->dia(-3)]);
+        $novilha = $this->animal(['sexo' => 'femea', 'categoria' => 'jovem', 'custo_aquisicao' => 1710]);
         $antes = $this->retrato();
 
-        foreach ([[$garrote->id, 'jovem'], [$aSexar->id, 'a-sexar'], [$vendido->id, 'vendido']] as [$id, $chave]) {
-            $this->recusado(fn () => $this->desmamar([$bom->id, $id], null, "recusa-{$chave}"));
+        foreach ([[$garrote->id, 'jovem'], [$novilha->id, 'novilha'], [$aSexar->id, 'a-sexar'], [$vendido->id, 'vendido']] as [$id, $chave]) {
+            $this->recusado(fn () => $this->desmamar([$bom->id, $id], null, "recusa-{$chave}"), match ($chave) {
+                'jovem' => "O garrote nº {$id} não é bezerro: só se desmama bezerro ou bezerra.",
+                'novilha' => "A novilha nº {$id} não é bezerra: só se desmama bezerro ou bezerra.",
+                default => null,
+            });
         }
 
         $this->assertSame($antes, $this->retrato(), 'nenhum efeito parcial: o bom também fica como estava');

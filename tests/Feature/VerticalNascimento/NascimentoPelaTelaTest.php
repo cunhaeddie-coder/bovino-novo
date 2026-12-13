@@ -13,8 +13,11 @@ use App\Services\DesmamaService;
 use App\Services\FichaDoAnimal;
 use App\Services\NascimentoService;
 use App\Services\PesagemService;
+use App\Support\RotuloDoAnimal;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Tests\Concerns\PreparaRebanhoDoPacote2;
 use Tests\TestCase;
 
@@ -219,14 +222,70 @@ class NascimentoPelaTelaTest extends TestCase
         $this->assertFalse($partoVivo['nasceu_morto']);
     }
 
-    /** LC2.8: sem mãe, o nascido morto não tem onde ficar (a frase está na FR1; só a recusa é conferida). */
+    /** LC2.8: sem mãe, o nascido morto não tem onde ficar (a frase da FR1). */
     public function test_o_nascido_morto_sem_a_mae_e_recusado(): void
     {
         $antes = $this->retrato();
 
-        $this->recusado(fn () => $this->parir([['sexo' => 'macho', 'nasceu_morto' => true]]));
+        $this->recusado(fn () => $this->parir([['sexo' => 'macho', 'nasceu_morto' => true]]), 'O bezerro que nasceu morto fica no histórico da mãe: escolha a mãe.');
 
         $this->assertSame($antes, $this->retrato());
+    }
+
+    /** FR2: os gêmeos com a mesma identificação: a frase diz "bezerro" (nunca "filhote"), e nada é gravado. */
+    public function test_gemeos_com_a_mesma_identificacao_recusam_com_a_frase_da_fr2(): void
+    {
+        $vaca = $this->vaca();
+        $antes = $this->retrato();
+
+        $this->recusado(fn () => $this->parir([
+            ['mae_id' => $vaca->id, 'sexo' => 'macho', 'identificacao' => '2041'],
+            ['mae_id' => $vaca->id, 'sexo' => 'femea', 'identificacao' => '2041'],
+        ]), 'A identificação 2041 está em mais de um bezerro.');
+
+        $this->assertSame($antes, $this->retrato());
+    }
+
+    /**
+     * R3 da prova 33 do laboratório (MySQL): a correção do brinco e o nascimento com o mesmo brinco chegam juntos; as conferências
+     * em PHP passam nos dois e quem segura é o UNIQUE. O nascimento que perde recebe a frase do brinco, nunca o erro 500 do banco.
+     * Aqui o outro animal ganha o brinco depois da conferência e antes da gravação, e o ganha de novo depois do desfazer da
+     * transação (o outro, já gravado em outra conexão, não some com a nossa).
+     */
+    public function test_o_brinco_tomado_entre_a_conferencia_e_a_gravacao_recusa_com_a_frase_e_o_controle_grava(): void
+    {
+        $vaca = $this->vaca();
+        $outro = $this->animal(['identificacao' => '9001']);
+        $tomar = fn () => DB::table('animais')->where('id', $outro->id)->update(['identificacao' => '2041']);
+        $primeira = true;
+        Animal::creating(function () use (&$primeira, $tomar) {
+            if ($primeira) {
+                $primeira = false;
+                $tomar();
+            }
+        });
+        $voltou = false;
+        Event::listen(TransactionRolledBack::class, function () use (&$voltou, $tomar) {
+            if (! $voltou) {
+                $voltou = true;
+                $tomar();
+            }
+        });
+        $antes = $this->retrato();
+
+        $mensagem = $this->recusado(fn () => $this->parir([['mae_id' => $vaca->id, 'sexo' => 'macho', 'identificacao' => '2041']], null, 'brinco-perdido'));
+
+        $this->assertSame("O brinco 2041 já é d{$this->rotuloDoOutro($outro)}.", $mensagem);
+        $this->assertSame($antes['animais'], $this->retrato()['animais'], 'a recusa não grava nada');
+
+        // o controle: outro brinco, livre, grava
+        $this->parir([['mae_id' => $vaca->id, 'sexo' => 'macho', 'identificacao' => '2042']], null, 'brinco-livre');
+        $this->assertSame($antes['animais'] + 1, $this->retrato()['animais']);
+    }
+
+    private function rotuloDoOutro(Animal $animal): string
+    {
+        return RotuloDoAnimal::de($animal->sexo, $animal->categoria, $animal->id);
     }
 
     // ---- vários, sem a mãe -----------------------------------------------------------------
@@ -270,7 +329,7 @@ class NascimentoPelaTelaTest extends TestCase
     {
         $antes = $this->retrato();
 
-        $this->recusado(fn () => $this->nascimentos->registrarVarios($this->bruno, $this->fazenda, $this->hoje(), 0, 0, 'Nelore', null, 'varios-3'));
+        $this->recusado(fn () => $this->nascimentos->registrarVarios($this->bruno, $this->fazenda, $this->hoje(), 0, 0, 'Nelore', null, 'varios-3'), 'Informe pelo menos um bezerro.');
 
         $this->assertSame($antes, $this->retrato());
     }
@@ -288,14 +347,14 @@ class NascimentoPelaTelaTest extends TestCase
 
     // ---- a mãe e o dia (INV-072, FD2, DE8) -------------------------------------------------
 
-    /** LC2.10: só fêmea. A mãe a sexar recebe a frase de hoje (LC2.4); a do macho está na FR1 (só a recusa é conferida). */
+    /** LC2.10: só fêmea. A mãe a sexar recebe a frase de hoje (LC2.4); a do macho é a frase da FR1. */
     public function test_a_mae_precisa_ser_femea(): void
     {
         $touro = $this->animal(['sexo' => 'macho', 'categoria' => 'reprodutor']);
         $semSexo = $this->animal(['sexo' => 'a_sexar']);
         $antes = $this->retrato();
 
-        $this->recusado(fn () => $this->parir([['mae_id' => $touro->id, 'sexo' => 'macho']], null, 'mae-macho'));
+        $this->recusado(fn () => $this->parir([['mae_id' => $touro->id, 'sexo' => 'macho']], null, 'mae-macho'), "O touro nº {$touro->id} não pode ser a mãe: é macho.");
         $this->recusado(fn () => $this->parir([['mae_id' => $semSexo->id, 'sexo' => 'macho']], null, 'mae-a-sexar'), "Informe o sexo do nº {$semSexo->id} em Animais antes.");
 
         $this->assertSame($antes, $this->retrato());

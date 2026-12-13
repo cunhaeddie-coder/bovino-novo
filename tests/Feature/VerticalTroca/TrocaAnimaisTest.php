@@ -247,7 +247,19 @@ class TrocaAnimaisTest extends TestCase
         $deOutra = $this->animal(['sexo' => 'macho'], $this->outraFazenda());
         $foto = $this->estado();
 
-        // as frases dessas recusas estão na FR1 (a do dia depois de hoje é a do desenho 4); aqui, a recusa e a falta de efeito
+        // as frases dessas recusas são as da FR1 e da FR2 (a do dia depois de hoje é a do desenho 4); `null` onde a frase é de outro teste
+        $frases = [
+            'sem animal que sai' => 'Escolha os animais que saem.',
+            'sem animal que entra' => 'Informe os animais que entram.',
+            'valor negativo' => 'Informe o valor combinado.',
+            'sem valor' => 'Informe o valor combinado.',
+            'grupo sem quantidade' => 'Informe quantos animais entram neste grupo.',
+            'valor zero' => 'Informe o valor combinado.',
+            'sem a contraparte' => 'Informe com quem foi a troca.',
+            'contraparte longa demais' => "O campo 'Com quem' tem no máximo 120 letras e números.",
+            'identificação em grupo de dois' => 'A identificação vai só no grupo de um animal.',
+            'valor do grupo zerado' => 'Grupo 1: o valor de cada um tem de ser maior que zero, com até duas casas.',
+        ];
         $casos = [
             'sem animal que sai' => $this->trocar([], [$this->touro()], '5000.00', null, 'r-1'),
             'sem animal que entra' => $this->trocar([$a], [], '5000.00', null, 'r-2'),
@@ -263,9 +275,13 @@ class TrocaAnimaisTest extends TestCase
             'contraparte longa demais' => $this->trocar([$a], [$this->touro()], '5000.00', null, 'r-9c', ['contraparte' => str_repeat('J', 121)]),
             'fornecedor de outra fazenda' => $this->trocar([$a], [$this->touro()], '5000.00', null, 'r-9d', ['fornecedor_id' => 987654]),
             'identificação em grupo de dois' => $this->trocar([$a], [['quantidade' => 2] + $this->touro('T-400')], '5000.00', null, 'r-9e'),
+            'valor do grupo zerado' => $this->trocar([$a], [['valor' => '0.00'] + $this->touro('T-500')], '5000.00', null, 'r-9f'),
         ];
         foreach ($casos as $nome => $resposta) {
             $resposta->assertStatus(422);
+            if (isset($frases[$nome])) {
+                $resposta->assertJsonPath('mensagem', $frases[$nome]);
+            }
             $this->assertSame($foto, $this->estado(), "a recusa '{$nome}' não deixa efeito");
         }
 

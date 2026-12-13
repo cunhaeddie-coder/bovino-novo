@@ -99,7 +99,7 @@ final class FraseDoFato
             'separacao_venda' => "{$r} está separad{$o} para venda desde {$dia}. Cancele a separação antes.",
             'gta' => "{$r} está na GTA de {$dia}. Cancele a GTA antes.",
             'morte' => "{$r} morreu em {$dia}. Desfaça a morte antes.",
-            'sumico' => "{$r} sumiu em {$dia}. Registre a volta do animal antes.",
+            'sumico' => "{$r} sumiu em {$dia}. Registre a volta ".($o === 'a' ? 'dela' : 'dele').' antes.',
             'transferencia' => "{$r} foi transferid{$o} em {$dia}. Desfaça a transferência antes.",
             'troca' => "{$r} foi trocad{$o} em {$dia}. Desfaça a troca antes.",
             'forma_pagamento' => "{$r} foi entregue em pagamento de '".DB::table('formas_pagamento')->where('id', $fato['id'])->value('nome')."' em {$dia}. Desfaça o pagamento antes.",

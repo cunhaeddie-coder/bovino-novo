@@ -38,14 +38,15 @@ class TrocaController extends Controller
         $this->recusarCampoDesconhecido($request, ['fazenda_id', 'contraparte', 'fornecedor_id', 'data', 'animal_ids', 'grupos', 'valor_combinado', 'chave_idempotencia']);
         $dados = $request->validate([
             'fazenda_id' => ['required', 'integer'],
-            'contraparte' => ['required', 'string', 'max:120'],
+            // FR1 e FR2: a falta e o excesso de "Com quem", dos animais, dos grupos e do valor têm a frase do serviço, não a do validador.
+            'contraparte' => ['nullable', 'string'],
             'fornecedor_id' => ['nullable', 'integer'],
             'data' => ['required', 'date_format:Y-m-d'],
-            'animal_ids' => ['required', 'array', 'min:1'],
+            'animal_ids' => ['nullable', 'array'],
             'animal_ids.*' => ['integer'],
-            'grupos' => ['required', 'array', 'min:1'],
+            'grupos' => ['nullable', 'array'],
             'grupos.*' => ['array'],
-            'valor_combinado' => ['required'],
+            'valor_combinado' => ['nullable'],
             'chave_idempotencia' => ['required', 'string'],
         ]);
 
@@ -56,8 +57,8 @@ class TrocaController extends Controller
         }
 
         $resultado = $trocas->trocar(
-            $usuarioId, $fazendaId, $dados['contraparte'], isset($dados['fornecedor_id']) ? (int) $dados['fornecedor_id'] : null,
-            $dados['animal_ids'], $dados['grupos'], $dados['valor_combinado'], $dados['data'], $dados['chave_idempotencia'],
+            $usuarioId, $fazendaId, (string) ($dados['contraparte'] ?? ''), isset($dados['fornecedor_id']) ? (int) $dados['fornecedor_id'] : null,
+            $dados['animal_ids'] ?? [], $dados['grupos'] ?? [], $dados['valor_combinado'] ?? null, $dados['data'], $dados['chave_idempotencia'],
         );
 
         return response()->json([

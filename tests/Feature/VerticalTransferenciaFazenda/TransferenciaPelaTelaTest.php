@@ -219,6 +219,36 @@ class TransferenciaPelaTelaTest extends TestCase
         $this->assertNotNull($cio);
     }
 
+    /** LC2.40 (QR3, A): a marca de rufião e a de futuro touro vão junto; o sem marca chega sem marca; o desfazer não mexe na origem. */
+    public function test_a_marca_de_rufiao_e_a_de_futuro_touro_vao_na_transferencia_e_o_desfazer_nao_muda_a_origem(): void
+    {
+        $rufiao = $this->animalNaOrigem(['sexo' => 'macho', 'categoria' => 'adulto', 'funcao_reprodutiva' => 'rufiao'])->id;
+        $futuroTouro = $this->animalNaOrigem(['sexo' => 'macho', 'categoria' => 'jovem', 'funcao_reprodutiva' => 'touro'])->id;
+        $semMarca = $this->animalNaOrigem(['sexo' => 'macho', 'categoria' => 'adulto'])->id;
+
+        $resposta = $this->transferir([$rufiao, $futuroTouro, $semMarca], null, null, 'transf-marca');
+
+        $resposta->assertStatus(201);
+        $this->assertSame('rufiao', DB::table('animais')->where('id', $this->noDestino($rufiao))->value('funcao_reprodutiva'));
+        $this->assertSame('touro', DB::table('animais')->where('id', $this->noDestino($futuroTouro))->value('funcao_reprodutiva'));
+        $this->assertNull(DB::table('animais')->where('id', $this->noDestino($semMarca))->value('funcao_reprodutiva'), 'o controle: sem marca na origem, sem marca no destino');
+
+        // o desfazer: a origem nunca perdeu a marca, e os do destino saem do rebanho
+        $transferencia = (int) DB::table('transferencias_fazenda')->value('id');
+        $this->desfazerTransferencia($transferencia)->assertStatus(201);
+        $this->assertSame('rufiao', DB::table('animais')->where('id', $rufiao)->value('funcao_reprodutiva'));
+        $this->assertSame('touro', DB::table('animais')->where('id', $futuroTouro)->value('funcao_reprodutiva'));
+        $this->assertSame('ativo', DB::table('animais')->where('id', $rufiao)->value('status'));
+
+        // o rufião que chegou marcado entra em "Quem montou" no destino, e a ficha dele mostra o cio que montou
+        $this->transferir([$rufiao], null, null, 'transf-marca-2')->assertStatus(201);
+        $rufiaoNoDestino = $this->noDestino($rufiao);
+        $vacaNoDestino = $this->animalNaOrigem(['sexo' => 'femea', 'categoria' => 'adulto'], $this->destino)->id;
+        app(MarcacaoCioService::class)->registrar($this->usuarioId, $this->destino, $vacaNoDestino, $rufiaoNoDestino, $this->dia(1), 'cio-destino');
+        $historico = $this->auth()->getJson("/api/animais/{$rufiaoNoDestino}?fazenda_id={$this->destino}")->assertOk()->json('historico');
+        $this->assertContains('montou', array_column($historico, 'tipo'));
+    }
+
     // ---- a segunda vez, o reenvio e a volta por outra transferência ---------------------------
 
     public function test_a_segunda_transferencia_do_mesmo_animal_e_recusada_sem_efeito(): void

@@ -185,6 +185,8 @@ class TransferenciaFazendaService
                         'finalidade' => $animalOrigem->finalidade,
                         'nome' => $animalOrigem->nome,
                         'identificacao' => $animalOrigem->identificacao,
+                        // LC2.40 (QR3, A): a marca de futuro touro ou de rufião vai junto; a origem nunca a perde, então o desfazer não a muda.
+                        'funcao_reprodutiva' => $animalOrigem->funcao_reprodutiva,
                         'tipo_origem' => $animalOrigem->tipo_origem,
                         'data_entrada' => $dia,
                     ]);

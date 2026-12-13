@@ -55,8 +55,8 @@ class VoltaAoRebanhoService
                 $rotulo = RotuloDoAnimal::de($linha->sexo, $linha->categoria, $animalId, true);
                 if ($linha->status !== 'sumido') {
                     throw new DomainException(match ($linha->status) {
-                        'ativo' => "{$rotulo} já está no rebanho.",
-                        'morto' => "{$rotulo} morreu: só o animal que sumiu volta ao rebanho. Para desfazer a morte, use \"Foi engano\".",
+                        'ativo' => "{$rotulo} está no rebanho.",
+                        'morto' => "{$rotulo} morreu em ".$this->diaDaMorte($fazendaId, $animalId, $linha).". Se foi engano, use 'Desfazer: foi engano'.",
                         default => "{$rotulo} não está sumido.",
                     });
                 }
@@ -104,6 +104,22 @@ class VoltaAoRebanhoService
             }
             throw $e;
         }
+    }
+
+    /** O dia da morte, dd/mm/aaaa: a `data_saida` do animal, ou o dia da morte lançada. */
+    private function diaDaMorte(int $fazendaId, int $animalId, object $linha): string
+    {
+        $dia = $linha->data_saida ?? null;
+        if ($dia === null) {
+            foreach (DB::table('mortes')->where('fazenda_id', $fazendaId)->where('tipo', 'morte')->orderByDesc('id')->get(['animal_ids', 'data_morte']) as $morte) {
+                if (in_array($animalId, array_map('intval', json_decode((string) $morte->animal_ids, true) ?: []), true)) {
+                    $dia = $morte->data_morte;
+                    break;
+                }
+            }
+        }
+
+        return Carbon::createFromFormat('!Y-m-d', substr((string) $dia, 0, 10))->format('d/m/Y');
     }
 
     /** O sumiço de que o animal saiu: o último sumiço dele sem volta. */

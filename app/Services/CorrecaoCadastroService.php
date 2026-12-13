@@ -191,44 +191,28 @@ class CorrecaoCadastroService
     }
 
     /**
-     * LC2.28: o sexo não se corrige quando um fato depende dele. O primeiro, pela data e, no mesmo dia, pela ordem fixa (a prenhez,
-     * o cio da vaca, o cio do rufião, o parto, o protocolo); a marca de futuro touro ou de rufião não tem data e fica por último.
+     * LC2.28 e LC2.39: o sexo não se corrige quando um fato depende dele. O primeiro, pela data e, no mesmo dia, pela ordem fixa (a
+     * prenhez, o cio da vaca, o cio do rufião, o parto, o protocolo); a marca de futuro touro ou de rufião não tem data e fica por último.
+     * Os fatos que vieram com o animal na transferência (a origem, e a origem da origem) contam, na fazenda deles: a frase diz qual.
      */
     private function conferirSexo(object $linha, int $fazendaId): void
     {
         $id = (int) $linha->id;
         $rotulo = RotuloDoAnimal::de($linha->sexo, $linha->categoria, $id);
-        $fatos = [];
+        $fatos = $this->fatosDoSexo($id, $fazendaId, '');
 
-        foreach (DB::table('confirmacoes_prenhez')->where('fazenda_id', $fazendaId)->where('vaca_id', $id)->orderBy('data_confirmacao')->orderBy('id')->get(['id', 'resultado', 'data_confirmacao']) as $c) {
-            $dia = $this->br($c->data_confirmacao);
-            $fatos[] = [substr((string) $c->data_confirmacao, 0, 10), 0, (int) $c->id, $c->resultado === 'positivo' ? "tem uma prenhez confirmada em {$dia}" : "teve a prenhez conferida em {$dia}"];
-        }
-        foreach (DB::table('marcacoes_cio')->where('fazenda_id', $fazendaId)->where('vaca_id', $id)->orderBy('data_marcacao')->orderBy('id')->get(['id', 'data_marcacao']) as $m) {
-            $fatos[] = [substr((string) $m->data_marcacao, 0, 10), 1, (int) $m->id, 'teve cio marcado em '.$this->br($m->data_marcacao)];
-        }
-        foreach (DB::table('marcacoes_cio')->where('fazenda_id', $fazendaId)->where('rufiao_id', $id)->orderBy('data_marcacao')->orderBy('id')->get(['id', 'data_marcacao']) as $m) {
-            $fatos[] = [substr((string) $m->data_marcacao, 0, 10), 2, (int) $m->id, 'foi o rufião de um cio em '.$this->br($m->data_marcacao)];
-        }
-        // O parto: a cria (de qualquer origem) não desfeita e o nascimento com ela (o nascido morto não tem animal).
-        foreach (DB::table('animais')->where('fazenda_id', $fazendaId)->where('mae_id', $id)->where('status', '!=', 'desfeito')->orderBy('id')->get(['id', 'sexo', 'categoria', 'tipo_origem', 'data_entrada']) as $cria) {
-            $dia = $cria->data_entrada === null ? '' : substr((string) $cria->data_entrada, 0, 10);
-            $frase = $cria->tipo_origem === 'nascido_na_fazenda'
-                ? 'teve um parto em '.$this->br($cria->data_entrada)
-                : 'é mãe d'.RotuloDoAnimal::de($cria->sexo, $cria->categoria, (int) $cria->id);
-            $fatos[] = [$dia, 3, (int) $cria->id, $frase];
-        }
-        $nascimentos = DB::table('nascimentos')->where('fazenda_id', $fazendaId)->where('mae_id', $id)
-            ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'nascimentos.id')->where('desfazeres.tipo', 'nascimento'))
-            ->orderBy('data_nascimento')->orderBy('id')->get(['id', 'data_nascimento']);
-        foreach ($nascimentos as $n) {
-            $fatos[] = [substr((string) $n->data_nascimento, 0, 10), 3, (int) $n->id, 'teve um parto em '.$this->br($n->data_nascimento)];
-        }
-        // O protocolo reprodutivo (E4-A2.10): o animal que tem ou teve protocolo (nenhum tem desfazer; o interrompido por uma saída também conta).
-        foreach (DB::table('protocolos_reprodutivos')->where('fazenda_id', $fazendaId)->orderBy('data_inicio')->orderBy('id')->get(['id', 'animal_ids', 'data_inicio']) as $p) {
-            if (in_array($id, array_map('intval', json_decode((string) $p->animal_ids, true) ?: []), true)) {
-                $fatos[] = [substr((string) $p->data_inicio, 0, 10), 4, (int) $p->id, 'começou o protocolo em '.$this->br($p->data_inicio)];
+        // A cadeia de transferências não desfeitas (o caminho da ficha): cada animal de origem, na fazenda dele.
+        $visitados = [$id => true];
+        $atual = $id;
+        while ($elo = $this->transferenciaQueTrouxe($atual)) {
+            $origem = DB::table('animais')->where('id', $elo->animal_origem_id)->first(['id', 'fazenda_id']);
+            if ($origem === null || isset($visitados[(int) $origem->id])) {
+                break;
             }
+            $visitados[(int) $origem->id] = true;
+            $nomeDaFazenda = (string) DB::table('fazendas')->where('id', $origem->fazenda_id)->value('nome');
+            $fatos = array_merge($fatos, $this->fatosDoSexo((int) $origem->id, (int) $origem->fazenda_id, " na {$nomeDaFazenda}"));
+            $atual = (int) $origem->id;
         }
 
         if ($fatos !== []) {
@@ -244,6 +228,59 @@ class CorrecaoCadastroService
 
             throw new DomainException("O sexo não se corrige: {$rotulo} tem a marca de {$marca}. Tire a marca antes.");
         }
+    }
+
+    /** A transferência (não desfeita) que trouxe o animal: o animal de origem. */
+    private function transferenciaQueTrouxe(int $animalId): ?object
+    {
+        return DB::table('transferencia_animal')->join('transferencias_fazenda', 'transferencias_fazenda.id', '=', 'transferencia_animal.transferencia_id')
+            ->where('transferencia_animal.animal_destino_id', $animalId)
+            ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'transferencias_fazenda.id')->where('desfazeres.tipo', 'transferencia'))
+            ->first(['transferencia_animal.animal_origem_id']);
+    }
+
+    /**
+     * Os fatos de um animal, na fazenda dele, que seguram o sexo: `[dia, ordem, id, frase]`. `$naFazenda` (" na Fazenda X") entra
+     * antes do " em {dia}" e no fim do "é mãe d…" (LC2.39, o molde do desenho 8); vazio para o animal da fazenda de agora.
+     *
+     * @return list<array{0: string, 1: int, 2: int, 3: string}>
+     */
+    private function fatosDoSexo(int $id, int $fazendaId, string $naFazenda): array
+    {
+        $fatos = [];
+
+        foreach (DB::table('confirmacoes_prenhez')->where('fazenda_id', $fazendaId)->where('vaca_id', $id)->orderBy('data_confirmacao')->orderBy('id')->get(['id', 'resultado', 'data_confirmacao']) as $c) {
+            $dia = $this->br($c->data_confirmacao);
+            $fatos[] = [substr((string) $c->data_confirmacao, 0, 10), 0, (int) $c->id, $c->resultado === 'positivo' ? "tem uma prenhez confirmada{$naFazenda} em {$dia}" : "teve a prenhez conferida{$naFazenda} em {$dia}"];
+        }
+        foreach (DB::table('marcacoes_cio')->where('fazenda_id', $fazendaId)->where('vaca_id', $id)->orderBy('data_marcacao')->orderBy('id')->get(['id', 'data_marcacao']) as $m) {
+            $fatos[] = [substr((string) $m->data_marcacao, 0, 10), 1, (int) $m->id, "teve cio marcado{$naFazenda} em ".$this->br($m->data_marcacao)];
+        }
+        foreach (DB::table('marcacoes_cio')->where('fazenda_id', $fazendaId)->where('rufiao_id', $id)->orderBy('data_marcacao')->orderBy('id')->get(['id', 'data_marcacao']) as $m) {
+            $fatos[] = [substr((string) $m->data_marcacao, 0, 10), 2, (int) $m->id, "foi o rufião de um cio{$naFazenda} em ".$this->br($m->data_marcacao)];
+        }
+        // O parto: a cria (de qualquer origem) não desfeita e o nascimento com ela (o nascido morto não tem animal).
+        foreach (DB::table('animais')->where('fazenda_id', $fazendaId)->where('mae_id', $id)->where('status', '!=', 'desfeito')->orderBy('id')->get(['id', 'sexo', 'categoria', 'tipo_origem', 'data_entrada']) as $cria) {
+            $dia = $cria->data_entrada === null ? '' : substr((string) $cria->data_entrada, 0, 10);
+            $frase = $cria->tipo_origem === 'nascido_na_fazenda'
+                ? "teve um parto{$naFazenda} em ".$this->br($cria->data_entrada)
+                : 'é mãe d'.RotuloDoAnimal::de($cria->sexo, $cria->categoria, (int) $cria->id).($naFazenda === '' ? '' : ",{$naFazenda}");
+            $fatos[] = [$dia, 3, (int) $cria->id, $frase];
+        }
+        $nascimentos = DB::table('nascimentos')->where('fazenda_id', $fazendaId)->where('mae_id', $id)
+            ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'nascimentos.id')->where('desfazeres.tipo', 'nascimento'))
+            ->orderBy('data_nascimento')->orderBy('id')->get(['id', 'data_nascimento']);
+        foreach ($nascimentos as $n) {
+            $fatos[] = [substr((string) $n->data_nascimento, 0, 10), 3, (int) $n->id, "teve um parto{$naFazenda} em ".$this->br($n->data_nascimento)];
+        }
+        // O protocolo reprodutivo (E4-A2.10, LC2.37): o animal que tem ou teve protocolo (nenhum tem desfazer; o interrompido por uma saída também conta).
+        foreach (DB::table('protocolos_reprodutivos')->where('fazenda_id', $fazendaId)->orderBy('data_inicio')->orderBy('id')->get(['id', 'animal_ids', 'data_inicio']) as $p) {
+            if (in_array($id, array_map('intval', json_decode((string) $p->animal_ids, true) ?: []), true)) {
+                $fatos[] = [substr((string) $p->data_inicio, 0, 10), 4, (int) $p->id, "entrou num protocolo{$naFazenda} em ".$this->br($p->data_inicio)];
+            }
+        }
+
+        return $fatos;
     }
 
     /**

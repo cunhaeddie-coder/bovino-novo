@@ -48,7 +48,7 @@ final class PresencaNoRebanho
             // e o da volta passam.
             foreach ($fora[(int) $animal->id] ?? [] as [$sumiu, $voltou]) {
                 if ($dia > $sumiu && $dia < $voltou) {
-                    throw new DomainException($rotulo(true).' esteve fora do rebanho de '.self::br($sumiu).' a '.self::br($voltou).'. A data não pode ser nesse período.');
+                    throw new DomainException($rotulo(true).' estava sumid'.(($animal->sexo ?? null) === 'femea' ? 'a' : 'o').' de '.self::br($sumiu).' a '.self::br($voltou).'. A data não pode ser nesse intervalo.');
                 }
             }
 

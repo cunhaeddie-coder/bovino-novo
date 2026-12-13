@@ -66,7 +66,7 @@ class DesmamaService
                         throw new DomainException("{$rotulo} não está no rebanho.");
                     }
                     if ($linha->categoria !== 'bezerro') {
-                        throw new DomainException($rotulo.' não é '.($linha->sexo === Animal::SEXO_FEMEA ? 'bezerra' : 'bezerro').'.');
+                        throw new DomainException($rotulo.' não é '.($linha->sexo === Animal::SEXO_FEMEA ? 'bezerra' : 'bezerro').': só se desmama bezerro ou bezerra.');
                     }
                     if ($linha->sexo === Animal::SEXO_A_SEXAR) {
                         throw new DomainException("Informe o sexo do nº {$id} em Animais antes.");
@@ -146,7 +146,7 @@ class DesmamaService
                     $pendente = $linha->tipo_origem === 'nascido_na_fazenda' && $linha->categoria !== null && $linha->categoria !== 'bezerro'
                         && (float) $linha->custo_aquisicao == 0 && ! $linha->custo_e_estimativa;
                     if (! $pendente) {
-                        throw new DomainException(RotuloDoAnimal::de($linha->sexo, $linha->categoria, $id, true).' não está com o valor de desmama pendente.');
+                        throw new DomainException(RotuloDoAnimal::de($linha->sexo, $linha->categoria, $id, true).' não está com o valor pendente.');
                     }
                 }
 
@@ -156,7 +156,7 @@ class DesmamaService
                     $linha = $linhas->get($id);
                     $valor = $this->valorDoSexo($config, $linha->sexo);
                     if ($valor === null) {
-                        throw new DomainException('Informe nas Configurações o valor de desmama '.($linha->sexo === Animal::SEXO_FEMEA ? 'da fêmea' : 'do macho').' antes.');
+                        throw new DomainException('O valor de desmama '.($linha->sexo === Animal::SEXO_FEMEA ? 'da fêmea' : 'do macho').' não está nas Configurações. Informe o valor lá antes.');
                     }
                     Animal::where('id', $id)->firstOrFail()->update(['custo_aquisicao' => $valor, 'custo_e_estimativa' => true]);
                     $alteracoes[] = [

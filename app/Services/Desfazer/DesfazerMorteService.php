@@ -57,7 +57,7 @@ class DesfazerMorteService
                     throw new FazendaNaoEncontrada;
                 }
                 if ($morte->tipo === 'sumico') {
-                    throw new DomainException('Um sumiço não se desfaz por "foi engano": o animal que sumiu volta por "O animal voltou".');
+                    throw new DomainException('O sumiço não se desfaz: quando o animal aparecer, use \'O animal voltou\'.');
                 }
 
                 $linhas = app(Travas::class)->animais($animalIds);
