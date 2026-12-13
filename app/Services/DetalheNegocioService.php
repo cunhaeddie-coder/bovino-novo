@@ -301,6 +301,7 @@ class DetalheNegocioService
                     }
                     break;
                 case 'morto':
+                case 'sumido':
                     $s['data'] = $animal->data_saida?->toDateString();
                     break;
                 case 'transferido':

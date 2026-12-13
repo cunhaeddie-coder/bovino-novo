@@ -89,7 +89,7 @@ class MorteDominioTest extends TestCase
     public function test_morte_nunca_gera_obrigacao_financeira(): void
     {
         $animal = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 0, 'status' => 'ativo']);
-        $this->mortes->registrar($this->jose, $this->fazenda, [$animal->id], 'abate', '2026-01-01 08:00:00', 'morte-sem-financeiro');
+        $this->mortes->registrar($this->jose, $this->fazenda, [$animal->id], 'desconhecida', '2026-01-01 08:00:00', 'morte-sem-financeiro');
 
         $this->assertSame(0, ObrigacaoFinanceira::where('fazenda_id', $this->fazenda)->count());
         $this->assertSame(0, Venda::where('fazenda_id', $this->fazenda)->count());

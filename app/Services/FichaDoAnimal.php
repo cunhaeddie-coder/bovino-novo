@@ -43,6 +43,7 @@ class FichaDoAnimal
             $this->partos($animal),
             $this->compraDesfeita($animal),
             $this->vendaAnulada($animal),
+            $this->saidas($animal),
             $this->cadastro($animal),
         );
 
@@ -190,6 +191,39 @@ class FichaDoAnimal
             'venda_id' => (int) $l->venda_id, 'anulacao_id' => (int) $l->anulacao_id,
             'por' => $nomes[$usuarios[$l->chave_idempotencia.':evento'] ?? null] ?? null,
         ])->all();
+    }
+
+    /**
+     * E4-A2.07 (LC2.2, RB3): a morte e o sumiço do animal (`morreu`, `sumiu`), a volta (`voltou`) e o desfazer da morte
+     * (`morte_desfeita`). O histórico guarda os dois fatos: a morte desfeita continua em `morreu`.
+     */
+    private function saidas(Animal $animal): array
+    {
+        $hoje = HojeDaFazenda::de($animal->fazenda_id);
+        $itens = [];
+
+        $mortes = DB::table('mortes')->where('fazenda_id', $animal->fazenda_id)->orderBy('id')->get(['id', 'animal_ids', 'tipo', 'causa', 'data_morte'])
+            ->filter(fn ($m) => in_array($animal->id, array_map('intval', json_decode((string) $m->animal_ids, true) ?: []), true));
+        foreach ($mortes as $m) {
+            $itens[] = [
+                'data' => substr((string) $m->data_morte, 0, 10), '_id' => (int) $m->id, 'tipo' => $m->tipo === 'sumico' ? 'sumiu' : 'morreu',
+                'morte_id' => (int) $m->id, 'causa' => $m->causa,
+            ];
+        }
+
+        $desfeitas = Desfazer::with('usuario:id,nome')->where('fazenda_id', $animal->fazenda_id)->where('tipo', 'morte')->whereIn('registro_id', $mortes->pluck('id'))->get();
+        foreach ($desfeitas as $d) {
+            $itens[] = [
+                'data' => $hoje->diaDe($d->created_at), '_id' => (int) $d->id, 'tipo' => 'morte_desfeita',
+                'morte_id' => (int) $d->registro_id, 'por' => $d->usuario?->nome,
+            ];
+        }
+
+        foreach (DB::table('voltas_ao_rebanho')->where('fazenda_id', $animal->fazenda_id)->where('animal_id', $animal->id)->get(['id', 'morte_id', 'dia']) as $v) {
+            $itens[] = ['data' => substr((string) $v->dia, 0, 10), '_id' => (int) $v->id, 'tipo' => 'voltou', 'volta_id' => (int) $v->id, 'morte_id' => (int) $v->morte_id];
+        }
+
+        return $itens;
     }
 
     /** A trilha do cadastro (sexo, categoria, raça, nome, marca de reprodução); a data é a do registro. */

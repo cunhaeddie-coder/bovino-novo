@@ -10,7 +10,7 @@ class Morte extends Model
 {
     protected $table = 'mortes';
 
-    protected $fillable = ['fazenda_id', 'animal_ids', 'causa', 'data_morte', 'chave_idempotencia'];
+    protected $fillable = ['fazenda_id', 'animal_ids', 'causa', 'data_morte', 'chave_idempotencia', 'tipo', 'observacao'];
 
     protected $casts = [
         'animal_ids' => 'array',

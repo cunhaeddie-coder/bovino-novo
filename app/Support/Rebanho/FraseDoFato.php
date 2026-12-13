@@ -46,6 +46,11 @@ final class FraseDoFato
             'producao_leiteira' => "teve leite lançado em {$dia}",
             'nascimento' => "teve um parto em {$dia}",
             'movimento_pastagem' => "foi movid{$o} em {$dia}",
+            // A2.07 (INV-072): a desmama, a mudança de categoria e de finalidade e a volta ao rebanho limitam a data de uma saída.
+            'desmama' => "foi desmamad{$o} em {$dia}",
+            'reclassificacao_categoria' => "mudou de categoria em {$dia}",
+            'reclassificacao_finalidade' => "mudou de finalidade em {$dia}",
+            'volta' => "voltou ao rebanho em {$dia}",
         };
 
         return "{$r} {$o_que}. A data não pode ser antes disso.";
@@ -79,6 +84,7 @@ final class FraseDoFato
             'separacao_venda' => "{$r} está separad{$o} para venda desde {$dia}. Cancele a separação antes.",
             'gta' => "{$r} está na GTA de {$dia}. Cancele a GTA antes.",
             'morte' => "{$r} morreu em {$dia}. Desfaça a morte antes.",
+            'sumico' => "{$r} sumiu em {$dia}. Registre a volta do animal antes.",
             'transferencia' => "{$r} foi transferid{$o} em {$dia}. Desfaça a transferência antes.",
             'forma_pagamento' => "{$r} foi entregue em pagamento de '".DB::table('formas_pagamento')->where('id', $fato['id'])->value('nome')."' em {$dia}. Desfaça o pagamento antes.",
         };

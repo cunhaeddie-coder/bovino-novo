@@ -10,10 +10,12 @@ class ReclassificacaoCategoria extends Model
 {
     protected $table = 'reclassificacoes_categoria';
 
-    protected $fillable = ['fazenda_id', 'animal_ids', 'categoria_nova', 'chave_idempotencia'];
+    protected $fillable = ['fazenda_id', 'animal_ids', 'categoria_nova', 'chave_idempotencia', 'data', 'antes'];
 
     protected $casts = [
         'animal_ids' => 'array',
+        'antes' => 'array',
+        'data' => 'date',
     ];
 
     protected static function booted(): void

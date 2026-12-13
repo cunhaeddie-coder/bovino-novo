@@ -30,8 +30,8 @@ final class FatoQueSegura
     /** A ordem fixa dos tipos, para o empate de data (LC6). @var list<string> */
     public const TIPOS = [
         'evento_saude', 'pesagem', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'etapa_protocolo', 'producao_leiteira',
-        'nascimento', 'desmama', 'movimento_pastagem', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'venda', 'separacao_venda', 'gta', 'morte',
-        'transferencia', 'forma_pagamento',
+        'nascimento', 'desmama', 'movimento_pastagem', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'venda', 'separacao_venda', 'gta', 'morte', 'sumico',
+        'transferencia', 'forma_pagamento', 'volta',
     ];
 
     /**
@@ -44,10 +44,16 @@ final class FatoQueSegura
     public const DA_SAIDA = [
         'evento_saude', 'pesagem', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'etapa_protocolo',
         'producao_leiteira', 'nascimento', 'movimento_pastagem',
+        // Pacote 2 (INV-072, A2.07): a desmama, a mudança de categoria e de finalidade (as não desfeitas) e a volta ao rebanho
+        // (a saída com dia antes da volta é recusada, LC2.17).
+        'desmama', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'volta',
     ];
 
-    /** Os tipos de sempre (o desfazer): os três novos só vêm pelo filtro. */
-    private const SO_PELO_FILTRO = ['etapa_protocolo', 'nascimento', 'movimento_pastagem'];
+    /** Os tipos de sempre (o desfazer): os quatro que só valem para a saída vêm pelo filtro. A volta não segura desfazer (LC2.5). */
+    private const SO_PELO_FILTRO = ['etapa_protocolo', 'nascimento', 'movimento_pastagem', 'volta'];
+
+    /** @var array{tipo: string, id: int}|null o registro do próprio desfazer, que não conta como fato que segura (a mudança que se desfaz) */
+    private ?array $exceto = null;
 
     /** @var array<int, HojeDaFazenda> */
     private array $horarios = [];
@@ -58,11 +64,15 @@ final class FatoQueSegura
      *                                                                                     paga noutro dia, por exemplo) e que disputam o "primeiro"
      * @param  list<string>|null  $tipos  só estes tipos (o filtro da saída, `DA_SAIDA`); nulo = os tipos de sempre
      * @param  list<string>  $menos  tipos que não contam (o fato do próprio desfazer: a desmama não se segura)
+     * @param  array{tipo: string, id: int}|null  $exceto  um registro que não conta (a mudança de categoria que se desfaz não se segura)
      * @return array{tipo: string, id: int, animal_id: ?int, data: string}|null
      */
-    public static function primeiro(array $animalIds, string $desdeODia, array $tambem = [], ?array $tipos = null, array $menos = []): ?array
+    public static function primeiro(array $animalIds, string $desdeODia, array $tambem = [], ?array $tipos = null, array $menos = [], ?array $exceto = null): ?array
     {
-        return (new self)->achar(array_values(array_unique(array_map('intval', $animalIds))), $desdeODia, $tambem, $tipos, $menos);
+        $instancia = new self;
+        $instancia->exceto = $exceto;
+
+        return $instancia->achar(array_values(array_unique(array_map('intval', $animalIds))), $desdeODia, $tambem, $tipos, $menos);
     }
 
     /**
@@ -111,9 +121,11 @@ final class FatoQueSegura
                 'venda' => fn () => $this->venda($fazendas, $ids, $desde),
                 'separacao_venda' => fn () => $this->deVarios('separacao_venda', 'separacoes_venda', 'data_separacao', $fazendas, $ids, $desde, fn ($q) => $q->where('status', 'aberta')),
                 'gta' => fn () => $this->deVarios('gta', 'gtas', 'data_emissao', $fazendas, $ids, $desde, fn ($q) => $q->whereIn('status', ['emitida', 'concluida'])),
-                'morte' => fn () => $this->deVarios('morte', 'mortes', 'data_morte', $fazendas, $ids, $desde),
+                'morte' => fn () => $this->morte($fazendas, $ids, $desde),
+                'sumico' => fn () => $this->sumico($fazendas, $ids, $desde),
                 'transferencia' => fn () => $this->transferencia($ids, $desde),
                 'forma_pagamento' => fn () => $this->animalEntregueEmPagamento($ids, $desde),
+                'volta' => fn () => $this->volta($fazendas, $ids, $desde),
             ];
             foreach ($produtores as $tipo => $produzir) {
                 if (in_array($tipo, $menos, true)) {
@@ -188,6 +200,44 @@ final class FatoQueSegura
         return $linha === null ? null : $this->fato('movimento_pastagem', (int) $linha->id, (int) $linha->animal, $linha->dia);
     }
 
+    /** A morte não desfeita (o sumiço é outro tipo: só segura enquanto o animal não voltou). */
+    private function morte(array $fazendas, array $ids, string $desde): ?array
+    {
+        return $this->deVarios('morte', 'mortes', 'data_morte', $fazendas, $ids, $desde, fn ($q) => $q->where('tipo', 'morte')->whereNotExists(
+            fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'mortes.id')->where('desfazeres.tipo', 'morte')
+        ));
+    }
+
+    /** O sumiço sem volta depois: o par sumiço e volta se anula, como a venda anulada (LC2.5). O animal citado é o de menor id que ainda não voltou. */
+    private function sumico(array $fazendas, array $ids, string $desde): ?array
+    {
+        $linhas = DB::table('mortes')->whereIn('fazenda_id', $fazendas)->where('tipo', 'sumico')->where('data_morte', '>=', $desde)
+            ->orderBy('data_morte')->orderBy('id')->get(['id', 'animal_ids', 'data_morte']);
+
+        foreach ($linhas as $linha) {
+            $quemSumiu = array_values(array_intersect(array_map('intval', json_decode((string) $linha->animal_ids, true) ?: []), $ids));
+            if ($quemSumiu === []) {
+                continue;
+            }
+            $voltaram = DB::table('voltas_ao_rebanho')->where('morte_id', $linha->id)->whereIn('animal_id', $quemSumiu)->pluck('animal_id')->map(fn ($a) => (int) $a)->all();
+            $faltam = array_diff($quemSumiu, $voltaram);
+            if ($faltam !== []) {
+                return $this->fato('sumico', (int) $linha->id, min($faltam), $linha->data_morte);
+            }
+        }
+
+        return null;
+    }
+
+    /** A volta ao rebanho: só para a saída (a saída com dia antes da volta é recusada). */
+    private function volta(array $fazendas, array $ids, string $desde): ?array
+    {
+        $linha = DB::table('voltas_ao_rebanho')->whereIn('fazenda_id', $fazendas)->whereIn('animal_id', $ids)->where('dia', '>=', $desde)
+            ->orderBy('dia')->orderBy('id')->first(['id', 'animal_id', 'dia']);
+
+        return $linha === null ? null : $this->fato('volta', (int) $linha->id, (int) $linha->animal_id, $linha->dia);
+    }
+
     private function cio(array $fazendas, array $ids, string $desde): ?array
     {
         $linhas = DB::table('marcacoes_cio')->whereIn('fazenda_id', $fazendas)->where('data_marcacao', '>=', $desde)
@@ -222,7 +272,12 @@ final class FatoQueSegura
     private function reclassificacao(string $tipo, string $tabela, array $fazendas, array $ids, string $desde): ?array
     {
         if (Schema::hasColumn($tabela, 'data')) {
-            return $this->deVarios($tipo, $tabela, 'data', $fazendas, $ids, $desde);
+            return $this->deVarios($tipo, $tabela, 'data', $fazendas, $ids, $desde, function ($q) use ($tipo, $tabela) {
+                $q->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', "{$tabela}.id")->where('desfazeres.tipo', $tipo));
+                if ($this->exceto !== null && $this->exceto['tipo'] === $tipo) {
+                    $q->where("{$tabela}.id", '!=', $this->exceto['id']);
+                }
+            });
         }
 
         // O instante em UTC: o dia da fazenda pode ser o anterior ao do UTC, por isso a folga de um dia.

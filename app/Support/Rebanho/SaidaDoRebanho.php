@@ -97,7 +97,7 @@ final class SaidaDoRebanho
 
         $quemSaiu = match ($etapa->saida_tipo) {
             'venda' => json_decode((string) DB::table('vendas')->where('id', $etapa->saida_id)->value('animal_ids'), true),
-            'morte' => json_decode((string) DB::table('mortes')->where('id', $etapa->saida_id)->value('animal_ids'), true),
+            'morte', 'sumico' => json_decode((string) DB::table('mortes')->where('id', $etapa->saida_id)->value('animal_ids'), true),
             'transferencia' => DB::table('transferencia_animal')->where('transferencia_id', $etapa->saida_id)->pluck('animal_origem_id')->all(),
             default => [],
         };
