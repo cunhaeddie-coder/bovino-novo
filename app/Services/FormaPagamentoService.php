@@ -203,11 +203,7 @@ class FormaPagamentoService
                         'diferenca_do_pagamento' => $numero,
                     ]);
                     if ($acertadaAgora) {
-                        $this->registrarEvento('forma_pagamento_liquidada', $fazendaId, "forma-pagamento-{$resto->id}", [
-                            'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $resto->id,
-                            'obrigacao_financeira_id' => $resto->obrigacao_financeira_id, 'fazenda_id' => $fazendaId,
-                            'numero_pagamento' => 1, 'pago_em' => $hoje, 'valor_em_reais' => round(abs($diferenca), 2),
-                        ], $usuarioId);
+                        $this->registrarEvento('forma_pagamento_liquidada', $fazendaId, "forma-pagamento-{$resto->id}", FormaPagamento::payloadDaLiquidacao($resto), $usuarioId);
                     }
                     $direcaoDaDiferenca = $direcao;
                 } else {
@@ -228,8 +224,7 @@ class FormaPagamentoService
             $forma->update($dados);
 
             // VERTICAL-FORMA-PAGAMENTO.md §4 — evento na mesma transação. DE9: a chave é a do pagamento número n.
-            $payload['valor_em_reais'] = round((float) $dados['valor_liquidado_reais'], 2);
-            $this->registrarEvento('forma_pagamento_liquidada', $fazendaId, FormaPagamento::chaveDoPagamento($forma->id, $numero), $payload, $usuarioId);
+            $this->registrarEvento('forma_pagamento_liquidada', $fazendaId, FormaPagamento::chaveDoPagamento($forma->id, $numero), FormaPagamento::payloadDaLiquidacao($forma->fresh(), $payload), $usuarioId);
 
             $forma = $forma->fresh();
 

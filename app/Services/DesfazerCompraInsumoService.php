@@ -163,10 +163,7 @@ class DesfazerCompraInsumoService
             'valor_liquidado_reais' => $valor,
         ]);
 
-        $this->registrarEvento('forma_pagamento_liquidada', $obrigacao->fazenda_id, "forma-pagamento-{$forma->id}", [
-            'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $forma->id,
-            'obrigacao_financeira_id' => $obrigacao->id, 'fazenda_id' => $obrigacao->fazenda_id,
-        ], $usuarioId);
+        $this->registrarEvento('forma_pagamento_liquidada', $obrigacao->fazenda_id, "forma-pagamento-{$forma->id}", FormaPagamento::payloadDaLiquidacao($forma), $usuarioId);
 
         return $forma;
     }

@@ -124,6 +124,25 @@ class FormaPagamento extends Model
         return ($numero <= 1 ? "forma-pagamento-{$id}" : "forma-pagamento-{$id}:pagamento-{$numero}").$sufixo;
     }
 
+    /**
+     * O payload de `forma_pagamento_liquidada` (LC12), num lugar só: todo emissor o usa, para a Carteira lançar o pagamento
+     * (número, dia e valor em reais) que o evento conta, nunca o estado de depois de um desfazer ou de um pagamento novo.
+     * `$forma` é a parcela já paga; `$extra` entra por cima (a troca, por exemplo).
+     *
+     * @return array<string, mixed>
+     */
+    public static function payloadDaLiquidacao(self $forma, array $extra = []): array
+    {
+        $forma->loadMissing('obrigacaoFinanceira');
+
+        return $extra + [
+            'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $forma->id,
+            'obrigacao_financeira_id' => $forma->obrigacao_financeira_id, 'fazenda_id' => (int) $forma->obrigacaoFinanceira->fazenda_id,
+            'numero_pagamento' => (int) $forma->numero_pagamento, 'pago_em' => $forma->pago_em->toDateString(),
+            'valor_em_reais' => round((float) $forma->valor_liquidado_reais, 2),
+        ];
+    }
+
     // LC8: "pendente" é sem pagamento e sem cancelamento, num escopo só. A parcela cancelada
     // (compra desfeita, venda anulada, diferença da troca desfeita) não aparece em Pendentes.
     public function scopePendentes(Builder $query): Builder

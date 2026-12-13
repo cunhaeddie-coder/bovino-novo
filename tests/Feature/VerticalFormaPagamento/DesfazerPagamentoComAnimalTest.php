@@ -339,6 +339,28 @@ class DesfazerPagamentoComAnimalTest extends TestCase
         $this->assertEqualsWithDelta(1650.10, (float) $p->fresh()->valor, 0.001);
     }
 
+    public function test_a_compra_do_animal_recebido_nao_se_desfaz_direto_e_o_desfazer_do_pagamento_a_desfaz_em_cascata(): void
+    {
+        [$fazenda, , $token] = $this->fazendaComDono('jose@x.com');
+        $p = $this->parcela($fazenda, 'a_receber', 3100.40, 'Venda de novilhas II');
+        $this->liquidar($token, $p->id, ['meio' => 'especie', 'valor_animal' => 3100.40])->assertOk();
+        $compra = $this->compraDaTroca($p);
+        $recebido = Animal::findOrFail($p->fresh()->animal_id);
+        $antes = $this->efeitos();
+
+        $r = $this->como($token)->postJson("/api/compras/{$compra->id}/desfazer", ['fazenda_id' => $fazenda, 'chave_idempotencia' => 'desfaz-compra-da-troca'])->assertStatus(422);
+
+        $this->assertSame("A compra #{$compra->id} é o animal recebido em pagamento de 'Venda de novilhas II' e não se desfaz: para voltar atrás, desfaça o pagamento de 'Venda de novilhas II'.", $r->json('mensagem'));
+        $this->assertSame($antes, $this->efeitos(), 'a recusa não muda nada');
+        $this->assertSame('ativo', $recebido->fresh()->status);
+        $this->assertSame(0, DB::table('desfazeres')->where('tipo', 'compra')->count());
+
+        $this->desfazer($token, $p->id)->assertStatus(201);
+
+        $this->assertSame(1, DB::table('desfazeres')->where('tipo', 'compra')->where('registro_id', $compra->id)->count(), 'a compra aparece desfeita pela cascata');
+        $this->assertSame('desfeito', $recebido->fresh()->status);
+    }
+
     public function test_a_venda_da_troca_paga_de_novo_continua_reconhecida_como_troca(): void
     {
         [$fazenda, , $token] = $this->fazendaComDono('jose@x.com');

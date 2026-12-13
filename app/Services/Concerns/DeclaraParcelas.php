@@ -70,12 +70,7 @@ trait DeclaraParcelas
 
             $forma = FormaPagamento::create($dados);
             if ($pago) {
-                $this->registrarEvento('forma_pagamento_liquidada', $obrigacao->fazenda_id, "forma-pagamento-{$forma->id}", [
-                    'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $forma->id,
-                    'obrigacao_financeira_id' => $obrigacao->id, 'fazenda_id' => $obrigacao->fazenda_id,
-                    // LC12: a parcela que nasce paga foi paga uma vez; o pagamento vai no evento.
-                    'numero_pagamento' => 1, 'pago_em' => $dia, 'valor_em_reais' => $valor,
-                ], $usuarioId);
+                $this->registrarEvento('forma_pagamento_liquidada', $obrigacao->fazenda_id, "forma-pagamento-{$forma->id}", FormaPagamento::payloadDaLiquidacao($forma), $usuarioId);
             }
             $criadas[] = $forma;
         }

@@ -78,6 +78,8 @@ class DesfazerCompraService
                     throw new DomainException('Esta compra já foi desfeita em '.Carbon::createFromFormat('!Y-m-d', $hoje->diaDe($jaDesfeita->created_at))->format('d/m/Y').'.');
                 }
 
+                $this->recusarSeNasceuDeUmaTroca($compra, $animalIds);
+
                 $diaDaCompra = $compra->data_compra->format('Y-m-d');
                 $this->conferirFatos($animalIds, $diaDaCompra, $obrigacao->id);
 
@@ -148,6 +150,31 @@ class DesfazerCompraService
         }
     }
 
+    /**
+     * A compra do animal recebido em pagamento (a receber, DA8b) não se desfaz direto: o animal entrou pela troca e só volta pelo
+     * desfazer do pagamento, que a desfaz em cascata. A detecção é a da venda da troca: a chave `forma-pagamento-<id>[:pagamento-<n>]:recebimento`
+     * com a parcela da mesma fazenda, paga em espécie, com o animal desta compra.
+     *
+     * @param  array<int, int>  $animalIds
+     */
+    private function recusarSeNasceuDeUmaTroca(Compra $compra, array $animalIds): void
+    {
+        if (! preg_match('/^forma-pagamento-(\d+)(?::pagamento-\d+)?:recebimento$/', (string) $compra->chave_idempotencia, $achado)) {
+            return;
+        }
+
+        $parcela = FormaPagamento::with('obrigacaoFinanceira')->find((int) $achado[1]);
+        if ($parcela === null
+            || (int) $parcela->obrigacaoFinanceira->fazenda_id !== (int) $compra->fazenda_id
+            || $parcela->meio_liquidacao !== 'especie'
+            || $parcela->animal_id === null
+            || ! in_array((int) $parcela->animal_id, $animalIds, true)) {
+            return;
+        }
+
+        throw new DomainException("A compra #{$compra->id} é o animal recebido em pagamento de '{$parcela->nome}' e não se desfaz: para voltar atrás, desfaça o pagamento de '{$parcela->nome}'.");
+    }
+
     private function pelaChave(int $fazendaId, string $chave, int $compraId): ?Desfazer
     {
         $existente = Desfazer::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chave)->first();
@@ -173,10 +200,7 @@ class DesfazerCompraService
             'numero_pagamento' => 1,
         ]);
 
-        $this->registrarEvento('forma_pagamento_liquidada', $obrigacao->fazenda_id, "forma-pagamento-{$forma->id}", [
-            'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $forma->id,
-            'obrigacao_financeira_id' => $obrigacao->id, 'fazenda_id' => $obrigacao->fazenda_id,
-        ], $usuarioId);
+        $this->registrarEvento('forma_pagamento_liquidada', $obrigacao->fazenda_id, "forma-pagamento-{$forma->id}", FormaPagamento::payloadDaLiquidacao($forma), $usuarioId);
 
         return $forma;
     }
