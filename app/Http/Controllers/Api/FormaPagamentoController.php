@@ -7,6 +7,7 @@ use App\Models\FormaPagamento;
 use App\Services\Acesso;
 use App\Services\FormaPagamentoService;
 use App\Services\OrigemDaConta;
+use App\Services\PagamentosDesfeitos;
 use Illuminate\Http\Request;
 
 /**
@@ -37,12 +38,16 @@ class FormaPagamentoController extends Controller
         }
 
         $origem = app(OrigemDaConta::class);
-        $formas = $query->orderBy('vencimento')->get()->map(function (FormaPagamento $forma) use ($origem) {
+        $lidas = $query->orderBy('vencimento')->get();
+        // E4-A1.12 (DE9): cada parcela traz `numero_pagamento` e `cancelada_em` (as colunas) e `pagamentos_desfeitos`.
+        $desfeitos = app(PagamentosDesfeitos::class)->das((int) $dados['fazenda_id'], $lidas->pluck('id')->all());
+        $formas = $lidas->map(function (FormaPagamento $forma) use ($origem, $desfeitos) {
             $deOnde = $origem->de($forma->obrigacaoFinanceira);
             // As relações servem só para a origem: a resposta segue com a obrigação rasa, como antes.
             $forma->obrigacaoFinanceira->setRelations([]);
             $item = $forma->toArray();
             $item['origem'] = $deOnde;
+            $item['pagamentos_desfeitos'] = $desfeitos[$forma->id] ?? [];
 
             return $item;
         });

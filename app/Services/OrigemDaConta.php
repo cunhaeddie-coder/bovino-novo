@@ -11,7 +11,7 @@ use App\Models\ObrigacaoFinanceira;
 class OrigemDaConta
 {
     /** Relações da forma de pagamento que `de()` lê (para o `with`, sem N+1). */
-    public const RELACOES = ['obrigacaoFinanceira.venda.original', 'obrigacaoFinanceira.venda.animais', 'obrigacaoFinanceira.compra.fornecedor', 'obrigacaoFinanceira.compra.itens', 'obrigacaoFinanceira.compraInsumo.fornecedor', 'obrigacaoFinanceira.compraInsumo.desfeita', 'obrigacaoFinanceira.compraInsumo.itens', 'obrigacaoFinanceira.compraInsumoDesfeita.compraInsumo.fornecedor'];
+    public const RELACOES = ['obrigacaoFinanceira.venda.original', 'obrigacaoFinanceira.venda.animais', 'obrigacaoFinanceira.compra.fornecedor', 'obrigacaoFinanceira.compra.itens', 'obrigacaoFinanceira.compra.desfeita', 'obrigacaoFinanceira.desfazer.compra.fornecedor', 'obrigacaoFinanceira.compraInsumo.fornecedor', 'obrigacaoFinanceira.compraInsumo.desfeita', 'obrigacaoFinanceira.compraInsumo.itens', 'obrigacaoFinanceira.compraInsumoDesfeita.compraInsumo.fornecedor'];
 
     /** @return array<string, mixed> */
     public function de(ObrigacaoFinanceira $obrigacao): array
@@ -20,7 +20,9 @@ class OrigemDaConta
 
         return match (true) {
             $obrigacao->venda_id !== null => ['tipo' => 'venda', 'id' => $obrigacao->venda_id, 'corrigida' => $obrigacao->venda->venda_original_id !== null, 'animais' => $obrigacao->venda->animais->count()] + $base,
-            $obrigacao->compra_id !== null => ['tipo' => 'compra', 'id' => $obrigacao->compra_id, 'outra_parte' => $obrigacao->compra->fornecedor?->nome, 'animais' => $obrigacao->compra->itens->count()] + $base,
+            $obrigacao->compra_id !== null => ['tipo' => 'compra', 'id' => $obrigacao->compra_id, 'outra_parte' => $obrigacao->compra->fornecedor?->nome, 'animais' => $obrigacao->compra->itens->count(), 'desfeita' => $obrigacao->compra->desfeita !== null] + $base,
+            // E4-A1.12 (LC1, DE11): o dinheiro que volta da compra desfeita (`desfazer_id`); o `id` é o da compra.
+            $obrigacao->desfazer_id !== null => ['tipo' => 'compra_desfeita', 'id' => (int) $obrigacao->desfazer->registro_id, 'outra_parte' => $obrigacao->desfazer->compra?->fornecedor?->nome, 'animais' => count($obrigacao->desfazer->detalhe['animal_ids'] ?? [])] + $base,
             $obrigacao->compra_insumo_id !== null => ['tipo' => 'compra_insumo', 'id' => $obrigacao->compra_insumo_id, 'outra_parte' => $obrigacao->compraInsumo->fornecedor?->nome, 'desfeita' => $obrigacao->compraInsumo->desfeita !== null] + $base,
             $obrigacao->compra_insumo_desfeita_id !== null => ['tipo' => 'compra_insumo_desfeita', 'id' => $obrigacao->compra_insumo_desfeita_id, 'outra_parte' => $obrigacao->compraInsumoDesfeita->compraInsumo->fornecedor?->nome] + $base,
             $obrigacao->folha_pagamento_id !== null => ['tipo' => 'folha', 'id' => $obrigacao->folha_pagamento_id] + $base,

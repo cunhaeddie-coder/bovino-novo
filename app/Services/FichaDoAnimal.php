@@ -5,10 +5,12 @@ namespace App\Services;
 use App\Models\Animal;
 use App\Models\AnimalCadastroHistorico;
 use App\Models\ConfirmacaoPrenhez;
+use App\Models\Desfazer;
 use App\Models\EtapaProtocolo;
 use App\Models\EventoSaude;
 use App\Models\Insumo;
 use App\Models\MarcacaoCio;
+use App\Models\Usuario;
 use App\Support\HojeDaFazenda;
 use App\Support\ResumoDoAnimal;
 use DomainException;
@@ -37,6 +39,8 @@ class FichaDoAnimal
             $this->prenhezes($animal),
             $this->protocolos($animal),
             $this->saude($animal),
+            $this->compraDesfeita($animal),
+            $this->vendaAnulada($animal),
             $this->cadastro($animal),
         );
 
@@ -131,6 +135,46 @@ class FichaDoAnimal
                 'animais' => count($e->animal_ids ?? []),
             ];
         })->values()->all();
+    }
+
+    /** E4-A1.12 (DE11): a compra que trouxe o animal e foi desfeita (a cria ao pé entra pela mesma compra). `por` é quem desfez. */
+    private function compraDesfeita(Animal $animal): array
+    {
+        $hoje = HojeDaFazenda::de($animal->fazenda_id);
+        $compras = DB::table('compra_itens')->where('animal_id', $animal->id)->pluck('compra_id');
+
+        return Desfazer::with('usuario:id,nome')->where('fazenda_id', $animal->fazenda_id)->where('tipo', 'compra')->whereIn('registro_id', $compras)->get()
+            ->map(fn (Desfazer $d) => [
+                'data' => $hoje->diaDe($d->created_at), '_id' => $d->id, 'tipo' => 'compra_desfeita',
+                'compra_id' => (int) $d->registro_id, 'por' => $d->usuario?->nome,
+            ])->all();
+    }
+
+    /**
+     * E4-A1.12 (DE10, LC18): a venda do animal que foi anulada. A anulação substitui a versão que o tinha (`venda_id`, o que
+     * foi vendido); `anulacao_id` leva à aba Versões. `por` vem do usuário do evento `venda_anulada`.
+     */
+    private function vendaAnulada(Animal $animal): array
+    {
+        $hoje = HojeDaFazenda::de($animal->fazenda_id);
+        $linhas = DB::table('venda_animal')
+            ->join('vendas as antes', 'antes.id', '=', 'venda_animal.venda_id')
+            ->join('vendas as anulacao', fn ($j) => $j->on('anulacao.venda_original_id', '=', 'antes.id')->where('anulacao.anulacao', true))
+            ->where('venda_animal.animal_id', $animal->id)->where('antes.fazenda_id', $animal->fazenda_id)
+            ->get(['antes.id as venda_id', 'anulacao.id as anulacao_id', 'anulacao.created_at', 'anulacao.chave_idempotencia']);
+        if ($linhas->isEmpty()) {
+            return [];
+        }
+
+        $usuarios = DB::table('eventos_dominio')->where('fazenda_id', $animal->fazenda_id)
+            ->whereIn('chave_idempotencia', $linhas->map(fn ($l) => $l->chave_idempotencia.':evento')->all())->pluck('usuario_id', 'chave_idempotencia');
+        $nomes = Usuario::whereIn('id', $usuarios->filter()->unique()->all())->pluck('nome', 'id');
+
+        return $linhas->map(fn ($l) => [
+            'data' => $hoje->diaDe($l->created_at), '_id' => (int) $l->anulacao_id, 'tipo' => 'venda_anulada',
+            'venda_id' => (int) $l->venda_id, 'anulacao_id' => (int) $l->anulacao_id,
+            'por' => $nomes[$usuarios[$l->chave_idempotencia.':evento'] ?? null] ?? null,
+        ])->all();
     }
 
     /** A trilha do cadastro (sexo, categoria, raça, nome, marca de reprodução); a data é a do registro. */

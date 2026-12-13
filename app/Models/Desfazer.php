@@ -67,6 +67,12 @@ class Desfazer extends Model
         return $this->belongsTo(Fazenda::class);
     }
 
+    // A compra desfeita (`tipo` compra): o leitor da origem da conta que volta (E4-A1.12).
+    public function compra(): BelongsTo
+    {
+        return $this->belongsTo(Compra::class, 'registro_id');
+    }
+
     public function usuario(): BelongsTo
     {
         return $this->belongsTo(Usuario::class);

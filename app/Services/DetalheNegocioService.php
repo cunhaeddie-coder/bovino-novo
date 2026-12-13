@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Animal;
 use App\Models\Compra;
+use App\Models\Desfazer;
 use App\Models\Fornecedor;
 use App\Models\Usuario;
 use App\Models\Venda;
@@ -125,6 +126,9 @@ class DetalheNegocioService
             $depois = $cadeia[$i];
             $correcoes[] = [
                 'em' => $depois->created_at?->toJSON(),
+                // E4-A1.12 (DE10, LC18): a versão que é a anulação (zero animais, R$ 0,00) e quem a fez.
+                'anulacao' => (bool) $depois->anulacao,
+                'por' => $this->registradoPor($fazendaId, $depois->chave_idempotencia),
                 'valor_bruto_antes' => $antes->valor_bruto,
                 'valor_bruto_depois' => $depois->valor_bruto,
                 'animais_que_sairam' => $montar(
@@ -134,6 +138,16 @@ class DetalheNegocioService
                 ),
             ];
         }
+
+        // A cadeia para a frente: a anulação, se ela existe depois desta versão (LC18, LC19: é terminal).
+        $anulacao = null;
+        for ($seguinte = $venda; $seguinte !== null; $seguinte = Venda::where('venda_original_id', $seguinte->id)->where('fazenda_id', $fazendaId)->first()) {
+            if ($seguinte->anulacao) {
+                $anulacao = $seguinte;
+                break;
+            }
+        }
+        $anuladas = $anulacao ? $this->anuladasDasVendas($fazendaId, collect([$anulacao])) : [];
 
         return [
             'id' => $venda->id,
@@ -145,10 +159,61 @@ class DetalheNegocioService
             'receita_liquida' => $venda->receita_liquida,
             'venda_original_id' => $venda->venda_original_id,
             'substituida_por_id' => Venda::where('venda_original_id', $venda->id)->value('id'),
+            'anulacao' => (bool) $venda->anulacao,
+            'anulada' => $anulacao ? $anuladas[$anulacao->venda_original_id] : null,
+            'desfeita' => $this->desfeitasDasVendas($fazendaId, [$venda->id])[$venda->id] ?? null,
             'origem' => $this->canaisDasVendas($fazendaId, [$venda->id])[$venda->id],
             'animais' => $montar($venda->animal_ids ?? [], $custosDe($venda->id), $mediaDe($venda->id)),
             'correcoes' => $correcoes,
         ];
+    }
+
+    /**
+     * E4-A1.12 (DE10, LC18): "Anulada em … por …" de cada anulação, pelo dia na fazenda do `created_at` da anulação e pelo
+     * usuário do evento `venda_anulada` (a chave da anulação + ':evento'). A chave do resultado é a versão que a anulação
+     * substituiu (a que foi vendida); `anulacao_id` leva ao detalhe com a aba Versões.
+     *
+     * @param  Collection<int,Venda>  $anulacoes
+     * @return array<int,array{em:string,por:?string,anulacao_id:int}> versao_anulada_id => anulação
+     */
+    public function anuladasDasVendas(int $fazendaId, Collection $anulacoes): array
+    {
+        if ($anulacoes->isEmpty()) {
+            return [];
+        }
+
+        $hoje = HojeDaFazenda::de($fazendaId);
+        $usuarios = DB::table('eventos_dominio')->where('fazenda_id', $fazendaId)
+            ->whereIn('chave_idempotencia', $anulacoes->map(fn (Venda $a) => $a->chave_idempotencia.':evento')->all())
+            ->pluck('usuario_id', 'chave_idempotencia');
+        $nomes = Usuario::whereIn('id', $usuarios->filter()->unique()->all())->pluck('nome', 'id');
+
+        return $anulacoes->mapWithKeys(fn (Venda $a) => [(int) $a->venda_original_id => [
+            'em' => $hoje->diaDe($a->created_at),
+            'por' => $nomes[$usuarios[$a->chave_idempotencia.':evento'] ?? null] ?? null,
+            'anulacao_id' => (int) $a->id,
+        ]])->all();
+    }
+
+    /**
+     * E4-A1.12 (DE9, DF3): "Desfeita em … por …" da venda da troca desfeita pelo desfazer do pagamento (linha `venda` em
+     * `desfazeres`), no molde do `desfeita` da compra de insumo: `em` é o dia na fazenda, `por` o nome.
+     *
+     * @param  array<int,int>  $vendaIds
+     * @return array<int,array{em:string,por:?string}> venda_id => desfeita
+     */
+    public function desfeitasDasVendas(int $fazendaId, array $vendaIds): array
+    {
+        if ($vendaIds === []) {
+            return [];
+        }
+
+        $hoje = HojeDaFazenda::de($fazendaId);
+
+        return Desfazer::where('fazenda_id', $fazendaId)->where('tipo', 'venda')->whereIn('registro_id', $vendaIds)
+            ->with('usuario:id,nome')->get()
+            ->mapWithKeys(fn (Desfazer $d) => [(int) $d->registro_id => ['em' => $hoje->diaDe($d->created_at), 'por' => $d->usuario?->nome]])
+            ->all();
     }
 
     /** DA13: o nome de quem registrou, lido do evento do próprio registro (a chave do fato + ':evento'); `null` se não consta. */
