@@ -4,9 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Animal;
+use App\Models\Desfazer;
 use App\Models\EventoSaude;
 use App\Services\Acesso;
 use App\Services\EventoSaudeService;
+use App\Support\HojeDaFazenda;
 use App\Support\ResumoDoAnimal;
 use Illuminate\Http\Request;
 
@@ -32,11 +34,19 @@ class EventoSaudeController extends Controller
         $ids = $eventos->pluck('animal_ids')->flatten()->unique()->all();
         $animais = Animal::with('piquete:id,nome')->where('fazenda_id', $dados['fazenda_id'])->whereIn('id', $ids)->get()->keyBy('id');
 
-        $lista = $eventos->map(function (EventoSaude $evento) use ($animais) {
+        // LC23 (DE12): `desfeito` é nulo, ou {em, por} no padrão da compra de insumo.
+        $hoje = HojeDaFazenda::de((int) $dados['fazenda_id']);
+        $desfeitos = Desfazer::where('fazenda_id', $dados['fazenda_id'])->where('tipo', 'evento_saude')->whereIn('registro_id', $eventos->pluck('id'))
+            ->with('usuario:id,nome')->get()->keyBy(fn (Desfazer $d) => (int) $d->registro_id);
+
+        $lista = $eventos->map(function (EventoSaude $evento) use ($animais, $desfeitos, $hoje) {
             $consumo = $evento->consumoInsumo;
             $insumo = $consumo?->insumo;
 
+            $desfeito = $desfeitos->get($evento->id);
+
             return array_merge($evento->toArray(), [
+                'desfeito' => $desfeito ? ['em' => $hoje->diaDe($desfeito->created_at), 'por' => $desfeito->usuario?->nome] : null,
                 'insumo' => $insumo ? ['id' => $insumo->id, 'nome' => $insumo->nome, 'unidade' => $insumo->unidade] : null,
                 'quantidade' => $consumo?->quantidade,
                 'animais' => collect($evento->animal_ids)

@@ -3,6 +3,7 @@
 use App\Models\Animal;
 use App\Models\Insumo;
 use App\Models\Lote;
+use App\Services\EventoSaudeService;
 use App\Services\ProtocoloReprodutivoService;
 use Tests\Feature\Acesso\Cenario;
 
@@ -39,6 +40,12 @@ return [
         'rb_rufiao_cio' => fn (Cenario $c): int => $animal($c, ['categoria' => 'reprodutor', 'custo_aquisicao' => 6100.00])->id,
         'rb_animal_saude' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 2750.00])->id,
         'rb_insumo_saude' => fn (Cenario $c): int => Insumo::create(['fazenda_id' => $c->fazendaDaDona, 'nome' => 'Vacina do elenco', 'quantidade' => 100])->id,
+        'rb_insumo_saude_desfazer' => fn (Cenario $c): int => Insumo::create(['fazenda_id' => $c->fazendaDaDona, 'nome' => 'Vacina para desfazer', 'quantidade' => 64])->id,
+        'rb_animal_saude_desfazer' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 2810.00])->id,
+        'rb_evento_saude_desfazer' => fn (Cenario $c): int => app(EventoSaudeService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, [$c->registro('rb_animal_saude_desfazer')], $c->registro('rb_insumo_saude_desfazer'), 7.5,
+            'Vacina para desfazer', '2026-09-14 08:00:00', 'elenco-saude-desfazer-base',
+        )['evento']->id,
         'rb_vaca_leite' => fn (Cenario $c): int => $vaca($c)->id,
         'rb_vaca_protocolo' => fn (Cenario $c): int => $vaca($c)->id,
         'rb_protocolo' => fn (Cenario $c): int => app(ProtocoloReprodutivoService::class)->iniciar(
@@ -73,6 +80,9 @@ return [
             'animal_ids' => [$c->registro('rb_animal_saude')], 'insumo_id' => $c->registro('rb_insumo_saude'), 'quantidade' => 3,
             'descricao' => 'Vacinação do elenco', 'data_aplicacao' => '2026-09-14 08:00:00', 'chave_idempotencia' => $c->chave('saude'),
         ], corpo: true, ids: ['animal_ids.0' => 'rb_animal_saude', 'insumo_id' => 'rb_insumo_saude']),
+        $linha('api/eventos-saude/{evento}/desfazer', 'rb_evento_saude_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-saude'),
+        ]),
         $linha('api/lotes', null, fn (Cenario $c): array => [
             'nome' => 'Lote novo do elenco', 'animal_ids' => [$c->registro('rb_animal_lote_novo_a'), $c->registro('rb_animal_lote_novo_b')],
             'chave_idempotencia' => $c->chave('lote'),

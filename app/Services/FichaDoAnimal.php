@@ -12,6 +12,7 @@ use App\Models\MarcacaoCio;
 use App\Support\HojeDaFazenda;
 use App\Support\ResumoDoAnimal;
 use DomainException;
+use Illuminate\Support\Facades\DB;
 
 /**
  * DAc7 (B10): a ficha do animal, com os dados e o histórico (cio, montou,
@@ -113,6 +114,10 @@ class FichaDoAnimal
     {
         $eventos = EventoSaude::with('consumoInsumo')->where('fazenda_id', $animal->fazenda_id)->get()
             ->filter(fn (EventoSaude $e) => in_array($animal->id, $e->animal_ids ?? [], true));
+        // LC23 (DE12): o evento de saúde desfeito sai do histórico do animal.
+        $desfeitos = DB::table('desfazeres')->where('fazenda_id', $animal->fazenda_id)->where('tipo', 'evento_saude')
+            ->whereIn('registro_id', $eventos->pluck('id'))->pluck('registro_id')->map(fn ($id) => (int) $id)->all();
+        $eventos = $eventos->reject(fn (EventoSaude $e) => in_array($e->id, $desfeitos, true));
         $insumos = Insumo::whereIn('id', $eventos->pluck('consumoInsumo.insumo_id')->filter()->unique())->get()->keyBy('id');
 
         return $eventos->map(function (EventoSaude $e) use ($insumos) {

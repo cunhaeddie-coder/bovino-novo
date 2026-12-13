@@ -9,6 +9,7 @@ use App\Models\EventoSaude;
 use App\Models\Insumo;
 use App\Support\HojeDaFazenda;
 use DomainException;
+use Illuminate\Support\Facades\DB;
 
 /**
  * DAc3 (acertos da etapa 2): leitura do estoque de um insumo, com as entradas
@@ -59,7 +60,9 @@ class EstoqueDoInsumo
             }
         }
 
-        $consumos = ConsumoInsumo::where('insumo_id', $insumo->id)->get();
+        // LC23 (DE12): o uso desfeito (a linha `consumo_insumo` em `desfazeres`) já voltou ao estoque e sai da lista.
+        $consumos = ConsumoInsumo::where('insumo_id', $insumo->id)
+            ->whereNotIn('id', DB::table('desfazeres')->where('tipo', 'consumo_insumo')->select('registro_id'))->get();
         $eventos = EventoSaude::whereIn('consumo_insumo_id', $consumos->pluck('id'))->get()->keyBy('consumo_insumo_id');
         foreach ($consumos as $consumo) {
             $evento = $eventos->get($consumo->id);

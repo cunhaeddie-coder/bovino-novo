@@ -12,6 +12,7 @@ use App\Models\Usuario;
 use App\Services\AuthService;
 use App\Services\EstoqueDoInsumo;
 use App\Services\EventoSaudeService;
+use App\Support\HojeDaFazenda;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -24,7 +25,7 @@ use Tests\TestCase;
  * 201 com `reenvio_detectado: false`, 200 com `true` no reenvio. Duas linhas em `desfazeres`: tipo `evento_saude`
  * (chave do pedido) e tipo `consumo_insumo` (chave + ":consumo"). O original fica (INV-026), o insumo volta ao
  * estoque, e o leitor do estoque e a lista de eventos (a que mostra a vacina e o certificado) marcam o desfeito:
- * o estoque deixa de listar o uso, e a lista traz `desfeito: true`.
+ * o estoque deixa de listar o uso, e a lista traz `desfeito: {em, por}` (nulo se não foi desfeito, LC23).
  *
  * Cenário: 100 doses; o evento 1 usa 30 em 3 animais (vacina com certificado), o evento 2 usa 12,5 em 2.
  */
@@ -184,8 +185,27 @@ class DesfazerEventoSaudeTest extends TestCase
         $this->desfazer($desfeito->id, 'desfaz-7')->assertStatus(201);
 
         $lista = collect($this->auth()->getJson("/api/eventos-saude?fazenda_id={$this->fazenda}")->assertOk()->json('eventos'))->keyBy('id');
-        $this->assertTrue($lista[$desfeito->id]['desfeito']);
-        $this->assertFalse($lista[$mantido->id]['desfeito']);
+        $this->assertSame('José', $lista[$desfeito->id]['desfeito']['por']);
+        $this->assertSame(HojeDaFazenda::de($this->fazenda)->data(), $lista[$desfeito->id]['desfeito']['em']);
+        $this->assertNull($lista[$mantido->id]['desfeito']);
+    }
+
+    /** DE12 (LC23): a ficha do animal tira o evento desfeito do histórico e mantém o outro. */
+    public function test_a_ficha_do_animal_nao_traz_o_evento_desfeito(): void
+    {
+        $desfeito = $this->vacinar(3, 30.0, 'saude-11a');
+        $mantido = app(EventoSaudeService::class)->registrar(
+            $this->usuario, $this->fazenda, [Animal::orderBy('id')->first()->id], $this->insumo, 4.0, 'Vermífugo', '2026-12-04 08:00:00', 'saude-11b'
+        )['evento'];
+        $animal = Animal::orderBy('id')->first()->id;
+
+        $antes = collect($this->auth()->getJson("/api/animais/{$animal}?fazenda_id={$this->fazenda}")->assertOk()->json('historico'))->where('tipo', 'saude');
+        $this->assertSame([$desfeito->id, $mantido->id], $antes->pluck('evento_saude_id')->sort()->values()->all());
+
+        $this->desfazer($desfeito->id, 'desfaz-11')->assertStatus(201);
+
+        $depois = collect($this->auth()->getJson("/api/animais/{$animal}?fazenda_id={$this->fazenda}")->assertOk()->json('historico'))->where('tipo', 'saude');
+        $this->assertSame([$mantido->id], $depois->pluck('evento_saude_id')->values()->all());
     }
 
     public function test_evento_de_outra_fazenda_e_recusado_sem_efeito(): void
