@@ -137,6 +137,7 @@ Route::middleware(['auth:sanctum', ExigeTermosAceitos::class, RecusaChaveDeReenv
     require __DIR__.'/estoque.php';
     require __DIR__.'/rebanho.php';
     require __DIR__.'/financeiro.php';
+    require __DIR__.'/desfazer.php';
     require __DIR__.'/painel.php';
     require __DIR__.'/configuracoes.php';
     require __DIR__.'/piquetes.php';

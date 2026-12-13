@@ -49,19 +49,22 @@ final class FatoQueSegura
     }
 
     /**
-     * A primeira parcela das obrigações dada como paga em dia diferente de `$dia` (antes ou depois), para o desfazer da
-     * compra (LC4): a paga na data volta como recebida e não segura. Devolve o fato da LC6 (`forma_pagamento`, sem animal).
+     * A primeira parcela das obrigações que segura o desfazer da compra (LC4): a paga em dia diferente de `$dia` (antes
+     * ou depois) e a paga com animal (`meio_liquidacao = especie`) em qualquer dia. A paga em dinheiro na data volta como
+     * recebida e não segura; a paga com animal não volta assim, porque o animal entregue não é dinheiro e só volta pelo
+     * desfazer do pagamento (DF3, sessão principal, 12/12/2026). Devolve o fato da LC6 (`forma_pagamento`, sem animal).
      *
      * @param  array<int, int>  $obrigacaoIds
      * @return array{tipo: string, id: int, animal_id: ?int, data: string}|null
      */
-    public static function parcelaPagaForaDoDia(array $obrigacaoIds, string $dia): ?array
+    public static function parcelaQueSegura(array $obrigacaoIds, string $dia): ?array
     {
         if ($obrigacaoIds === []) {
             return null;
         }
         $linha = DB::table('formas_pagamento')->whereIn('obrigacao_financeira_id', $obrigacaoIds)
-            ->whereNotNull('pago_em')->whereDate('pago_em', '!=', $dia)
+            ->whereNotNull('pago_em')
+            ->where(fn ($q) => $q->whereDate('pago_em', '!=', $dia)->orWhere('meio_liquidacao', 'especie'))
             ->orderBy('pago_em')->orderBy('id')->first(['id', 'pago_em']);
 
         return $linha === null ? null : ['tipo' => 'forma_pagamento', 'id' => (int) $linha->id, 'animal_id' => null, 'data' => substr((string) $linha->pago_em, 0, 10)];

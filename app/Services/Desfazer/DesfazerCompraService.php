@@ -1,0 +1,183 @@
+<?php
+
+namespace App\Services\Desfazer;
+
+use App\Exceptions\RecusaPorFato;
+use App\Models\Animal;
+use App\Models\Compra;
+use App\Models\Desfazer;
+use App\Models\FormaPagamento;
+use App\Models\ObrigacaoFinanceira;
+use App\Services\Acesso;
+use App\Services\Concerns\RegistraEventoDominio;
+use App\Services\Travas;
+use App\Support\HojeDaFazenda;
+use App\Support\Rebanho\FatoQueSegura;
+use App\Support\Rebanho\FraseDoFato;
+use DomainException;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * E4-A1.07 (DE11, DF1): desfazer a compra de animais lançada por engano. Desfaz a compra inteira; a compra
+ * original não muda (INV-026): o desfazer é um fato novo. Tudo numa transação, cada efeito vira registro:
+ *  - os animais da compra, com a cria ao pé, ficam `desfeito` (saem do rebanho no dia do desfazer e guardam o
+ *    lote e o piquete);
+ *  - o que foi pago na data da compra volta como recebido na mesma data (uma obrigação a receber com `desfazer_id`,
+ *    uma forma à vista paga e o evento `forma_pagamento_liquidada`, como na compra de insumo);
+ *  - as parcelas pendentes ficam canceladas;
+ *  - a linha em `desfazeres` e o evento `compra_desfeita`.
+ * Recusa, sem efeito, quando um fato posterior segura (`FatoQueSegura`, DE5) ou quando uma parcela foi paga em
+ * dia diferente da data da compra: a frase e o fato vão na `RecusaPorFato`.
+ *
+ * Ordem das travas (DE11): a compra (a primeira consulta), depois os animais dela em ordem de id (lidos fora da
+ * transação, nota D3 do `DesfazerCompraInsumoService`), depois as parcelas em ordem de id. O "hoje" da fazenda
+ * nasce antes da transação (DAr13).
+ */
+class DesfazerCompraService
+{
+    use RegistraEventoDominio;
+
+    /** @return array{reenvio_detectado: bool, desfazer: Desfazer, compra: Compra} */
+    public function desfazer(int $usuarioId, int $fazendaId, int $compraId, string $chave, ?string $motivo = null): array
+    {
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
+
+        if (trim($chave) === '') {
+            throw new DomainException('chave_idempotencia não pode ser vazia.');
+        }
+
+        if ($existente = $this->pelaChave($fazendaId, $chave, $compraId)) {
+            return ['reenvio_detectado' => true, 'desfazer' => $existente, 'compra' => Compra::findOrFail($existente->registro_id)];
+        }
+
+        // O horário da fazenda (DAr13) é leitura comum: lido aqui, fora da transação, antes das travas.
+        $hoje = HojeDaFazenda::de($fazendaId);
+
+        // Os animais da compra, lidos fora da transação (os itens de uma compra não mudam) para travá-los em ordem
+        // de id depois da compra e antes de qualquer outra leitura comum (nota D3).
+        $animalIds = DB::table('compra_itens')->where('compra_id', $compraId)
+            ->whereIn('compra_id', Compra::where('fazenda_id', $fazendaId)->select('id'))
+            ->orderBy('animal_id')->pluck('animal_id')->map(fn ($id) => (int) $id)->all();
+
+        try {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $compraId, $chave, $motivo, $hoje, $animalIds) {
+                $compra = Compra::where('id', $compraId)->where('fazenda_id', $fazendaId)->lockForUpdate()->first();
+                if (! $compra) {
+                    throw new DomainException('Compra não encontrada.');
+                }
+
+                app(Travas::class)->animais($animalIds);
+
+                $obrigacao = ObrigacaoFinanceira::where('compra_id', $compra->id)->first();
+                $parcelas = DB::table('formas_pagamento')->where('obrigacao_financeira_id', $obrigacao->id)->orderBy('id')->lockForUpdate()->get();
+
+                // Com a compra travada, ninguém mais a desfaz: as leituras comuns daqui em diante já veem o último commit.
+                if ($jaDesfeita = Desfazer::where('tipo', 'compra')->where('registro_id', $compra->id)->first()) {
+                    throw new DomainException('Esta compra já foi desfeita em '.Carbon::createFromFormat('!Y-m-d', $hoje->diaDe($jaDesfeita->created_at))->format('d/m/Y').'.');
+                }
+
+                $diaDaCompra = $compra->data_compra->format('Y-m-d');
+                $this->conferirFatos($animalIds, $diaDaCompra, $obrigacao->id);
+
+                // Os animais, com a cria ao pé, saem do rebanho no dia do desfazer (DE4).
+                $diaDoDesfazer = $hoje->data();
+                $animais = Animal::whereIn('id', $animalIds)->orderBy('id')->get();
+                if ($animais->contains(fn (Animal $a) => $a->status !== 'ativo')) {
+                    throw new DomainException('Um ou mais animais desta compra já não estão no rebanho: nenhum efeito foi aplicado.');
+                }
+                $animais->each(fn (Animal $a) => $a->update(['status' => 'desfeito', 'data_saida' => $diaDoDesfazer]));
+
+                $desfazer = Desfazer::create([
+                    'fazenda_id' => $fazendaId,
+                    'tipo' => 'compra',
+                    'registro_id' => $compra->id,
+                    'ocorrencia' => 1,
+                    'usuario_id' => $usuarioId,
+                    'motivo' => $motivo !== null && trim($motivo) !== '' ? $motivo : null,
+                    'detalhe' => ['animal_ids' => $animalIds],
+                    'chave_idempotencia' => $chave,
+                ]);
+
+                // O pago na data da compra volta como recebido na mesma data.
+                $volta = round((float) $parcelas->filter(fn ($p) => $p->pago_em !== null)->sum('valor_liquidado_reais'), 2);
+                if ($volta > 0) {
+                    $recebimento = ObrigacaoFinanceira::create([
+                        'fazenda_id' => $fazendaId,
+                        'desfazer_id' => $desfazer->id,
+                        'direcao' => 'a_receber',
+                        'valor' => $volta,
+                    ]);
+                    $this->criarFormaPagamentoAVista($recebimento, $volta, $diaDaCompra, $usuarioId);
+                }
+
+                // As pendentes ficam canceladas (LC8): não se pagam e saem de Pendentes.
+                $pendentes = $parcelas->filter(fn ($p) => $p->pago_em === null && $p->cancelada_em === null)->pluck('id')->all();
+                if ($pendentes !== []) {
+                    DB::table('formas_pagamento')->whereIn('id', $pendentes)->update(['cancelada_em' => now(), 'updated_at' => now()]);
+                }
+
+                $this->registrarEvento('compra_desfeita', $fazendaId, $chave, [
+                    'tipo' => 'compra_desfeita', 'compra_id' => $compra->id, 'desfazer_id' => $desfazer->id, 'fazenda_id' => $fazendaId,
+                    'animal_ids' => $animalIds, 'valor_de_volta' => $volta,
+                ], $usuarioId);
+
+                return ['reenvio_detectado' => false, 'desfazer' => $desfazer, 'compra' => $compra];
+            });
+        } catch (QueryException $e) {
+            if ($e->getCode() === '23000' && ($existente = $this->pelaChave($fazendaId, $chave, $compraId))) {
+                return ['reenvio_detectado' => true, 'desfazer' => $existente, 'compra' => Compra::findOrFail($existente->registro_id)];
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * O primeiro fato que segura (LC4, LC6): o dos animais a partir do dia da compra (`>=`) ou a parcela paga em dia
+     * diferente da data da compra. A frase e o fato vão na recusa.
+     *
+     * @param  array<int, int>  $animalIds
+     */
+    private function conferirFatos(array $animalIds, string $diaDaCompra, int $obrigacaoId): void
+    {
+        $parcela = FatoQueSegura::parcelaQueSegura([$obrigacaoId], $diaDaCompra);
+        $fato = FatoQueSegura::primeiro($animalIds, $diaDaCompra, $parcela === null ? [] : [$parcela]);
+        if ($fato !== null) {
+            throw new RecusaPorFato(FraseDoFato::de($fato, 'compra'), $fato);
+        }
+    }
+
+    private function pelaChave(int $fazendaId, string $chave, int $compraId): ?Desfazer
+    {
+        $existente = Desfazer::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chave)->first();
+        if ($existente && ($existente->tipo !== 'compra' || (int) $existente->registro_id !== $compraId)) {
+            throw new DomainException('A chave de reenvio já pertence a outro desfazer: nenhum efeito aplicado.');
+        }
+
+        return $existente;
+    }
+
+    // Mesmo caminho da compra: à vista nasce já paga e emite forma_pagamento_liquidada.
+    private function criarFormaPagamentoAVista(ObrigacaoFinanceira $obrigacao, float $valor, string $data, int $usuarioId): FormaPagamento
+    {
+        $forma = FormaPagamento::create([
+            'obrigacao_financeira_id' => $obrigacao->id,
+            'nome' => 'à vista',
+            'unidade' => 'dinheiro',
+            'valor' => $valor,
+            'data' => $data,
+            'vencimento' => $data,
+            'pago_em' => $data,
+            'valor_liquidado_reais' => $valor,
+            'numero_pagamento' => 1,
+        ]);
+
+        $this->registrarEvento('forma_pagamento_liquidada', $obrigacao->fazenda_id, "forma-pagamento-{$forma->id}", [
+            'tipo' => 'forma_pagamento_liquidada', 'forma_pagamento_id' => $forma->id,
+            'obrigacao_financeira_id' => $obrigacao->id, 'fazenda_id' => $obrigacao->fazenda_id,
+        ], $usuarioId);
+
+        return $forma;
+    }
+}

@@ -285,16 +285,22 @@ class PecasComunsDoDesfazerTest extends TestCase
         $this->assertNull(FatoQueSegura::primeiro([$transferido], '2026-12-07'), 'o dia 06 (da fazenda) é antes do 07');
     }
 
-    public function test_a_parcela_paga_fora_do_dia_da_compra_segura_e_a_paga_no_dia_nao(): void
+    public function test_a_parcela_paga_fora_do_dia_da_compra_ou_com_animal_segura_e_a_paga_no_dia_em_dinheiro_nao(): void
     {
         Carbon::setTestNow('2026-12-06 15:00:00');
         $p = $this->comprarGarrotesParcelados('2026-12-06', 'compra-parcelada-2');
         $obrigacao = (int) DB::table('formas_pagamento')->where('id', $p['parcelas'][0])->value('obrigacao_financeira_id');
 
-        $this->assertNull(FatoQueSegura::parcelaPagaForaDoDia([$obrigacao], '2026-12-06'), 'a entrada foi paga na data da compra');
-        $fato = FatoQueSegura::parcelaPagaForaDoDia([$obrigacao], '2026-12-03');
+        $this->assertNull(FatoQueSegura::parcelaQueSegura([$obrigacao], '2026-12-06'), 'a entrada foi paga em dinheiro na data da compra');
+        $fato = FatoQueSegura::parcelaQueSegura([$obrigacao], '2026-12-03');
         $this->assertSame(['tipo' => 'forma_pagamento', 'id' => $p['parcelas'][0], 'animal_id' => null, 'data' => '2026-12-06'], $fato);
-        $this->assertNull(FatoQueSegura::parcelaPagaForaDoDia([], '2026-12-03'));
+        $this->assertNull(FatoQueSegura::parcelaQueSegura([], '2026-12-03'));
+
+        // a mesma entrada, paga com animal na data da compra, segura: o animal entregue só volta pelo desfazer do
+        // pagamento. Escrita direto na tabela (sem a guarda do modelo), só para mudar o meio.
+        DB::table('formas_pagamento')->where('id', $p['parcelas'][0])->update(['meio_liquidacao' => 'especie']);
+        $this->assertSame(['tipo' => 'forma_pagamento', 'id' => $p['parcelas'][0], 'animal_id' => null, 'data' => '2026-12-06'],
+            FatoQueSegura::parcelaQueSegura([$obrigacao], '2026-12-06'));
     }
 
     // ---- SaidaDoRebanho ----------------------------------------------------------------------------------

@@ -272,7 +272,7 @@ class DesfazerCompraTest extends TestCase
         $touro = Animal::create(['fazenda_id' => $this->fazenda, 'custo_aquisicao' => 9100, 'status' => 'ativo', 'sexo' => 'macho', 'categoria' => 'reprodutor'])->id;
         $marcacao = app(MarcacaoCioService::class)->registrar($this->usuarioId, $this->fazenda, $vaca, $touro, '2026-12-06', 'cio-1')['marcacao'];
 
-        $this->recusadoSemEfeito($c['compra'], "Não dá para desfazer: a vaca nº {$vaca} teve cio marcado em 06/12/2026. Desfaça a marcação antes.", [
+        $this->recusadoSemEfeito($c['compra'], "Não dá para desfazer: a vaca nº {$vaca} teve cio marcado em 06/12/2026. Desfaça a marcação do cio antes.", [
             'tipo' => 'marcacao_cio', 'id' => $marcacao->id, 'animal_id' => $vaca, 'data' => '2026-12-06',
         ]);
     }
@@ -319,7 +319,7 @@ class DesfazerCompraTest extends TestCase
         $this->auth()->postJson("/api/formas-pagamento/{$c['parcelas'][1]}/liquidar", [])->assertStatus(200);
         Carbon::setTestNow('2026-12-08 15:00:00');
 
-        $this->recusadoSemEfeito($c['compra'], 'Não dá para desfazer: a 2ª parcela da compra foi paga em 05/12/2026, depois da data da compra. Desfaça o pagamento antes.', [
+        $this->recusadoSemEfeito($c['compra'], 'Não dá para desfazer: a 2ª parcela da compra foi paga em 05/12/2026. Desfaça o pagamento antes.', [
             'tipo' => 'forma_pagamento', 'id' => $c['parcelas'][1], 'animal_id' => null, 'data' => '2026-12-05',
         ]);
     }

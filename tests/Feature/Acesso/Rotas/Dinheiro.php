@@ -7,6 +7,7 @@ use App\Models\FormaPagamento;
 use App\Models\Fornecedor;
 use App\Models\ObrigacaoFinanceira;
 use App\Services\CompraInsumoService;
+use App\Services\CompraService;
 use App\Services\VendaService;
 use Illuminate\Support\Facades\DB;
 use Tests\Feature\Acesso\Cenario;
@@ -69,6 +70,11 @@ return [
             $c->donaId, $c->fazendaDaDona, [$animalLivre($c, 1300.00), $animalLivre($c, 1380.00)], 4480.00, '2026-09-22 09:00:00', 'elenco-venda-corrigir',
         )['venda']->id,
         'din_animal_venda' => fn (Cenario $c): int => $animalLivre($c, 1450.00),
+        'din_compra_desfazer' => function (Cenario $c): int {
+            app(CompraService::class)->registrar($c->donaId, $c->fazendaDaDona, $c->registro('fornecedor'), [3120.00, 2870.50], '2026-09-14 10:00:00', 'elenco-compra-desfazer');
+
+            return (int) Compra::where('fazenda_id', $c->fazendaDaDona)->where('chave_idempotencia', 'elenco-compra-desfazer')->value('id');
+        },
     ],
     'a_preencher' => [],
     'linhas' => [
@@ -95,6 +101,9 @@ return [
         ]),
         $linha('POST', 'api/compras-insumo/{compra}/desfazer', 'din_compra_insumo', fn (Cenario $c): array => [
             'chave_idempotencia' => $c->chave('desfazer-compra-insumo'),
+        ]),
+        $linha('POST', 'api/compras/{compra}/desfazer', 'din_compra_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-compra'),
         ]),
         $linha('POST', 'api/formas-pagamento/{formaPagamento}/liquidar', 'din_forma_liquidar', fn (Cenario $c): array => [], ids: [
             // Pagar a parcela com um animal: o animal vai no corpo.

@@ -208,6 +208,7 @@ class DesfazerComumTest extends TestCase
         $tokenDele = Usuario::findOrFail($estranho->id)->createToken('teste')->plainTextToken;
         $antes = $this->retrato();
 
+        $this->app['auth']->forgetGuards();
         $deFora = $this->withHeader('Authorization', "Bearer {$tokenDele}")->postJson("/api/compras/{$c['compra']}/desfazer", [
             'fazenda_id' => $this->fazenda, 'chave_idempotencia' => 'de-fora',
         ]);
