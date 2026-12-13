@@ -126,6 +126,15 @@ class Animal extends Model
             }
         });
 
+        // E4-A2.09 (RB7, DE4): `trocado` é terminal como o `transferido`, com a mesma exceção única: o desfazer da troca.
+        static::updating(function (self $animal) {
+            if ($animal->getOriginal('status') === 'trocado' && ! self::reabertoPeloDesfazerDaTroca($animal)) {
+                throw new LogicException(
+                    "Animal com status original 'trocado' é terminal — só o desfazer da troca o reabre."
+                );
+            }
+        });
+
         // E4 (DE4): `desfeito` é o animal cuja entrada foi desfeita (compra, nascimento, troca,
         // transferência, recebimento). Terminal como o `transferido`: ninguém o traz de volta (o
         // desfazer não se desfaz) nem o altera. A passagem de `ativo` para `desfeito` é permitida.
@@ -153,6 +162,28 @@ class Animal extends Model
 
         return $ultima !== null
             && DB::table('desfazeres')->where('tipo', 'transferencia')->where('registro_id', $ultima)->exists();
+    }
+
+    /**
+     * A única exceção à terminalidade do `trocado` (E4-A2.09): o animal volta a `ativo` (sem `data_saida`) só quando a ÚLTIMA troca
+     * em que ele saiu já tem a linha em `desfazeres`: o desfazer grava a linha antes de reabrir os animais. A troca seguinte (depois
+     * de um desfazer) é a última, e sem desfazer a linha não reabre.
+     */
+    private static function reabertoPeloDesfazerDaTroca(self $animal): bool
+    {
+        if ($animal->getAttribute('status') !== 'ativo' || array_diff(array_keys($animal->getDirty()), ['status', 'data_saida', 'updated_at']) !== []) {
+            return false;
+        }
+
+        $id = (int) $animal->getKey();
+        foreach (DB::table('trocas_animais')->where('fazenda_id', $animal->getOriginal('fazenda_id'))->orderByDesc('id')->cursor() as $troca) {
+            $saem = array_map(fn ($linha) => (int) ($linha['animal_id'] ?? 0), json_decode((string) $troca->saem, true) ?: []);
+            if (in_array($id, $saem, true)) {
+                return DB::table('desfazeres')->where('tipo', 'troca')->where('registro_id', $troca->id)->exists();
+            }
+        }
+
+        return false;
     }
 
     public function fazenda(): BelongsTo

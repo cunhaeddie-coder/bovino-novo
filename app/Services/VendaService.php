@@ -15,6 +15,7 @@ use App\Services\Concerns\DeclaraParcelas;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
 use App\Support\PiqueteNaFrase;
+use App\Support\Rebanho\Identificacao;
 use App\Support\Rebanho\PresencaNoRebanho;
 use App\Support\Rebanho\SaidaDoRebanho;
 use App\Support\RotuloDoAnimal;
@@ -389,6 +390,8 @@ class VendaService
                         if ($piquete !== null && $piquete->arquivado_em !== null) {
                             throw new DomainException(RotuloDoAnimal::de($animal->sexo, $animal->categoria, (int) $animal->id, true).' volta para o '.PiqueteNaFrase::de($piquete->nome).', que está arquivado: reative o '.PiqueteNaFrase::de($piquete->nome).' antes de corrigir a venda.');
                         }
+                        // RB6 (LC2.6): o brinco que outro animal ativo tomou enquanto este estava fora recusa a correção inteira.
+                        Identificacao::conferirVolta($fazendaId, $animal);
                     }
 
                     foreach ($animaisQueVoltam as $animal) {
@@ -482,6 +485,10 @@ class VendaService
                 // UNIQUE em venda_original_id: outra correção da mesma versão
                 // entrou primeiro (V2).
                 $this->garantirVersaoAtual($versao, $horario, 'corrigir');
+                // O UNIQUE do brinco pegou o que a conferência não viu (LC2.6): a mesma frase.
+                foreach (DB::table('animais')->whereIn('id', array_map('intval', $idsQueSaem))->whereNotNull('identificacao')->orderBy('id')->get(['id', 'sexo', 'categoria', 'identificacao']) as $a) {
+                    Identificacao::conferirVolta($fazendaId, $a);
+                }
             }
             throw $e;
         }
@@ -519,7 +526,7 @@ class VendaService
         $fazendaId = (int) $versao->fazenda_id;
 
         // C6: o reenvio vem antes de qualquer recusa (a versão já foi substituída justamente por este pedido).
-        if ($existente = $this->anulacaoDaChave($fazendaId, $chaveIdempotencia)) {
+        if ($existente = $this->anulacaoDaChave($fazendaId, $chaveIdempotencia, $versao)) {
             return ['reenvio_detectado' => true, 'venda' => $existente, 'venda_original_id' => $existente->venda_original_id];
         }
 
@@ -534,6 +541,8 @@ class VendaService
                 // 1. A versão, e o reenvio simultâneo (C6) antes das recusas.
                 Venda::whereKey($versao->id)->lockForUpdate()->first();
                 if ($concorrente = Venda::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->lockForUpdate()->first()) {
+                    $this->conferirAnulacaoDaChave($concorrente, $versao);
+
                     return ['reenvio_detectado' => true, 'venda' => $concorrente, 'venda_original_id' => $concorrente->venda_original_id];
                 }
                 $this->garantirVersaoAtual($versao, $horario, 'anular');
@@ -565,6 +574,8 @@ class VendaService
                         $nome = PiqueteNaFrase::de($piquete->nome);
                         throw new DomainException(RotuloDoAnimal::de($linha->sexo, $linha->categoria, (int) $linha->id, true)." volta para o {$nome}, que está arquivado: reative o {$nome} antes de anular a venda.");
                     }
+                    // RB6 (LC2.6): o brinco que outro animal ativo tomou enquanto este estava fora recusa a anulação inteira.
+                    Identificacao::conferirVolta($fazendaId, $linha);
                 }
 
                 // 4. Os efeitos.
@@ -612,25 +623,39 @@ class VendaService
             });
         } catch (QueryException $e) {
             if ($this->violacaoDeUnicidade($e)) {
-                if ($existente = $this->anulacaoDaChave($fazendaId, $chaveIdempotencia)) {
+                if ($existente = $this->anulacaoDaChave($fazendaId, $chaveIdempotencia, $versao)) {
                     return ['reenvio_detectado' => true, 'venda' => $existente, 'venda_original_id' => $existente->venda_original_id];
                 }
                 // UNIQUE em venda_original_id: outra correção ou anulação da mesma versão entrou primeiro (V2).
                 $this->garantirVersaoAtual($versao, $horario, 'anular');
+                // O UNIQUE do brinco pegou o que a conferência não viu (LC2.6): a mesma frase.
+                foreach (DB::table('animais')->whereIn('id', array_map('intval', $versao->animal_ids))->whereNotNull('identificacao')->orderBy('id')->get(['id', 'sexo', 'categoria', 'identificacao']) as $a) {
+                    Identificacao::conferirVolta($fazendaId, $a);
+                }
             }
             throw $e;
         }
     }
 
-    /** O reenvio do anular: a venda de mesma chave tem de ser uma anulação, senão a chave é de outra operação. */
-    private function anulacaoDaChave(int $fazendaId, string $chave): ?Venda
+    /**
+     * O reenvio do anular: a venda de mesma chave tem de ser uma anulação, e da MESMA venda (a mesma cadeia), senão a chave é de
+     * outra operação e o pedido é recusado sem efeito (achado da revisão do pacote 1).
+     */
+    private function anulacaoDaChave(int $fazendaId, string $chave, Venda $versao): ?Venda
     {
         $existente = Venda::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chave)->first();
-        if ($existente !== null && ! $existente->anulacao) {
-            throw new DomainException('A chave de reenvio já pertence a outra venda: nenhum efeito aplicado.');
+        if ($existente !== null) {
+            $this->conferirAnulacaoDaChave($existente, $versao);
         }
 
         return $existente;
+    }
+
+    private function conferirAnulacaoDaChave(Venda $existente, Venda $versao): void
+    {
+        if (! $existente->anulacao || $this->raizDaCadeia($existente)->id !== $this->raizDaCadeia($versao)->id) {
+            throw new DomainException('A chave de reenvio já pertence a outra venda: nenhum efeito aplicado.');
+        }
     }
 
     /** A cadeia da venda, da raiz até a versão atual (ids em ordem). */

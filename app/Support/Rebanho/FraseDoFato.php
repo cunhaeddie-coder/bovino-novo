@@ -101,6 +101,7 @@ final class FraseDoFato
             'morte' => "{$r} morreu em {$dia}. Desfaça a morte antes.",
             'sumico' => "{$r} sumiu em {$dia}. Registre a volta do animal antes.",
             'transferencia' => "{$r} foi transferid{$o} em {$dia}. Desfaça a transferência antes.",
+            'troca' => "{$r} foi trocad{$o} em {$dia}. Desfaça a troca antes.",
             'forma_pagamento' => "{$r} foi entregue em pagamento de '".DB::table('formas_pagamento')->where('id', $fato['id'])->value('nome')."' em {$dia}. Desfaça o pagamento antes.",
         };
     }

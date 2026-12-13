@@ -26,7 +26,7 @@ final class Identificacao
             return null;
         }
         if (mb_strlen($texto) > self::MAXIMO) {
-            throw new DomainException('A identificação tem até '.self::MAXIMO.' caracteres.');
+            throw new DomainException('A identificação tem no máximo '.self::MAXIMO.' letras e números.');
         }
 
         return $texto;
@@ -34,18 +34,49 @@ final class Identificacao
 
     /**
      * Recusa, sem efeito, a identificação que já é de outro animal ativo da fazenda: "O brinco 2041 já é da novilha nº 17."
+     * (na transferência, com a fazenda: "O brinco 2041 já é da novilha nº 17 na Fazenda Santa Luzia.").
      *
-     * @param  int|null  $ignorarAnimalId  o próprio animal, na correção
+     * @param  int|list<int>|null  $ignorarAnimalId  o próprio animal, na correção; os que saem, na troca
      */
-    public static function conferirLivre(int $fazendaId, string $identificacao, ?int $ignorarAnimalId = null): void
+    public static function conferirLivre(int $fazendaId, string $identificacao, int|array|null $ignorarAnimalId = null, ?string $naFazenda = null): void
     {
-        $dono = DB::table('animais')->where('fazenda_id', $fazendaId)->where('status', 'ativo')
-            ->whereRaw('LOWER(identificacao) = ?', [mb_strtolower($identificacao)])
-            ->when($ignorarAnimalId !== null, fn ($q) => $q->where('id', '!=', $ignorarAnimalId))
-            ->orderBy('id')->first(['id', 'sexo', 'categoria']);
+        $dono = self::donoAtivo($fazendaId, $identificacao, $ignorarAnimalId);
         if ($dono !== null) {
-            throw new DomainException(self::fraseDoRepetido($identificacao, $dono));
+            throw new DomainException(self::fraseDoRepetido($identificacao, $dono).($naFazenda !== null ? " na {$naFazenda}" : '').'.');
         }
+    }
+
+    /**
+     * O animal que volta ao rebanho (LC2.6, FR1): recusa, sem efeito, quando a identificação dele já é de outro ativo da fazenda.
+     * "A novilha nº 40 volta com o brinco 2041, que já é da novilha nº 38. Corrija o brinco de uma delas antes."
+     *
+     * @param  object{id: int|string, sexo: ?string, categoria: ?string, identificacao: ?string}  $animal  a linha do animal que volta
+     * @param  list<int>  $tambemIgnorar  os que saem do rebanho no mesmo desfazer (a troca)
+     */
+    public static function conferirVolta(int $fazendaId, object $animal, array $tambemIgnorar = []): void
+    {
+        $identificacao = (string) ($animal->identificacao ?? '');
+        if ($identificacao === '') {
+            return;
+        }
+        $dono = self::donoAtivo($fazendaId, $identificacao, array_merge([(int) $animal->id], $tambemIgnorar));
+        if ($dono !== null) {
+            $rotulo = RotuloDoAnimal::de($animal->sexo ?? null, $animal->categoria ?? null, (int) $animal->id, true);
+            $doDono = RotuloDoAnimal::de($dono->sexo, $dono->categoria, (int) $dono->id);
+
+            throw new DomainException("{$rotulo} volta com o brinco {$identificacao}, que já é d{$doDono}. Corrija o brinco de uma delas antes.");
+        }
+    }
+
+    /** @param  int|list<int>|null  $ignorar */
+    private static function donoAtivo(int $fazendaId, string $identificacao, int|array|null $ignorar): ?object
+    {
+        $ignorar = $ignorar === null ? [] : array_map('intval', (array) $ignorar);
+
+        return DB::table('animais')->where('fazenda_id', $fazendaId)->where('status', 'ativo')
+            ->whereRaw('LOWER(identificacao) = ?', [mb_strtolower($identificacao)])
+            ->when($ignorar !== [], fn ($q) => $q->whereNotIn('id', $ignorar))
+            ->orderBy('id')->first(['id', 'sexo', 'categoria']);
     }
 
     /** @param  object{id: int|string, sexo: ?string, categoria: ?string}  $dono */
@@ -53,6 +84,6 @@ final class Identificacao
     {
         $rotulo = RotuloDoAnimal::de($dono->sexo, $dono->categoria, (int) $dono->id);
 
-        return "O brinco {$identificacao} já é d".$rotulo.'.';
+        return "O brinco {$identificacao} já é d".$rotulo;
     }
 }

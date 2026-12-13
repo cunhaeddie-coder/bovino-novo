@@ -75,9 +75,7 @@ class VoltaAoRebanhoService
                     $nome = PiqueteNaFrase::de($piquete->nome);
                     throw new DomainException("{$rotulo} volta para o {$nome}, que está arquivado: reative o {$nome} antes de confirmar a volta.");
                 }
-                if ($linha->identificacao !== null && $linha->identificacao !== '') {
-                    Identificacao::conferirLivre($fazendaId, (string) $linha->identificacao, $animalId);
-                }
+                Identificacao::conferirVolta($fazendaId, $linha);
 
                 Animal::where('id', $animalId)->firstOrFail()->update(['status' => 'ativo', 'data_saida' => null]);
                 SaidaDoRebanho::reabrirProtocolos('sumico', (int) $sumico->id, [$animalId]);
@@ -99,9 +97,9 @@ class VoltaAoRebanhoService
                     return ['reenvio_detectado' => true, 'volta' => $existente];
                 }
                 // O UNIQUE do brinco pegou o que a conferência não viu (LC2.6): a mesma frase.
-                $brinco = DB::table('animais')->where('id', $animalId)->value('identificacao');
-                if ($brinco !== null && $brinco !== '') {
-                    Identificacao::conferirLivre($fazendaId, (string) $brinco, $animalId);
+                $brinco = DB::table('animais')->where('id', $animalId)->first(['id', 'sexo', 'categoria', 'identificacao']);
+                if ($brinco !== null) {
+                    Identificacao::conferirVolta($fazendaId, $brinco);
                 }
             }
             throw $e;

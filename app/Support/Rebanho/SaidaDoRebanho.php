@@ -99,6 +99,7 @@ final class SaidaDoRebanho
             'venda' => json_decode((string) DB::table('vendas')->where('id', $etapa->saida_id)->value('animal_ids'), true),
             'morte', 'sumico' => json_decode((string) DB::table('mortes')->where('id', $etapa->saida_id)->value('animal_ids'), true),
             'transferencia' => DB::table('transferencia_animal')->where('transferencia_id', $etapa->saida_id)->pluck('animal_origem_id')->all(),
+            'troca' => array_map(fn ($s) => (int) ($s['animal_id'] ?? 0), json_decode((string) DB::table('trocas_animais')->where('id', $etapa->saida_id)->value('saem'), true) ?: []),
             default => [],
         };
         $candidatos = array_values(array_intersect(array_map('intval', $animalIdsDoProtocolo), array_map('intval', $quemSaiu ?: [])));

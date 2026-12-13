@@ -18,7 +18,7 @@ class Desfazer extends Model
     public const UPDATED_AT = null;
 
     /** Cada pacote seguinte acrescenta os seus. @var list<string> */
-    public const TIPOS = ['compra', 'pagamento', 'venda', 'evento_saude', 'consumo_insumo', 'nascimento', 'desmama', 'morte', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'transferencia'];
+    public const TIPOS = ['compra', 'pagamento', 'venda', 'evento_saude', 'consumo_insumo', 'nascimento', 'desmama', 'morte', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'transferencia', 'troca'];
 
     protected $table = 'desfazeres';
 
@@ -63,6 +63,7 @@ class Desfazer extends Model
             'reclassificacao_categoria' => DB::table('reclassificacoes_categoria')->where('id', $registroId)->value('fazenda_id'),
             'reclassificacao_finalidade' => DB::table('reclassificacoes_finalidade')->where('id', $registroId)->value('fazenda_id'),
             'transferencia' => DB::table('transferencias_fazenda')->where('id', $registroId)->value('fazenda_origem_id'),
+            'troca' => DB::table('trocas_animais')->where('id', $registroId)->value('fazenda_id'),
         };
 
         return $fazenda === null ? null : (int) $fazenda;

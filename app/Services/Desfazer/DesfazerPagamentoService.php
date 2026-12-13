@@ -18,6 +18,7 @@ use App\Support\HojeDaFazenda;
 use App\Support\PiqueteNaFrase;
 use App\Support\Rebanho\FatoQueSegura;
 use App\Support\Rebanho\FraseDoFato;
+use App\Support\Rebanho\Identificacao;
 use App\Support\Rebanho\SaidaDoRebanho;
 use App\Support\RotuloDoAnimal;
 use DomainException;
@@ -73,6 +74,13 @@ class DesfazerPagamentoService
         } catch (QueryException $e) {
             if ($e->getCode() === '23000' && ($existente = $this->pelaChave($fazendaId, $chave, $forma->id))) {
                 return $this->reenvio($existente);
+            }
+            if ($e->getCode() === '23000' && $forma->animal_id !== null) {
+                // O UNIQUE do brinco pegou o que a conferência não viu (LC2.6): a mesma frase.
+                $a = DB::table('animais')->where('id', $forma->animal_id)->whereNotNull('identificacao')->first(['id', 'sexo', 'categoria', 'identificacao']);
+                if ($a !== null) {
+                    Identificacao::conferirVolta($fazendaId, $a);
+                }
             }
             throw $e;
         }
@@ -226,6 +234,8 @@ class DesfazerPagamentoService
             $nome = PiqueteNaFrase::de($piquete->nome);
             throw new DomainException(RotuloDoAnimal::de($animal->sexo, $animal->categoria, (int) $animal->id, true)." volta para o {$nome}, que está arquivado: reative o {$nome} antes de desfazer o pagamento.");
         }
+        // RB6 (LC2.6): o brinco que outro animal ativo tomou enquanto este estava fora recusa a volta, sem efeito.
+        Identificacao::conferirVolta((int) $animal->fazenda_id, $animal);
 
         return $animal;
     }

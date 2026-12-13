@@ -78,6 +78,7 @@ class FichaDoAnimal
             'animal' => [
                 'id' => $animal->id,
                 'nome' => $animal->nome,
+                'identificacao' => $animal->identificacao,
                 'sexo' => $animal->sexo,
                 'categoria' => $animal->categoria,
                 'raca' => $animal->raca,
@@ -270,7 +271,7 @@ class FichaDoAnimal
         return $itens;
     }
 
-    /** A trilha do cadastro (sexo, categoria, raça, nome, marca de reprodução); a data é a do registro. */
+    /** A trilha do cadastro (sexo, categoria, raça, mãe, identificação, nome, marca de reprodução); a data é a do registro. */
     private function cadastro(Animal $animal): array
     {
         $hoje = HojeDaFazenda::de($animal->fazenda_id);
@@ -283,6 +284,7 @@ class FichaDoAnimal
                         $linhas[] = [
                             'data' => $hoje->diaDe($h->created_at), '_id' => $h->id, 'tipo' => 'cadastro',
                             'antes' => $alteracao['antes'] ?? [], 'depois' => $alteracao['depois'] ?? [],
+                            'acao' => $alteracao['acao'] ?? 'completar', 'motivo' => $alteracao['motivo'] ?? null,
                             'por' => $h->usuario?->nome,
                         ];
                     }

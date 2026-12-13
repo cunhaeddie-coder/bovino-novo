@@ -151,7 +151,7 @@ class TransferenciaFazendaService
                 // RB6 (LC2.6): o brinco que já é de outro ativo do destino recusa o pedido inteiro.
                 foreach ($animaisOrigem as $animal) {
                     if ($animal->identificacao !== null && $animal->identificacao !== '') {
-                        Identificacao::conferirLivre($fazendaDestinoId, (string) $animal->identificacao);
+                        Identificacao::conferirLivre($fazendaDestinoId, (string) $animal->identificacao, null, (string) DB::table('fazendas')->where('id', $fazendaDestinoId)->value('nome'));
                     }
                 }
 
@@ -248,7 +248,7 @@ class TransferenciaFazendaService
                 }
                 // O UNIQUE do brinco pegou o que a conferência não viu (LC2.6): a mesma frase.
                 foreach (DB::table('animais')->whereIn('id', array_map('intval', $animalIds))->whereNotNull('identificacao')->orderBy('id')->get(['identificacao']) as $a) {
-                    Identificacao::conferirLivre($fazendaDestinoId, (string) $a->identificacao);
+                    Identificacao::conferirLivre($fazendaDestinoId, (string) $a->identificacao, null, (string) DB::table('fazendas')->where('id', $fazendaDestinoId)->value('nome'));
                 }
             }
             throw $e;

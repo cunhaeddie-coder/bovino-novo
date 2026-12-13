@@ -115,9 +115,7 @@ class DesfazerTransferenciaService
                         $nome = PiqueteNaFrase::de($piquete->nome);
                         throw new DomainException(RotuloDoAnimal::de($linha->sexo, $linha->categoria, $id, true)." volta para o {$nome}, que está arquivado: reative o {$nome} antes de desfazer a transferência.");
                     }
-                    if ($linha->identificacao !== null && $linha->identificacao !== '') {
-                        Identificacao::conferirLivre($origemId, (string) $linha->identificacao, $id);
-                    }
+                    Identificacao::conferirVolta($origemId, $linha);
                 }
 
                 // A linha do desfazer nasce antes: é ela que a guarda do `Animal` lê para reabrir o transferido.
@@ -168,8 +166,8 @@ class DesfazerTransferenciaService
                     return ['reenvio_detectado' => true, 'desfazer' => $existente, 'transferencia' => TransferenciaFazenda::findOrFail($transferenciaId)];
                 }
                 // O UNIQUE do brinco pegou o que a conferência não viu (LC2.6): a mesma frase.
-                foreach (DB::table('animais')->whereIn('id', $idsDaOrigem)->whereNotNull('identificacao')->orderBy('id')->get(['id', 'identificacao']) as $a) {
-                    Identificacao::conferirLivre($origemId, (string) $a->identificacao, (int) $a->id);
+                foreach (DB::table('animais')->whereIn('id', $idsDaOrigem)->whereNotNull('identificacao')->orderBy('id')->get(['id', 'sexo', 'categoria', 'identificacao']) as $a) {
+                    Identificacao::conferirVolta($origemId, $a);
                 }
             }
             throw $e;

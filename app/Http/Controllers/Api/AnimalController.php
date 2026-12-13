@@ -42,6 +42,7 @@ class AnimalController extends Controller
             'piquete_id' => ['nullable', 'integer'],
             'sem_piquete' => ['nullable', Rule::in(['0', '1', 0, 1, true, false, 'true', 'false'])],
             'sexo' => ['nullable', 'string', Rule::in(Animal::SEXOS)],
+            'busca' => ['nullable', 'string', 'max:100'],
             'pendente' => ['nullable', Rule::in(['0', '1', 0, 1, true, false, 'true', 'false'])],
         ]);
 
@@ -67,6 +68,17 @@ class AnimalController extends Controller
             $query->where('status', 'ativo')->where(function ($q) {
                 $q->where('sexo', Animal::SEXO_A_SEXAR)->orWhereNull('categoria')
                     ->orWhere(fn ($valor) => PendenciasDoRebanho::valorPendente($valor));
+            });
+        }
+        // LC2.30: o número exato (só quando a busca tem só dígitos) e a identificação ou o nome que contêm o texto.
+        if (! empty($dados['busca'])) {
+            $texto = trim($dados['busca']);
+            $contem = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_strtolower($texto)).'%';
+            $query->where(function ($q) use ($texto, $contem) {
+                if (ctype_digit($texto)) {
+                    $q->orWhere('id', (int) $texto);
+                }
+                $q->orWhereRaw("LOWER(identificacao) LIKE ? ESCAPE '!'", [$contem])->orWhereRaw("LOWER(nome) LIKE ? ESCAPE '!'", [$contem]);
             });
         }
         if (! empty($dados['finalidade'])) {

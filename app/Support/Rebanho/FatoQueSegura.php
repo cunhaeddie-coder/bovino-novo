@@ -17,7 +17,8 @@ use Illuminate\Support\Facades\Schema;
  *
  * Seguram (pacote 1): saúde (a desfeita não), pesagem, cio, prenhez, protocolo (pelo `data_inicio`),
  * leite, mudança de categoria e de finalidade, venda (a versão atual, não a desfeita), separação
- * aberta, GTA emitida ou concluída, morte, transferência e o animal entregue em pagamento.
+ * aberta, GTA emitida ou concluída, morte, transferência e o animal entregue em pagamento. Do pacote 2: a desmama, o sumiço sem
+ * volta e a troca (pelo animal que saiu, a não desfeita).
  * NÃO seguram: o lote e o piquete (DF1), e o nome, a identificação e a correção de cadastro.
  * Os fatos dos pacotes seguintes (a mãe do nascimento, a desmama, o sumiço, a troca) entram aqui
  * com o pacote deles.
@@ -31,7 +32,7 @@ final class FatoQueSegura
     public const TIPOS = [
         'evento_saude', 'pesagem', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'etapa_protocolo', 'producao_leiteira',
         'nascimento', 'desmama', 'movimento_pastagem', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'venda', 'separacao_venda', 'gta', 'morte', 'sumico',
-        'transferencia', 'forma_pagamento', 'volta',
+        'transferencia', 'troca', 'forma_pagamento', 'volta',
     ];
 
     /**
@@ -124,6 +125,7 @@ final class FatoQueSegura
                 'morte' => fn () => $this->morte($fazendas, $ids, $desde),
                 'sumico' => fn () => $this->sumico($fazendas, $ids, $desde),
                 'transferencia' => fn () => $this->transferencia($ids, $desde),
+                'troca' => fn () => $this->troca($fazendas, $ids, $desde),
                 'forma_pagamento' => fn () => $this->animalEntregueEmPagamento($ids, $desde),
                 'volta' => fn () => $this->volta($fazendas, $ids, $desde),
             ];
@@ -310,6 +312,24 @@ final class FatoQueSegura
             ->first(['transferencias_fazenda.id as id', 'transferencia_animal.animal_origem_id as animal', 'transferencias_fazenda.data as dia']);
 
         return $linha === null ? null : $this->fato('transferencia', (int) $linha->id, (int) $linha->animal, $linha->dia);
+    }
+
+    /** Pelo animal que SAIU na troca (`saem`), no dia dela, a não desfeita: quem saiu não se desfaz de onde veio (LC2.5). */
+    private function troca(array $fazendas, array $ids, string $desde): ?array
+    {
+        $linhas = DB::table('trocas_animais')->whereIn('fazenda_id', $fazendas)->where('dia', '>=', $desde)
+            ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'trocas_animais.id')->where('desfazeres.tipo', 'troca'))
+            ->orderBy('dia')->orderBy('id')->get(['id', 'saem', 'dia']);
+
+        foreach ($linhas as $linha) {
+            $quemSaiu = array_map(fn ($s) => (int) ($s['animal_id'] ?? 0), json_decode((string) $linha->saem, true) ?: []);
+            $comuns = array_intersect($quemSaiu, $ids);
+            if ($comuns !== []) {
+                return $this->fato('troca', (int) $linha->id, min($comuns), $linha->dia);
+            }
+        }
+
+        return null;
     }
 
     /** O animal que pagou uma parcela, ou que a parcela entregou (o recebido): a parcela paga com `animal_id`. */

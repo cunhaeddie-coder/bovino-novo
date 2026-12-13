@@ -77,9 +77,7 @@ class DesfazerMorteService
                         $nome = PiqueteNaFrase::de($piquete->nome);
                         throw new DomainException("{$rotulo} volta para o {$nome}, que está arquivado: reative o {$nome} antes de desfazer a morte.");
                     }
-                    if ($linha->identificacao !== null && $linha->identificacao !== '') {
-                        Identificacao::conferirLivre($fazendaId, (string) $linha->identificacao, (int) $linha->id);
-                    }
+                    Identificacao::conferirVolta($fazendaId, $linha);
                 }
 
                 foreach (Animal::whereIn('id', $animalIds)->orderBy('id')->get() as $animal) {
@@ -110,8 +108,8 @@ class DesfazerMorteService
                     return ['reenvio_detectado' => true, 'desfazer' => $existente, 'morte' => Morte::findOrFail($existente->registro_id)];
                 }
                 // O UNIQUE do brinco pegou o que a conferência não viu (LC2.6): a mesma frase.
-                foreach (DB::table('animais')->whereIn('id', $animalIds)->whereNotNull('identificacao')->orderBy('id')->get(['id', 'identificacao']) as $a) {
-                    Identificacao::conferirLivre($fazendaId, (string) $a->identificacao, (int) $a->id);
+                foreach (DB::table('animais')->whereIn('id', $animalIds)->whereNotNull('identificacao')->orderBy('id')->get(['id', 'sexo', 'categoria', 'identificacao']) as $a) {
+                    Identificacao::conferirVolta($fazendaId, $a);
                 }
             }
             throw $e;
