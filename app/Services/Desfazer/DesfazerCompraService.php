@@ -79,6 +79,7 @@ class DesfazerCompraService
                 }
 
                 $this->recusarSeNasceuDeUmaTroca($compra, $animalIds);
+                $this->recusarSeFeitaNoMarketplace($compra);
 
                 $diaDaCompra = $compra->data_compra->format('Y-m-d');
                 $this->conferirFatos($animalIds, $diaDaCompra, $obrigacao->id);
@@ -173,6 +174,18 @@ class DesfazerCompraService
         }
 
         throw new DomainException("A compra #{$compra->id} é o animal recebido em pagamento de '{$parcela->nome}' e não se desfaz: para voltar atrás, desfaça o pagamento de '{$parcela->nome}'.");
+    }
+
+    /**
+     * A compra do Marketplace não se desfaz por aqui (INV-034): a venda da outra fazenda continuaria valendo, com o
+     * dinheiro dos dois lados e os animais fora dos dois rebanhos. É o par da recusa da venda (CV1); o desfazer do
+     * Marketplace fica para a etapa dele (conversa da etapa 4, DP1). Achado da revisão R4 do PR #116.
+     */
+    private function recusarSeFeitaNoMarketplace(Compra $compra): void
+    {
+        if (DB::table('negociacoes')->where('compra_id', $compra->id)->exists()) {
+            throw new DomainException('Feita no Marketplace: não se desfaz por aqui.');
+        }
     }
 
     private function pelaChave(int $fazendaId, string $chave, int $compraId): ?Desfazer

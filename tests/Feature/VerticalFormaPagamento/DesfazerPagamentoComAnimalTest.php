@@ -68,6 +68,7 @@ class DesfazerPagamentoComAnimalTest extends TestCase
         $animal = $this->animal($fazenda, 2000.30, $piquete->id);
         $p = $this->parcela($fazenda, 'a_pagar', 1250.45, 'Frete #7');
         $this->liquidar($token, $p->id, ['meio' => 'especie', 'animal_id' => $animal->id, 'valor_animal' => 2480.20, 'acerto_diferenca' => 'dinheiro'])->assertOk();
+        $diaDoPagamento = $this->hoje();
         $venda = $this->vendaDaTroca($p);
         $dif = $this->diferencaDe($p);
         $troca = $this->obrigacaoDaVenda($venda)->formasPagamento()->where('nome', 'Troca: Frete #7')->sole();
@@ -114,7 +115,7 @@ class DesfazerPagamentoComAnimalTest extends TestCase
         $this->assertEqualsWithDelta(1250.45, (float) $this->lancamentoDe($p, ':desfeito')->valor, 0.001);
         $this->assertSame('saida', $this->lancamentoDe($dif, ':desfeito')->tipo);
         $this->assertEqualsWithDelta(1229.75, (float) $this->lancamentoDe($dif, ':desfeito')->valor, 0.001);
-        $this->assertSame('2026-12-07', $this->lancamentoDe($dif, ':desfeito')->data_lancamento->toDateString(), 'na data em que a diferença foi paga');
+        $this->assertSame($diaDoPagamento, $this->lancamentoDe($dif, ':desfeito')->data_lancamento->toDateString(), 'na data em que a diferença foi paga');
         $this->assertSame('saida', $this->lancamentoDe($troca, ':desfeito')->tipo, 'a parcela da troca, na venda, também volta (um contrário por pagamento desfeito)');
         $this->assertSame(6, Lancamento::count(), 'três pagamentos, três contrários');
     }
@@ -261,7 +262,7 @@ class DesfazerPagamentoComAnimalTest extends TestCase
         $p = $this->parcela($fazenda, 'a_receber', 2810.35, 'Venda de garrotes');
         $this->liquidar($token, $p->id, ['meio' => 'especie', 'valor_animal' => 2810.35])->assertOk();
         $recebido = Animal::findOrFail($p->fresh()->animal_id);
-        Pesagem::create(['fazenda_id' => $fazenda, 'animal_id' => $recebido->id, 'peso' => 287.40, 'data_pesagem' => '2026-12-07 13:00:00', 'chave_idempotencia' => 'pes-1']);
+        Pesagem::create(['fazenda_id' => $fazenda, 'animal_id' => $recebido->id, 'peso' => 287.40, 'data_pesagem' => $this->hoje().' 13:00:00', 'chave_idempotencia' => 'pes-1']);
         app(OutboxService::class)->processarPendentes();
         $antes = $this->efeitos();
 

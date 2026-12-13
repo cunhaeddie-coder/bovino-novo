@@ -56,7 +56,7 @@ class DesfazerPagamentoTest extends TestCase
         $original = Lancamento::where('forma_pagamento_id', $p->id)->sole();
         $this->assertSame("forma-pagamento-{$p->id}", $original->chave_idempotencia);
         $diaDoPagamento = $this->hoje();
-        $this->assertSame('2026-12-07', $diaDoPagamento);
+        // O dia da fazenda: 07/12 no relógio do teste, 08/12 na rodada das 00h30 da CI. Compara-se com ele, nunca com uma data escrita.
 
         $this->travelTo(Carbon::parse('2026-12-10 15:00:00', 'UTC'));
         $resposta = $this->desfazer($token, $p->id, ['motivo' => 'O banco devolveu a transferência', 'chave_idempotencia' => 'pedido-desfaz-1'])->assertStatus(201);
@@ -178,6 +178,7 @@ class DesfazerPagamentoTest extends TestCase
         [$fazenda, , $token] = $this->fazendaComDono('jose@x.com');
         $p = $this->parcela($fazenda, 'a_receber', 3012.80, 'Venda de bezerros');
         $this->liquidar($token, $p->id, ['meio' => 'dinheiro'])->assertOk();
+        $diaDoRecebimento = $this->hoje();
         $this->assertEqualsWithDelta(3012.80, $this->saldoDaCarteira(), 0.001);
 
         $this->travelTo(Carbon::parse('2026-12-09 13:00:00', 'UTC'));
@@ -188,7 +189,7 @@ class DesfazerPagamentoTest extends TestCase
         $this->assertSame('entrada', $lancamentos[0]->tipo);
         $this->assertSame('saida', $lancamentos[1]->tipo);
         $this->assertEqualsWithDelta(3012.80, (float) $lancamentos[1]->valor, 0.001);
-        $this->assertSame('2026-12-07', $lancamentos[1]->data_lancamento->toDateString());
+        $this->assertSame($diaDoRecebimento, $lancamentos[1]->data_lancamento->toDateString());
         $this->assertSame("forma-pagamento-{$p->id}:desfeito", $lancamentos[1]->chave_idempotencia);
         $this->assertEqualsWithDelta(0.00, $this->saldoDaCarteira(), 0.001);
         $this->assertNull($p->fresh()->pago_em);

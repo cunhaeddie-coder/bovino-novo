@@ -3,11 +3,19 @@
 namespace Tests\Feature\VerticalDesfazer;
 
 use App\Models\Animal;
+use App\Models\Anuncio;
+use App\Models\Fazenda;
+use App\Models\Kyc;
 use App\Models\Lancamento;
 use App\Models\Lote;
 use App\Models\ObrigacaoFinanceira;
+use App\Models\Papel;
+use App\Models\Titular;
+use App\Models\Usuario;
+use App\Models\Venda;
 use App\Services\MarcacaoCioService;
 use App\Services\MorteService;
+use App\Services\NegociacaoService;
 use App\Services\OutboxService;
 use App\Services\PesagemService;
 use App\Services\TransferenciaFazendaService;
@@ -396,5 +404,55 @@ class DesfazerCompraTest extends TestCase
         $obrigacao = ObrigacaoFinanceira::whereNotNull('desfazer_id')->sole();
         $this->assertEquals(10750, $obrigacao->valor, 'a entrada de 6.000 e a 2ª parcela de 4.750, pagas na data da compra');
         $this->assertNull(DB::table('formas_pagamento')->where('id', $segunda)->value('cancelada_em'), 'a parcela paga não é cancelada');
+    }
+
+    // ---- a compra do Marketplace (achado da revisão R4 do PR #116) -------------------------------------
+
+    /** INV-034 — a compra feita no Marketplace não se desfaz por aqui: a venda da outra fazenda continuaria valendo. */
+    public function test_a_compra_do_marketplace_recusa_sem_efeito_e_a_venda_do_outro_lado_continua(): void
+    {
+        Kyc::create(['titular_id' => $this->titularId, 'status' => 'aprovado', 'verificado_em' => now()]);
+        $titularVendedor = Titular::create(['documento' => '22333444000172', 'tipo_documento' => 'cnpj']);
+        Kyc::create(['titular_id' => $titularVendedor->id, 'status' => 'aprovado', 'verificado_em' => now()]);
+        $vendedora = Fazenda::create(['nome' => 'Fazenda Três Barras', 'estado' => 'MS', 'titular_id' => $titularVendedor->id])->id;
+        $vendedor = Usuario::create(['nome' => 'Carla Mendes'])->id;
+        Papel::create(['usuario_id' => $vendedor, 'fazenda_id' => $vendedora, 'papel' => 'dono']);
+        $animais = collect([3120.40, 2985.15])
+            ->map(fn (float $custo) => Animal::create(['fazenda_id' => $vendedora, 'lote_id' => null, 'custo_aquisicao' => $custo, 'status' => 'ativo'])->id)
+            ->all();
+        $anuncio = Anuncio::create(['fazenda_id' => $vendedora, 'preco_total' => 7480.00, 'status' => 'ativo', 'publicado_em' => '2026-11-01']);
+        $anuncio->animais()->attach($animais);
+
+        $servico = app(NegociacaoService::class);
+        $negociacao = $servico->propor($this->usuarioId, $anuncio->id, $this->fazenda, 7215.90, 'neg-desfazer')['negociacao'];
+        $servico->aceitar($vendedor, $negociacao->id);
+        $servico->confirmarVendedor($vendedor, $negociacao->id);
+        $servico->confirmarComprador($this->usuarioId, $negociacao->id);
+        $negociacao->refresh();
+        app(OutboxService::class)->processarPendentes();
+        $this->assertNotNull($negociacao->compra_id);
+        $compradosAqui = $this->animaisDaCompra((int) $negociacao->compra_id);
+        $this->assertCount(2, $compradosAqui);
+        $antes = $this->retrato();
+
+        $resposta = $this->desfazerCompra((int) $negociacao->compra_id, 'desfaz-marketplace');
+
+        $resposta->assertStatus(422);
+        $resposta->assertJsonPath('mensagem', 'Feita no Marketplace: não se desfaz por aqui.');
+        $this->assertSame($antes, $this->retrato(), 'a recusa não muda nada');
+        $this->assertSame(0, DB::table('desfazeres')->count());
+        $this->assertSame(['ativo', 'ativo'], Animal::whereIn('id', $compradosAqui)->orderBy('id')->pluck('status')->all());
+        $this->assertSame(['vendido', 'vendido'], Animal::whereIn('id', $animais)->orderBy('id')->pluck('status')->all(), 'do lado da vendedora, nada muda');
+        $this->assertEquals(7215.90, (float) Venda::findOrFail($negociacao->venda_id)->valor_bruto, 'a venda do outro lado continua valendo');
+    }
+
+    /** Controle: a compra comum, do mesmo jeito, se desfaz; quem recusa é a ligação com a negociação. */
+    public function test_controle_a_compra_comum_se_desfaz(): void
+    {
+        Carbon::setTestNow('2026-12-03 15:00:00');
+        $c = $this->comprarGarrotes();
+
+        $this->desfazerCompra($c['compra'], 'desfaz-comum')->assertStatus(201);
+        $this->assertSame(1, DB::table('desfazeres')->count());
     }
 }
