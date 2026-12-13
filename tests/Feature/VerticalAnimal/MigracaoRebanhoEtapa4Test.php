@@ -260,16 +260,28 @@ class MigracaoRebanhoEtapa4Test extends TestCase
         $this->assertSame('2026-12-05', substr((string) DB::table('transferencias_fazenda')->where('id', $transferencia)->value('data'), 0, 10));
     }
 
-    public function test_a_descida_com_nascimento_ligado_a_mae_derruba_a_chave_estrangeira_e_sobe_de_novo(): void
+    public function test_o_down_para_com_nascimento_com_mae_ou_modo_e_desce_sem_eles_derrubando_a_chave_estrangeira(): void
     {
         $fazenda = $this->fazenda();
         $mae = $this->animal($fazenda);
         $nascimento = DB::table('nascimentos')->insertGetId([
             'fazenda_id' => $fazenda->id, 'animal_ids' => json_encode([]), 'data_nascimento' => '2026-12-01 08:00:00',
-            'chave_idempotencia' => 'n-1', 'mae_id' => $mae, 'mortos' => 0, 'modo' => 'um_a_um',
+            'chave_idempotencia' => 'n-1', 'mae_id' => $mae, 'mortos' => 0, 'modo' => null,
             'created_at' => now(), 'updated_at' => now(),
         ]);
 
+        // Só a mãe guardada: para.
+        $this->recusaDescer('trocas', '1 nascimento(s) com a mãe ou o modo de registro guardado');
+        $this->assertSame($mae, (int) DB::table('nascimentos')->where('id', $nascimento)->value('mae_id'));
+        $this->assertTrue(Schema::hasColumns('nascimentos', ['mae_id', 'mortos', 'modo']));
+
+        // Só o modo guardado: para.
+        DB::table('nascimentos')->where('id', $nascimento)->update(['mae_id' => null, 'modo' => 'um_a_um']);
+        $this->recusaDescer('trocas', '1 nascimento(s) com a mãe ou o modo de registro guardado');
+        $this->assertSame('um_a_um', DB::table('nascimentos')->where('id', $nascimento)->value('modo'));
+
+        // Controle: sem a mãe e sem o modo, desce (a chave estrangeira cai antes da coluna) e sobe de novo.
+        DB::table('nascimentos')->where('id', $nascimento)->update(['modo' => null]);
         $this->migracao('trocas')->down();
         $this->assertFalse(Schema::hasColumn('nascimentos', 'mae_id'));
         $this->assertSame(1, DB::table('nascimentos')->where('id', $nascimento)->count());
@@ -282,10 +294,9 @@ class MigracaoRebanhoEtapa4Test extends TestCase
     public function test_o_down_para_com_nascimento_de_nascido_morto_e_desce_com_mortos_zero(): void
     {
         $fazenda = $this->fazenda();
-        $mae = $this->animal($fazenda);
         $nascimento = DB::table('nascimentos')->insertGetId([
             'fazenda_id' => $fazenda->id, 'animal_ids' => json_encode([]), 'data_nascimento' => '2026-12-01 08:00:00',
-            'chave_idempotencia' => 'n-1', 'mae_id' => $mae, 'mortos' => 2, 'modo' => 'um_a_um',
+            'chave_idempotencia' => 'n-1', 'mae_id' => null, 'mortos' => 2, 'modo' => null,
             'created_at' => now(), 'updated_at' => now(),
         ]);
 

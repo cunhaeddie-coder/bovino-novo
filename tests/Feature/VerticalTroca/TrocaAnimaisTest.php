@@ -3,6 +3,8 @@
 namespace Tests\Feature\VerticalTroca;
 
 use App\Models\Animal;
+use App\Services\Desfazer\DesfazerNascimentoService;
+use App\Services\NascimentoService;
 use App\Services\PesagemService;
 use App\Services\ProtocoloReprodutivoService;
 use App\Services\VendaService;
@@ -522,5 +524,32 @@ class TrocaAnimaisTest extends TestCase
         $this->assertSame($antes, $this->retrato());
         $this->auth()->getJson("/api/trocas?fazenda_id={$vizinha}")->assertStatus(422); // a lista de outra fazenda não abre
         $this->desfazerTroca($troca, 'd-controle')->assertStatus(201); // o controle: o dono da fazenda pode
+    }
+
+    public function test_o_parto_da_vaca_que_entrou_na_troca_segura_o_desfazer_e_o_nascimento_desfeito_solta(): void
+    {
+        $garrotes = $this->garrotes(['2310.40', '2475.10']);
+        $ultimo = (int) DB::table('animais')->max('id');
+        $vaca = ['quantidade' => 1, 'sexo' => 'femea', 'categoria' => 'adulto', 'raca' => 'Gir'];
+        $troca = (int) $this->trocar($garrotes, [$vaca], '4700.00', $this->dia(4), 'troca-vaca')->json('troca.id');
+        $entrou = $this->nascidosDepoisDe($ultimo)[0];
+        $nascimento = app(NascimentoService::class)->registrar($this->usuarioId, $this->fazenda, [['sexo' => 'macho', 'mae_id' => $entrou]], $this->dia(1), 'parto-da-troca')['nascimento'];
+        $bezerro = (int) $nascimento->animal_ids[0];
+        $antes = $this->retrato();
+
+        $resposta = $this->desfazerTroca($troca, 'desfaz-recusado');
+
+        $resposta->assertStatus(422);
+        $resposta->assertJsonPath('mensagem', "Não dá para desfazer: a vaca nº {$entrou} teve um parto em {$this->br($this->dia(1))}. Desfaça o nascimento antes.");
+        $resposta->assertJsonPath('fato.tipo', 'nascimento');
+        $resposta->assertJsonPath('fato.id', $bezerro);
+        $resposta->assertJsonPath('fato.animal_id', $entrou);
+        $this->assertSame($antes, $this->retrato(), 'a recusa não muda nada');
+        $this->assertSame(0, DB::table('desfazeres')->count());
+        $this->assertSame(2, DB::table('animais')->whereIn('id', $garrotes)->where('status', 'trocado')->count());
+
+        // controle: com o nascimento desfeito, a troca se desfaz
+        app(DesfazerNascimentoService::class)->desfazer($this->usuarioId, $this->fazenda, $nascimento->id, 'desfaz-parto-da-troca');
+        $this->desfazerTroca($troca, 'desfaz-depois-do-parto')->assertStatus(201);
     }
 }

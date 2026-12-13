@@ -18,10 +18,9 @@ use Illuminate\Support\Facades\Schema;
  * Seguram (pacote 1): saúde (a desfeita não), pesagem, cio, prenhez, protocolo (pelo `data_inicio`),
  * leite, mudança de categoria e de finalidade, venda (a versão atual, não a desfeita), separação
  * aberta, GTA emitida ou concluída, morte, transferência e o animal entregue em pagamento. Do pacote 2: a desmama, o sumiço sem
- * volta e a troca (pelo animal que saiu, a não desfeita).
+ * volta, a troca (pelo animal que saiu, a não desfeita) e o parto como mãe (vivo ou nascido morto, não desfeito, LC2.9).
  * NÃO seguram: o lote e o piquete (DF1), e o nome, a identificação e a correção de cadastro.
- * Os fatos dos pacotes seguintes (a mãe do nascimento, a desmama, o sumiço, a troca) entram aqui
- * com o pacote deles.
+ * Só a etapa feita do protocolo, o movimento de pastagem e a volta ficam de fora do desfazer (`SO_PELO_FILTRO`).
  *
  * Só lê. Roda sob a trava dos animais (DE6): quem chama já os travou. O `fato` devolvido é o da
  * LC6: `{tipo, id, animal_id, data}` (`data` em AAAA-MM-DD; `animal_id` nulo no que não é de um animal).
@@ -50,8 +49,8 @@ final class FatoQueSegura
         'desmama', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'volta',
     ];
 
-    /** Os tipos de sempre (o desfazer): os quatro que só valem para a saída vêm pelo filtro. A volta não segura desfazer (LC2.5). */
-    private const SO_PELO_FILTRO = ['etapa_protocolo', 'nascimento', 'movimento_pastagem', 'volta'];
+    /** Os tipos de sempre (o desfazer): os três que só valem para a saída vêm pelo filtro. A volta não segura desfazer (LC2.5). */
+    private const SO_PELO_FILTRO = ['etapa_protocolo', 'movimento_pastagem', 'volta'];
 
     /** @var array{tipo: string, id: int}|null o registro do próprio desfazer, que não conta como fato que segura (a mudança que se desfaz) */
     private ?array $exceto = null;

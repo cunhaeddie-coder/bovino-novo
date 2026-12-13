@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\Schema;
 //    os nascimentos que já existem ficam sem mãe, sem mortos e sem modo (não foram gravados).
 //  - `transferencia_animal.lote_id` (FK nula para `lotes`): o lote de antes, na origem (LC2.23).
 // O down() PARA, sem apagar nada (LC2.35), se houver animal `trocado` (status que só existe com a
-// tabela), troca (mesmo desfeita), nascimento com `mortos` maior que 0 ou transferência com
+// tabela), troca (mesmo desfeita), nascimento com `mortos` maior que 0, com `mae_id` ou com `modo`, ou transferência com
 // `transferencia_animal.lote_id`. A chave estrangeira cai antes da coluna (MySQL 1553).
 return new class extends Migration
 {
@@ -76,6 +76,10 @@ return new class extends Migration
         $comMortos = DB::table('nascimentos')->where('mortos', '>', 0)->count();
         if ($comMortos > 0) {
             throw new RuntimeException("Não dá para descer: {$comMortos} nascimento(s) com nascido morto, e descer apagaria a contagem. Nada foi apagado.");
+        }
+        $comMaeOuModo = DB::table('nascimentos')->where(fn ($q) => $q->whereNotNull('mae_id')->orWhereNotNull('modo'))->count();
+        if ($comMaeOuModo > 0) {
+            throw new RuntimeException("Não dá para descer: {$comMaeOuModo} nascimento(s) com a mãe ou o modo de registro guardado, e descer apagaria esse dado. Nada foi apagado.");
         }
         $comLote = DB::table('transferencia_animal')->whereNotNull('lote_id')->count();
         if ($comLote > 0) {

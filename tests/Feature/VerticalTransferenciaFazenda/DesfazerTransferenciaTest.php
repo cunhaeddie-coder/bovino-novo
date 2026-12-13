@@ -4,7 +4,9 @@ namespace Tests\Feature\VerticalTransferenciaFazenda;
 
 use App\Models\Animal;
 use App\Models\Fazenda;
+use App\Services\Desfazer\DesfazerNascimentoService;
 use App\Services\LoteService;
+use App\Services\NascimentoService;
 use App\Services\PesagemService;
 use App\Services\ProtocoloReprodutivoService;
 use App\Services\VendaService;
@@ -366,5 +368,32 @@ class DesfazerTransferenciaTest extends TestCase
         }
 
         return $contas;
+    }
+
+    public function test_o_parto_da_vaca_no_destino_segura_com_a_frase_do_desenho_8_e_o_nascimento_desfeito_solta(): void
+    {
+        $t = $this->transferirAsTres();
+        $vaca = $this->noDestino($t['animais'][2]);
+        DB::table('animais')->where('id', $vaca)->update(['categoria' => 'adulto']);
+        $nascimento = app(NascimentoService::class)->registrar($this->usuarioId, $this->destino, [['sexo' => 'macho', 'mae_id' => $vaca]], $this->dia(1), 'parto-destino')['nascimento'];
+        $bezerro = (int) $nascimento->animal_ids[0];
+        $antes = $this->retrato();
+
+        $resposta = $this->desfazerTransferencia($t['transferencia'], 'desfaz-recusado');
+
+        $resposta->assertStatus(422);
+        $resposta->assertJsonPath('mensagem', "Não dá para desfazer: a vaca nº {$vaca} teve um parto na Fazenda Santa Luzia em {$this->br($this->dia(1))}.");
+        $resposta->assertJsonPath('fato.tipo', 'nascimento');
+        $resposta->assertJsonPath('fato.id', $bezerro);
+        $resposta->assertJsonPath('fato.animal_id', $vaca);
+        $resposta->assertJsonPath('fato.data', $this->dia(1));
+        $this->assertSame($antes, $this->retrato(), 'a recusa não muda nada');
+        $this->assertSame(0, DB::table('desfazeres')->count());
+        $this->assertSame('transferido', DB::table('animais')->where('id', $t['animais'][2])->value('status'));
+
+        // controle: com o nascimento desfeito, a transferência se desfaz
+        app(DesfazerNascimentoService::class)->desfazer($this->usuarioId, $this->destino, $nascimento->id, 'desfaz-parto-destino');
+        $this->desfazerTransferencia($t['transferencia'], 'desfaz-depois-do-parto')->assertStatus(201);
+        $this->assertSame('ativo', DB::table('animais')->where('id', $t['animais'][2])->value('status'));
     }
 }
