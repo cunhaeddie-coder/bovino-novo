@@ -15,6 +15,7 @@ use App\Models\Piquete;
 use App\Models\ResponsavelFiscal;
 use App\Models\Usuario;
 use App\Models\Venda;
+use App\Services\FormaPagamentoService;
 use App\Services\OutboxService;
 use App\Services\ProtocoloReprodutivoService;
 use App\Services\VendaService;
@@ -213,6 +214,57 @@ class AnularVendaTest extends TestCase
         $this->assertRecusada(function () use ($original) {
             $this->vendas->anular($this->jose, $original->id, 'anular-1');
         }, 'Não dá para anular: a 1ª parcela, de R$ 2.718,30, foi recebida em 28/11/2026. A volta de uma venda que aconteceu é uma devolução, que ainda não existe.');
+    }
+
+    /** A venda a prazo com a 1ª parcela recebida com animal no dia da venda (cenário dos testes de achado R4). */
+    private function venderComParcelaRecebidaComAnimal(): array
+    {
+        $original = $this->vender([
+            ['nome' => '1ª parcela', 'valor' => 2718.30, 'vencimento' => '2026-12-05'],
+            ['nome' => '2ª parcela', 'valor' => 3761.70, 'vencimento' => '2027-01-05'],
+        ]);
+        $primeira = FormaPagamento::where('nome', '1ª parcela')->sole();
+        app(FormaPagamentoService::class)->liquidar($this->jose, $primeira->id, null, null, 'especie', 2210.40, 'dinheiro', null, self::DIA_DA_VENDA);
+
+        return [$original, $primeira->fresh()];
+    }
+
+    /** R4 — a parcela recebida com animal, mesmo no dia da venda, segura o anular: recusa sem efeito. */
+    public function test_parcela_recebida_com_animal_no_dia_da_venda_recusa_o_anular_sem_efeito(): void
+    {
+        [$original, $primeira] = $this->venderComParcelaRecebidaComAnimal();
+        $this->assertSame('especie', $primeira->meio_liquidacao);
+        $this->assertSame(self::DIA_DA_VENDA, $primeira->pago_em->toDateString());
+
+        $this->assertRecusada(function () use ($original) {
+            $this->vendas->anular($this->jose, $original->id, 'anular-1');
+        }, 'Não dá para anular: a 2ª parcela, de R$ 2.210,40, foi recebida em 20/11/2026. A volta de uma venda que aconteceu é uma devolução, que ainda não existe.');
+    }
+
+    /** R4 — desfeito o recebimento, o anular passa e a Carteira fecha em zero. */
+    public function test_desfeito_o_recebimento_com_animal_o_anular_passa_e_a_carteira_fecha_em_zero(): void
+    {
+        [$original, $primeira] = $this->venderComParcelaRecebidaComAnimal();
+
+        $this->como($this->token)->postJson("/api/formas-pagamento/{$primeira->id}/desfazer-pagamento", ['chave_idempotencia' => 'desfaz-1'])->assertStatus(201);
+        $this->vendas->anular($this->jose, $original->id, 'anular-1');
+
+        app(OutboxService::class)->processarPendentes();
+        $this->assertEqualsWithDelta(0.00, $this->saldoDaCarteira(), 0.001);
+        $this->assertSame(1, EventoDominio::where('tipo', 'venda_anulada')->count());
+    }
+
+    /** R4 — o controle: a parcela paga em dinheiro no dia da venda não segura o anular. */
+    public function test_parcela_paga_em_dinheiro_no_dia_da_venda_nao_segura_o_anular(): void
+    {
+        $original = $this->vender([
+            ['nome' => '1ª parcela', 'valor' => 2718.30, 'vencimento' => self::DIA_DA_VENDA, 'pago' => true, 'meio' => 'dinheiro'],
+            ['nome' => '2ª parcela', 'valor' => 3761.70, 'vencimento' => '2027-01-05'],
+        ]);
+
+        $this->vendas->anular($this->jose, $original->id, 'anular-1');
+
+        $this->assertSame(1, EventoDominio::where('tipo', 'venda_anulada')->count());
     }
 
     /** DE10 — só a versão atual se anula: a que uma correção já substituiu é recusada, sem efeito. */

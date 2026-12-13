@@ -238,10 +238,14 @@ class DesfazerPagamentoComAnimalTest extends TestCase
     {
         [$fazenda, , $token] = $this->fazendaComDono('jose@x.com');
         $p = $this->parcela($fazenda, 'a_receber', 3000.60, 'Venda de novilhas');
-        $this->liquidar($token, $p->id, ['meio' => 'especie', 'valor_animal' => 3000.60])->assertOk();
-        $recebido = Animal::findOrFail($p->fresh()->animal_id);
+        $this->liquidar($token, $p->id, ['meio' => 'especie', 'valor_animal' => 2400.15, 'acerto_diferenca' => 'dinheiro'])->assertOk();
+        $p->refresh();
+        $recebido = Animal::findOrFail($p->animal_id);
+        $dif = $this->diferencaDe($p);
         $this->assertSame('ativo', $recebido->status);
-        $this->assertEqualsWithDelta(0.00, $this->saldoDaCarteira(), 0.001, 'o animal entra como compra paga: a Carteira não mexe');
+        $this->assertEqualsWithDelta(2400.15, (float) $p->valor, 0.001, 'dividida: a parcela passa a valer o animal');
+        $this->assertEqualsWithDelta(600.45, (float) $dif->valor, 0.001);
+        $this->assertEqualsWithDelta(600.45, $this->saldoDaCarteira(), 0.001, 'o animal entra como compra paga; só a diferença entra no caixa');
 
         $this->desfazer($token, $p->id)->assertStatus(201);
 
@@ -249,11 +253,16 @@ class DesfazerPagamentoComAnimalTest extends TestCase
         $p->refresh();
         $this->assertNull($p->pago_em);
         $this->assertNull($p->animal_id);
-        $this->assertEqualsWithDelta(3000.60, (float) $p->valor, 0.001);
+        $this->assertEqualsWithDelta(3000.60, (float) $p->valor, 0.001, 'volta ao valor da parcela, não ao do animal');
+        $dif->refresh();
+        $this->assertNull($dif->pago_em);
+        $this->assertNotNull($dif->cancelada_em, 'a diferença criada no pagamento fica desfeita');
         app(OutboxService::class)->processarPendentes();
-        $this->assertSame('saida', $this->lancamentoDe($p, ':desfeito')->tipo, 'a conta era a receber: o pagamento era uma entrada');
+        $this->assertSame('saida', $this->lancamentoDe($dif, ':desfeito')->tipo, 'a conta era a receber: a diferença recebida era uma entrada');
+        $this->assertEqualsWithDelta(600.45, (float) $this->lancamentoDe($dif, ':desfeito')->valor, 0.001);
         $this->assertEqualsWithDelta(0.00, $this->saldoDaCarteira(), 0.001);
         $this->assertSame(1, DB::table('desfazeres')->where('tipo', 'pagamento')->where('registro_id', $p->id)->count());
+        $this->assertSame(1, DB::table('desfazeres')->where('tipo', 'pagamento')->where('registro_id', $dif->id)->count());
     }
 
     public function test_a_receber_o_animal_recebido_com_fato_depois_e_recusado_sem_efeito(): void

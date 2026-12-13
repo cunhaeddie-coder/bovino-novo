@@ -185,6 +185,30 @@ class CorrecaoVendaAPrazoTest extends TestCase
         $this->assertEqualsWithDelta(3500.75, $this->saldoDaCarteira(), 0.001);
     }
 
+    /** R4 — a parcela recebida com animal no dia da venda recusa o corrigir, com a frase nova. */
+    public function test_parcela_recebida_com_animal_no_dia_da_venda_recusa(): void
+    {
+        $v1 = $this->vender($this->aPrazo());
+        $forma = $this->forma($v1->id, '2a parcela');
+        app(FormaPagamentoService::class)->liquidar($this->jose, $forma->id, null, null, 'especie', 1700.55, 'dinheiro', null, self::DIA);
+        $this->liquidar($this->forma($v1->id, '3a parcela')->id, self::DIA);
+
+        $this->assertRecusada(
+            fn () => $this->corrigir($v1),
+            'Não dá para corrigir: a 3ª parcela, de R$ 1.700,55, foi recebida com um animal. Só se corrige a venda recebida inteira no dia dela, em dinheiro: desfaça esse recebimento, anule a venda e lance de novo.',
+        );
+    }
+
+    /** R4 — o controle: a parcela paga em dinheiro no dia da venda não segura o corrigir. */
+    public function test_parcela_paga_em_dinheiro_no_dia_da_venda_nao_segura_o_corrigir(): void
+    {
+        $v1 = $this->vender($this->aPrazo());
+        $this->liquidar($this->forma($v1->id, '2a parcela')->id, self::DIA);
+        $this->liquidar($this->forma($v1->id, '3a parcela')->id, self::DIA);
+
+        $this->assertNotNull($this->corrigir($v1)->id);
+    }
+
     /** S5 — a parcela em arroba recusa (as outras estão recebidas no dia da venda). */
     public function test_s5_parcela_em_arroba_recusa(): void
     {

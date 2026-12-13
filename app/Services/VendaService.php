@@ -672,8 +672,8 @@ class VendaService
     }
 
     /**
-     * DE10: a parcela recebida em dia diferente do dia da venda, em qualquer versão da cadeia, segura o anular. A paga no dia da
-     * venda (a "à vista" criada com ela) não segura e volta pela diferença da Carteira. A "Nª parcela" é a posição na conta
+     * DE10: a parcela recebida em dia diferente do dia da venda, ou recebida com animal em qualquer dia, em qualquer versão da
+     * cadeia, segura o anular. A paga em dinheiro no dia da venda (a "à vista" criada com ela) não segura e volta pela diferença da Carteira. A "Nª parcela" é a posição na conta
      * (por vencimento, depois id), nunca o nome (LC4).
      *
      * @param  Collection<int, ObrigacaoFinanceira>  $obrigacoes
@@ -683,7 +683,8 @@ class VendaService
     private function recusarSeRecebidaNoutroDia($obrigacoes, $parcelas, array $versoesIds, string $diaDaVenda): void
     {
         foreach ($this->parcelasNaOrdemDaConta($obrigacoes, $parcelas, $versoesIds) as [$posicao, $parcela]) {
-            if ($parcela->pago_em !== null && $parcela->pago_em->toDateString() !== $diaDaVenda) {
+            // A paga com animal (`especie`) segura em qualquer dia, inclusive o da venda: o animal recebido não volta com a venda.
+            if ($parcela->pago_em !== null && ($parcela->pago_em->toDateString() !== $diaDaVenda || $parcela->meio_liquidacao === 'especie')) {
                 $valor = number_format((float) ($parcela->valor_liquidado_reais ?? $parcela->valor), 2, ',', '.');
                 throw new DomainException("Não dá para anular: a {$posicao}ª parcela, de R$ {$valor}, foi recebida em ".$parcela->pago_em->format('d/m/Y').'. A volta de uma venda que aconteceu é uma devolução, que ainda não existe.');
             }
@@ -693,8 +694,8 @@ class VendaService
     /**
      * E4-A1.09b (D1, QL3 A, 12/12/2026): a correção cria a versão nova "à vista, recebida no dia da venda" (V1), então só se corrige
      * a venda recebida inteira, em dinheiro, no dia dela. A parcela não cancelada de qualquer versão da cadeia que está a receber,
-     * foi recebida noutro dia ou é em arroba recusa a correção, sem efeito (nada foi gravado quando a recusa sai). A paga no dia da
-     * venda, em dinheiro, não segura. A "Nª parcela" é a posição na conta (LC4), como no `recusarSeRecebidaNoutroDia`.
+     * foi recebida noutro dia, foi recebida com animal ou é em arroba recusa a correção, sem efeito (nada foi gravado quando a recusa
+     * sai). A paga no dia da venda, em dinheiro, não segura. A "Nª parcela" é a posição na conta (LC4), como no `recusarSeRecebidaNoutroDia`.
      *
      * @param  Collection<int, ObrigacaoFinanceira>  $obrigacoes
      * @param  Collection<int, FormaPagamento>  $parcelas
@@ -717,6 +718,9 @@ class VendaService
             }
             if ($parcela->pago_em->toDateString() !== $diaDaVenda) {
                 throw new DomainException("Não dá para corrigir: a {$posicao}ª parcela, de R$ {$valor}, foi recebida em ".$parcela->pago_em->format('d/m/Y').". {$regra}: desfaça esse recebimento, anule a venda e lance de novo.");
+            }
+            if ($parcela->meio_liquidacao === 'especie') {
+                throw new DomainException("Não dá para corrigir: a {$posicao}ª parcela, de R$ {$valor}, foi recebida com um animal. {$regra}, em dinheiro: desfaça esse recebimento, anule a venda e lance de novo.");
             }
         }
     }
