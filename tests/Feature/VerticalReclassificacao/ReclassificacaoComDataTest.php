@@ -1,0 +1,334 @@
+<?php
+
+namespace Tests\Feature\VerticalReclassificacao;
+
+use App\Exceptions\RecusaPorFato;
+use App\Models\Animal;
+use App\Services\Desfazer\DesfazerNascimentoService;
+use App\Services\Desfazer\DesfazerReclassificacaoService;
+use App\Services\MorteService;
+use App\Services\NascimentoService;
+use App\Services\Rebanho\PendenciasDoRebanho;
+use App\Services\ReclassificacaoCategoriaService;
+use App\Services\ReclassificacaoFinalidadeService;
+use App\Services\VendaService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\Concerns\PreparaRebanhoDoPacote2;
+use Tests\TestCase;
+
+/**
+ * Etapa 4, pacote 2 (RB4, desenho 6, DE5, E4-A1.10b): mudar a categoria e a finalidade com o dia, o valor de antes, o desfazer e a
+ * sugestão. Escrito antes do código (E4-A2.02), tem de falhar no código de hoje.
+ *
+ * Contrato escolhido (a E4-A2.07 segue):
+ *  - `ReclassificacaoCategoriaService::registrar(..., string $chave, ?string $dia = null)` e o mesmo na finalidade: o `dia` entra
+ *    no fim (o que já existe continua valendo; sem ele, hoje). Grava `data` (o dia) e `antes` (o valor de antes de cada animal).
+ *  - `DesfazerReclassificacaoService::desfazer($usuarioId, $fazendaId, string $tipo, $id, $chave, ?$motivo)`, com o `tipo`
+ *    `reclassificacao_categoria` ou `reclassificacao_finalidade` (o mesmo nome do `FatoQueSegura` e de `desfazeres`).
+ *  - `PendenciasDoRebanho::de(...)['sugestoes']`: lista de `{animal_id, frase}`.
+ * Os animais e as finalidades de antes são diferentes entre si (R3).
+ */
+class ReclassificacaoComDataTest extends TestCase
+{
+    use PreparaRebanhoDoPacote2;
+    use RefreshDatabase;
+
+    private ReclassificacaoCategoriaService $categorias;
+
+    private ReclassificacaoFinalidadeService $finalidades;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->prepararFazenda();
+        $this->categorias = app(ReclassificacaoCategoriaService::class);
+        $this->finalidades = app(ReclassificacaoFinalidadeService::class);
+    }
+
+    private function garrote(array $extra = []): Animal
+    {
+        return $this->animal($extra + ['sexo' => 'macho', 'categoria' => 'jovem', 'custo_aquisicao' => 1900]);
+    }
+
+    private function mudarCategoria(array $ids, string $nova, ?string $dia = null, string $chave = 'cat-1'): array
+    {
+        return $this->categorias->registrar($this->bruno, $this->fazenda, $ids, $nova, $chave, $dia);
+    }
+
+    private function mudarFinalidade(array $ids, string $nova, ?string $dia = null, string $chave = 'fin-1'): array
+    {
+        return $this->finalidades->registrar($this->bruno, $this->fazenda, $ids, $nova, $chave, $dia);
+    }
+
+    private function animalDb(int $id): object
+    {
+        return DB::table('animais')->where('id', $id)->first();
+    }
+
+    // ---- a categoria, com o dia ------------------------------------------------------------
+
+    public function test_a_categoria_muda_com_o_dia_e_guarda_o_de_antes(): void
+    {
+        $a = $this->garrote()->id;
+        $b = $this->animal(['sexo' => 'femea', 'categoria' => 'bezerro', 'custo_aquisicao' => 0])->id;
+        $c = $this->animal(['sexo' => 'femea', 'categoria' => null, 'custo_aquisicao' => 1200])->id;
+        $dia = $this->dia(-3);
+        $antes = $this->retrato();
+
+        $r = $this->mudarCategoria([$a, $b, $c], 'adulto', $dia);
+
+        $this->assertFalse($r['reenvio_detectado']);
+        foreach ([$a, $b, $c] as $id) {
+            $this->assertSame('adulto', $this->animalDb($id)->categoria);
+        }
+        $linha = DB::table('reclassificacoes_categoria')->sole();
+        $this->assertSame($dia, $this->diaDe($linha->data));
+        $guardado = json_encode(json_decode($linha->antes, true), JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString('jovem', $guardado, 'o valor de antes de cada animal');
+        $this->assertStringContainsString('bezerro', $guardado);
+        $this->assertSame($this->bruno, (int) $this->eventos('reclassificacao_categoria_registrada')->sole()->usuario_id);
+        $this->assertSame($antes['reclassificacoes_categoria'] + 1, $this->retrato()['reclassificacoes_categoria'], 'uma operação só (INV-010)');
+    }
+
+    public function test_sem_o_dia_vale_hoje(): void
+    {
+        $a = $this->garrote()->id;
+
+        $this->mudarCategoria([$a], 'adulto');
+
+        $this->assertSame($this->hoje(), $this->diaDe(DB::table('reclassificacoes_categoria')->sole()->data));
+    }
+
+    /** LACUNA: a regra de pôr o "touro" na categoria quando o garrote tem a marca de futuro touro, e de manter a de futuro rufião, é a minha leitura do desenho 6. */
+    public function test_a_marca_de_futuro_touro_vai_junto_e_o_garrote_vira_touro(): void
+    {
+        $comum = $this->garrote(['custo_aquisicao' => 1850])->id;
+        $futuroTouro = $this->garrote(['custo_aquisicao' => 2100, 'funcao_reprodutiva' => 'touro'])->id;
+        $futuroRufiao = $this->garrote(['custo_aquisicao' => 1990, 'funcao_reprodutiva' => 'rufiao'])->id;
+
+        $this->mudarCategoria([$comum, $futuroTouro, $futuroRufiao], 'adulto', $this->dia(-1));
+
+        $this->assertSame('adulto', $this->animalDb($comum)->categoria);
+        $touro = $this->animalDb($futuroTouro);
+        $this->assertSame('reprodutor', $touro->categoria, 'o futuro touro passa a touro');
+        $this->assertNull($touro->funcao_reprodutiva, 'a marca vira a categoria');
+        $rufiao = $this->animalDb($futuroRufiao);
+        $this->assertSame('adulto', $rufiao->categoria);
+        $this->assertSame('rufiao', $rufiao->funcao_reprodutiva, 'o rufião segue marcado');
+    }
+
+    public function test_o_dia_antes_da_chegada_o_de_amanha_e_o_animal_fora_do_rebanho_recusam(): void
+    {
+        $nova = $this->animal(['sexo' => 'femea', 'categoria' => 'jovem', 'data_entrada' => $this->dia(-5)]);
+        $vendido = $this->garrote(['status' => 'vendido', 'data_saida' => $this->dia(-6)]);
+        $sumido = $this->garrote(['status' => 'sumido', 'data_saida' => $this->dia(-6)]);
+        $antes = $this->retrato();
+
+        $this->recusado(fn () => $this->mudarCategoria([$nova->id], 'adulto', $this->dia(-8), 'r-1'), "A novilha nº {$nova->id} chegou à fazenda em {$this->br($this->dia(-5))}. A data não pode ser antes disso.");
+        $this->recusado(fn () => $this->mudarCategoria([$nova->id], 'adulto', $this->dia(1), 'r-2'), 'A data não pode ser depois de hoje.');
+        $this->recusado(fn () => $this->mudarCategoria([$vendido->id], 'adulto', null, 'r-3'));
+        $this->recusado(fn () => $this->mudarCategoria([$sumido->id], 'adulto', null, 'r-4'));
+
+        $this->assertSame($antes, $this->retrato());
+        $this->mudarCategoria([$nova->id], 'adulto', $this->dia(-5), 'r-ok'); // controle: o dia da chegada passa
+        $this->assertSame('adulto', $this->animalDb($nova->id)->categoria);
+    }
+
+    public function test_o_reenvio_com_a_mesma_chave_nao_muda_de_novo(): void
+    {
+        $a = $this->garrote()->id;
+        $primeiro = $this->mudarCategoria([$a], 'adulto', $this->dia(-2), 'mesma');
+        $antes = $this->retrato();
+
+        $segundo = $this->mudarCategoria([$a], 'adulto', $this->dia(-2), 'mesma');
+
+        $this->assertTrue($segundo['reenvio_detectado']);
+        $this->assertSame($primeiro['reclassificacao']->id, $segundo['reclassificacao']->id);
+        $this->assertSame($antes, $this->retrato());
+    }
+
+    // ---- a finalidade, com o dia -----------------------------------------------------------
+
+    public function test_a_finalidade_muda_com_o_dia_e_guarda_o_de_antes(): void
+    {
+        $a = $this->garrote(['finalidade' => 'engorda'])->id;
+        $b = $this->garrote(['finalidade' => 'recria'])->id;
+        $c = $this->garrote(['finalidade' => null])->id;
+        $dia = $this->dia(-4);
+
+        $this->mudarFinalidade([$a, $b, $c], 'cria', $dia);
+
+        foreach ([$a, $b, $c] as $id) {
+            $this->assertSame('cria', $this->animalDb($id)->finalidade);
+        }
+        $linha = DB::table('reclassificacoes_finalidade')->sole();
+        $this->assertSame($dia, $this->diaDe($linha->data));
+        $guardado = json_encode(json_decode($linha->antes, true), JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString('engorda', $guardado);
+        $this->assertStringContainsString('recria', $guardado);
+    }
+
+    public function test_a_finalidade_recusa_o_dia_antes_da_chegada_e_o_de_amanha(): void
+    {
+        $nova = $this->garrote(['data_entrada' => $this->dia(-5)]);
+
+        $this->recusado(fn () => $this->mudarFinalidade([$nova->id], 'cria', $this->dia(-9)), "O garrote nº {$nova->id} chegou à fazenda em {$this->br($this->dia(-5))}. A data não pode ser antes disso.");
+        $this->recusado(fn () => $this->mudarFinalidade([$nova->id], 'cria', $this->dia(2), 'fin-2'), 'A data não pode ser depois de hoje.');
+    }
+
+    // ---- desfazer --------------------------------------------------------------------------
+
+    private function desfazer(string $tipo, int $id, string $chave = 'desfaz-1', ?string $motivo = null): array
+    {
+        return app(DesfazerReclassificacaoService::class)->desfazer($this->bruno, $this->fazenda, $tipo, $id, $chave, $motivo);
+    }
+
+    public function test_desfazer_a_categoria_devolve_a_de_cada_animal_e_a_marca(): void
+    {
+        $garrote = $this->garrote()->id;
+        $futuroTouro = $this->garrote(['funcao_reprodutiva' => 'touro', 'custo_aquisicao' => 2100])->id;
+        $bezerra = $this->animal(['sexo' => 'femea', 'categoria' => 'bezerro', 'custo_aquisicao' => 0])->id;
+        $r = $this->mudarCategoria([$garrote, $futuroTouro, $bezerra], 'adulto', $this->dia(-3), 'cat-d');
+        $linhaAntes = (array) DB::table('reclassificacoes_categoria')->sole();
+        $antes = $this->retrato();
+
+        $resposta = $this->desfazer('reclassificacao_categoria', $r['reclassificacao']->id, 'desfaz-cat', 'errei a categoria');
+
+        $this->assertFalse($resposta['reenvio_detectado']);
+        $this->assertSame('jovem', $this->animalDb($garrote)->categoria);
+        $this->assertSame('bezerro', $this->animalDb($bezerra)->categoria);
+        $touro = $this->animalDb($futuroTouro);
+        $this->assertSame('jovem', $touro->categoria);
+        $this->assertSame('touro', $touro->funcao_reprodutiva, 'a marca volta');
+        $linha = DB::table('desfazeres')->sole();
+        $this->assertSame('reclassificacao_categoria', $linha->tipo);
+        $this->assertSame($r['reclassificacao']->id, (int) $linha->registro_id);
+        $this->assertSame('errei a categoria', $linha->motivo);
+        $this->assertSame($this->bruno, (int) $this->eventos('reclassificacao_categoria_desfeita')->sole()->usuario_id, 'LACUNA: nome do evento');
+        $this->assertSame($linhaAntes, (array) DB::table('reclassificacoes_categoria')->sole(), 'a mudança não muda (INV-026)');
+        $this->assertSame($antes['desfazeres'] + 1, $this->retrato()['desfazeres']);
+    }
+
+    public function test_desfazer_a_finalidade_devolve_a_de_cada_animal(): void
+    {
+        $a = $this->garrote(['finalidade' => 'engorda'])->id;
+        $b = $this->garrote(['finalidade' => null])->id;
+        $r = $this->mudarFinalidade([$a, $b], 'cria', $this->dia(-3), 'fin-d');
+
+        $this->desfazer('reclassificacao_finalidade', $r['reclassificacao']->id, 'desfaz-fin');
+
+        $this->assertSame('engorda', $this->animalDb($a)->finalidade);
+        $this->assertNull($this->animalDb($b)->finalidade);
+        $this->assertSame('reclassificacao_finalidade', DB::table('desfazeres')->sole()->tipo);
+    }
+
+    public function test_uma_mudanca_depois_e_uma_venda_depois_seguram_o_desfazer_e_o_fato_de_outro_animal_nao(): void
+    {
+        $a = $this->garrote()->id;
+        $outro = $this->garrote(['custo_aquisicao' => 2230])->id;
+        $primeira = $this->mudarCategoria([$a], 'adulto', $this->dia(-6), 'cat-a');
+        $this->mudarCategoria([$outro], 'adulto', $this->dia(-2), 'cat-outro'); // outro animal: não segura
+        $segunda = $this->mudarCategoria([$a], 'reprodutor', $this->dia(-3), 'cat-b');
+        $antes = $this->retrato();
+
+        try {
+            $this->desfazer('reclassificacao_categoria', $primeira['reclassificacao']->id, 'tenta-1');
+            $this->fail('a mudança seguinte devia segurar');
+        } catch (RecusaPorFato $e) {
+            $this->assertSame("Não dá para desfazer: o touro nº {$a} mudou de categoria em {$this->br($this->dia(-3))}. Desfaça a mudança antes.", $e->getMessage());
+            $this->assertSame(['tipo' => 'reclassificacao_categoria', 'id' => $segunda['reclassificacao']->id, 'animal_id' => $a, 'data' => $this->dia(-3)], $e->fato);
+        }
+        $this->assertSame($antes, $this->retrato());
+
+        $this->desfazer('reclassificacao_categoria', $segunda['reclassificacao']->id, 'desfaz-b');
+        app(VendaService::class)->registrar($this->bruno, $this->fazenda, [$a], 3050.0, $this->dia(-1), 'venda-a');
+        try {
+            $this->desfazer('reclassificacao_categoria', $primeira['reclassificacao']->id, 'tenta-2');
+            $this->fail('a venda devia segurar');
+        } catch (RecusaPorFato $e) {
+            $this->assertSame("Não dá para desfazer: o boi nº {$a} foi vendido em {$this->br($this->dia(-1))}. Anule a venda antes.", $e->getMessage());
+        }
+    }
+
+    public function test_desfazer_duas_vezes_e_recusado_e_o_reenvio_devolve_o_mesmo(): void
+    {
+        $a = $this->garrote()->id;
+        $r = $this->mudarCategoria([$a], 'adulto', $this->dia(-2), 'cat-2x');
+        $primeiro = $this->desfazer('reclassificacao_categoria', $r['reclassificacao']->id, 'mesma');
+        $antes = $this->retrato();
+
+        $reenvio = $this->desfazer('reclassificacao_categoria', $r['reclassificacao']->id, 'mesma');
+        $mensagem = $this->recusado(fn () => $this->desfazer('reclassificacao_categoria', $r['reclassificacao']->id, 'outra'));
+
+        $this->assertTrue($reenvio['reenvio_detectado']);
+        $this->assertSame($primeiro['desfazer']->id, $reenvio['desfazer']->id);
+        $this->assertStringContainsString('já foi desfeita', $mensagem, 'LACUNA: a frase');
+        $this->assertSame($antes, $this->retrato());
+    }
+
+    // ---- a saída antes de uma mudança (E4-A1.10b) ------------------------------------------
+
+    public function test_a_saida_com_dia_antes_de_uma_mudanca_nao_desfeita_e_recusada_e_o_mesmo_dia_passa(): void
+    {
+        $a = $this->garrote(['finalidade' => 'engorda']);
+        $b = $this->garrote(['finalidade' => 'recria', 'custo_aquisicao' => 2050]);
+        $cat = $this->mudarCategoria([$a->id], 'adulto', $this->dia(-3), 'cat-s');
+        $fin = $this->mudarFinalidade([$b->id], 'cria', $this->dia(-3), 'fin-s');
+        $mortes = app(MorteService::class);
+        $antes = $this->retrato();
+
+        // LACUNA: a frase de "mudou de categoria/finalidade" na saída segue o molde dos outros fatos ("... em dd/mm/aaaa. A data não pode ser antes disso.").
+        $this->recusado(fn () => $mortes->registrar($this->bruno, $this->fazenda, [$a->id], 'raio', $this->dia(-5), 'm-1'), "O boi nº {$a->id} mudou de categoria em {$this->br($this->dia(-3))}. A data não pode ser antes disso.");
+        $this->recusado(fn () => $mortes->registrar($this->bruno, $this->fazenda, [$b->id], 'raio', $this->dia(-5), 'm-2'), "O garrote nº {$b->id} mudou de finalidade em {$this->br($this->dia(-3))}. A data não pode ser antes disso.");
+        $this->assertSame($antes, $this->retrato());
+
+        // controles: o mesmo dia passa; a mudança desfeita não segura mais
+        $mortes->registrar($this->bruno, $this->fazenda, [$a->id], 'raio', $this->dia(-3), 'm-3');
+        $this->assertSame('morto', $this->animalDb($a->id)->status);
+        $this->desfazer('reclassificacao_finalidade', $fin['reclassificacao']->id, 'desfaz-fin-s');
+        $mortes->registrar($this->bruno, $this->fazenda, [$b->id], 'raio', $this->dia(-5), 'm-4');
+        $this->assertSame('morto', $this->animalDb($b->id)->status);
+        $this->assertSame($cat['reclassificacao']->id, DB::table('reclassificacoes_categoria')->sole()->id);
+    }
+
+    // ---- a sugestão da novilha que pariu ---------------------------------------------------
+
+    /** LACUNA: a forma das sugestões (`animal_id` e `frase`); e se o parto do nascido morto também sugere (não testado). "Agora não" é do site. */
+    public function test_a_novilha_que_pariu_gera_a_sugestao_e_a_vaca_nao(): void
+    {
+        $novilha = $this->animal(['sexo' => 'femea', 'categoria' => 'jovem', 'custo_aquisicao' => 2100]);
+        $vaca = $this->animal(['sexo' => 'femea', 'categoria' => 'adulto']);
+        $dia = $this->dia(-2);
+        $nasc = app(NascimentoService::class);
+        $this->assertSame([], $this->sugestoes());
+
+        $r = $nasc->registrar($this->bruno, $this->fazenda, [['mae_id' => $novilha->id, 'sexo' => 'macho']], $dia, 'nasc-n');
+        $nasc->registrar($this->bruno, $this->fazenda, [['mae_id' => $vaca->id, 'sexo' => 'femea']], $dia, 'nasc-v');
+
+        $this->assertSame(
+            [['animal_id' => $novilha->id, 'frase' => "A novilha nº {$novilha->id} pariu em {$this->br($dia)}. Passar para vaca?"]],
+            $this->sugestoes()
+        );
+
+        // "Passar": a mudança de categoria resolve; o sistema não muda nada sozinho
+        $this->assertSame('jovem', $this->animalDb($novilha->id)->categoria);
+        $this->mudarCategoria([$novilha->id], 'adulto', $this->hoje(), 'passar');
+        $this->assertSame([], $this->sugestoes());
+
+        // controle: sem o parto (nascimento desfeito) não há sugestão
+        $outra = $this->animal(['sexo' => 'femea', 'categoria' => 'jovem', 'custo_aquisicao' => 2250]);
+        $r2 = $nasc->registrar($this->bruno, $this->fazenda, [['mae_id' => $outra->id, 'sexo' => 'femea']], $dia, 'nasc-o');
+        $this->assertCount(1, $this->sugestoes());
+        app(DesfazerNascimentoService::class)->desfazer($this->bruno, $this->fazenda, $r2['nascimento']->id, 'desfaz-nasc-o');
+        $this->assertSame([], $this->sugestoes());
+        $this->assertNotNull($r);
+    }
+
+    /** @return list<array{animal_id: int, frase: string}> */
+    private function sugestoes(): array
+    {
+        return collect(app(PendenciasDoRebanho::class)->de($this->bruno, $this->fazenda)['sugestoes'])
+            ->map(fn ($s) => ['animal_id' => $s['animal_id'], 'frase' => $s['frase']])->values()->all();
+    }
+}
