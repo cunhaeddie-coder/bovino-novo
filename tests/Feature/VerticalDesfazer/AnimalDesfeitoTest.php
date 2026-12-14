@@ -97,7 +97,8 @@ class AnimalDesfeitoTest extends TestCase
         $ativos->assertJsonPath('pendencias.a_sexar', 0);
         $this->assertSame([], $this->auth()->getJson("/api/animais?fazenda_id={$this->fazenda}&pendente=1")->json('animais'));
         $desfeitos = $this->auth()->getJson("/api/animais?fazenda_id={$this->fazenda}&status=desfeito");
-        $this->assertSame($c['animais'], collect($desfeitos->json('animais'))->pluck('id')->all(), 'a ficha ainda os acha pelo status');
+        // DC2: do mais novo ao mais antigo (mesma entrada: o maior id primeiro).
+        $this->assertSame(array_reverse($c['animais']), collect($desfeitos->json('animais'))->pluck('id')->all(), 'a ficha ainda os acha pelo status');
         $this->auth()->getJson("/api/animais/{$c['animais'][0]}?fazenda_id={$this->fazenda}")->assertStatus(200)->assertJsonPath('animal.status', 'desfeito');
     }
 

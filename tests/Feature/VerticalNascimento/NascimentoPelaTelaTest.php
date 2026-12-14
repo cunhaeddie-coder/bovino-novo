@@ -552,7 +552,7 @@ class NascimentoPelaTelaTest extends TestCase
     }
 
     /** LC2.5 e LC2.7: o nascido morto não tem animal, então nada o segura; desfaz, e a mãe volta a ter o parto previsto. */
-    public function test_desfazer_o_nascido_morto_tira_o_parto_da_ficha_da_mae(): void
+    public function test_desfazer_o_nascido_morto_deixa_o_parto_da_ficha_da_mae_como_desfeito(): void
     {
         $vaca = $this->vaca();
         $r = $this->parir([['mae_id' => $vaca->id, 'sexo' => 'macho', 'nasceu_morto' => true]], $this->dia(-2));
@@ -561,7 +561,9 @@ class NascimentoPelaTelaTest extends TestCase
 
         $this->assertSame('nascimento', DB::table('desfazeres')->sole()->tipo);
         $historico = app(FichaDoAnimal::class)->de($this->bruno, $this->fazenda, $vaca->id)['historico'];
-        $this->assertNull(collect($historico)->firstWhere('tipo', 'parto'));
+        // DC1: o parto desfeito continua na ficha, com o dia e quem desfez.
+        $parto = collect($historico)->firstWhere('tipo', 'parto');
+        $this->assertSame([$this->dia(0), 'Bruno Costa'], [$parto['desfeita']['em'], $parto['desfeita']['por']]);
     }
 
     public function test_a_confirmacao_de_prenhez_nao_muda_com_o_nascimento(): void

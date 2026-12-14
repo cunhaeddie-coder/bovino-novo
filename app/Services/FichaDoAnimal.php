@@ -124,10 +124,29 @@ class FichaDoAnimal
         );
     }
 
-    /** O registro que não foi desfeito (LC23): o fato desfeito sai do histórico. */
+    /** O registro que não foi desfeito (LC23): o fato desfeito sai do histórico (a troca e a transferência; os outros ficam, com `desfeita`). */
     private function naoDesfeito(string $tabela, string $tipo): \Closure
     {
         return fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', "{$tabela}.id")->where('desfazeres.tipo', $tipo);
+    }
+
+    /**
+     * DC1: o desfazer de cada registro (`{em, por}`, o dia da fazenda e quem desfez), pela chave do registro; o fato desfeito fica no
+     * histórico, riscado, como na troca e na morte.
+     *
+     * @param  iterable<int>  $ids
+     * @return array<int, array{em: string, por: ?string}>
+     */
+    private function desfeitas(int $fazendaId, string $tipo, iterable $ids): array
+    {
+        $ids = collect($ids)->map(fn ($id) => (int) $id)->all();
+        if ($ids === []) {
+            return [];
+        }
+        $hoje = HojeDaFazenda::de($fazendaId);
+
+        return Desfazer::with('usuario:id,nome')->where('fazenda_id', $fazendaId)->where('tipo', $tipo)->whereIn('registro_id', $ids)->get()
+            ->mapWithKeys(fn (Desfazer $d) => [(int) $d->registro_id => ['em' => $hoje->diaDe($d->created_at), 'por' => $d->usuario?->nome]])->all();
     }
 
     /** O nome de quem registrou o fato, pelo evento dele (`<chave>:evento`) na fazenda dada. */
@@ -146,14 +165,18 @@ class FichaDoAnimal
     /** E4-A2.10 (LC2.2): a desmama do animal, com o que era e o que ficou (categoria, custo, "estimado"). */
     private function desmamas(Animal $animal): array
     {
-        return Desmama::with('usuario:id,nome')->where('fazenda_id', $animal->fazenda_id)->whereNotExists($this->naoDesfeito('desmamas', 'desmama'))->get()
-            ->filter(fn (Desmama $d) => $this->contem($d->animal_ids, $animal->id))
-            ->map(function (Desmama $d) use ($animal) {
+        $desmamas = Desmama::with('usuario:id,nome')->where('fazenda_id', $animal->fazenda_id)->get()
+            ->filter(fn (Desmama $d) => $this->contem($d->animal_ids, $animal->id));
+        $desfeitas = $this->desfeitas($animal->fazenda_id, 'desmama', $desmamas->pluck('id'));
+
+        return $desmamas
+            ->map(function (Desmama $d) use ($animal, $desfeitas) {
                 $valor = collect($d->valores ?? [])->first(fn ($v) => (int) ($v['animal_id'] ?? 0) === $animal->id) ?? [];
 
                 return [
                     'data' => $d->dia->format('Y-m-d'), '_id' => $d->id, 'tipo' => 'desmama', 'desmama_id' => $d->id,
                     'antes' => $valor['antes'] ?? null, 'depois' => $valor['depois'] ?? null, 'por' => $d->usuario?->nome,
+                    'desfeita' => $desfeitas[$d->id] ?? null,
                 ];
             })->values()->all();
     }
@@ -161,16 +184,17 @@ class FichaDoAnimal
     /** E4-A2.10: a mudança de categoria (`categoria`) e a de finalidade (`finalidade`), com o valor de antes e o de depois. */
     private function reclassificacoes(Animal $animal, string $modelo, string $tipo, string $colunaNova, string $tipoDesfazer): array
     {
-        $tabela = (new $modelo)->getTable();
+        $registros = $modelo::where('fazenda_id', $animal->fazenda_id)->get()->filter(fn ($r) => $this->contem($r->animal_ids, $animal->id));
+        $desfeitas = $this->desfeitas($animal->fazenda_id, $tipoDesfazer, $registros->pluck('id'));
 
-        return $modelo::where('fazenda_id', $animal->fazenda_id)->whereNotExists($this->naoDesfeito($tabela, $tipoDesfazer))->get()
-            ->filter(fn ($r) => $this->contem($r->animal_ids, $animal->id))
-            ->map(function ($r) use ($animal, $tipo, $colunaNova) {
+        return $registros
+            ->map(function ($r) use ($animal, $tipo, $colunaNova, $desfeitas) {
                 $antes = collect($r->antes ?? [])->first(fn ($a) => (int) ($a['animal_id'] ?? 0) === $animal->id) ?? [];
 
                 return [
                     'data' => $r->data->format('Y-m-d'), '_id' => $r->id, 'tipo' => $tipo, 'reclassificacao_id' => $r->id,
                     'de' => $antes[$tipo] ?? null, 'para' => $r->{$colunaNova}, 'por' => $this->quemFez($animal->fazenda_id, $r->chave_idempotencia),
+                    'desfeita' => $desfeitas[$r->id] ?? null,
                 ];
             })->values()->all();
     }
@@ -288,16 +312,18 @@ class FichaDoAnimal
         })->values()->all();
     }
 
-    /** LC2.8: todo nascimento com a mãe (vivo ou morto), menos o desfeito (LC23): `{data, nascimento_id, filhotes, mortos, nasceu_morto}`. */
+    /** LC2.8: todo nascimento com a mãe (vivo ou morto), o desfeito com `desfeita` (DC1): `{data, nascimento_id, filhotes, mortos, nasceu_morto, desfeita}`. */
     private function partos(Animal $animal): array
     {
-        return Nascimento::where('fazenda_id', $animal->fazenda_id)->where('mae_id', $animal->id)
-            ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'nascimentos.id')->where('desfazeres.tipo', 'nascimento'))
-            ->get()
+        $nascimentos = Nascimento::where('fazenda_id', $animal->fazenda_id)->where('mae_id', $animal->id)->get();
+        $desfeitas = $this->desfeitas($animal->fazenda_id, 'nascimento', $nascimentos->pluck('id'));
+
+        return $nascimentos
             ->map(fn (Nascimento $n) => [
                 'data' => $n->data_nascimento->format('Y-m-d'), '_id' => $n->id, 'tipo' => 'parto',
                 'nascimento_id' => $n->id, 'filhotes' => array_map('intval', $n->animal_ids ?? []),
                 'mortos' => (int) $n->mortos, 'nasceu_morto' => (int) $n->mortos > 0,
+                'desfeita' => $desfeitas[$n->id] ?? null,
             ])->all();
     }
 

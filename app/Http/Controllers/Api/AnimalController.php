@@ -101,11 +101,13 @@ class AnimalController extends Controller
             $query->where('status', 'ativo')->whereNull('piquete_id');
         }
 
+        // DC2: do mais novo ao mais antigo, pelo dia em que entrou na fazenda (o rebanho existente, que não tem `data_entrada`, pelo dia do
+        // cadastro) e, no empate, pelo maior id.
         // Resumo (DA7): animais ativos da fazenda, sem os filtros do pedido.
         $pendencias = $this->pendencias->ler($fazendaId);
 
         return response()->json([
-            'animais' => $query->orderBy('id')->get(),
+            'animais' => $query->orderByRaw('COALESCE(data_entrada, DATE(created_at)) DESC')->orderByDesc('id')->get(),
             'pendencias' => [
                 'a_sexar' => $pendencias['a_sexar'], 'sem_categoria' => $pendencias['sem_categoria'],
                 'valor_de_desmama' => count($pendencias['valor_de_desmama']), 'sugestoes' => $pendencias['sugestoes'],

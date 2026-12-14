@@ -149,11 +149,53 @@ class RotasDoRebanhoTest extends TestCase
         $this->assertSame([['jovem', 'adulto', 'Bruno Costa', $this->dia(5)]], $porTipo['categoria']->map(fn ($i) => [$i['de'], $i['para'], $i['por'], $i['data']])->all());
         $this->assertSame([null, 'cria', 'Bruno Costa', $this->dia(4)], [$porTipo['finalidade'][0]['de'], $porTipo['finalidade'][0]['para'], $porTipo['finalidade'][0]['por'], $porTipo['finalidade'][0]['data']]);
 
-        // o fato desfeito sai do histórico (LC23)
+        // DC1: o fato desfeito fica no histórico, com o dia do desfazer e quem desfez; o que vale vem com `desfeita` nulo
+        $this->assertNull($porTipo['finalidade'][0]['desfeita']);
         $this->enviar('POST', '/api/reclassificacoes/finalidade/'.$desfeita->json('reclassificacao.id').'/desfazer', ['chave_idempotencia' => 'f-fin-d'])->assertStatus(201);
-        $this->assertArrayNotHasKey('finalidade', collect($this->historicoDe($bezerro->id))->groupBy('tipo')->all());
+        $fin = collect($this->historicoDe($bezerro->id))->firstWhere('tipo', 'finalidade');
+        $this->assertSame([$this->dia(0), 'Bruno Costa'], [$fin['desfeita']['em'], $fin['desfeita']['por']]);
         $this->enviar('POST', '/api/desmamas/'.$desmama->json('desmama.id').'/desfazer', ['chave_idempotencia' => 'f-desm-d'])->assertStatus(422); // a categoria mudou depois: segura
         $this->assertArrayHasKey('desmama', collect($this->historicoDe($bezerro->id))->groupBy('tipo')->all());
+    }
+
+    /** DC1: a desmama e a mudança de categoria desfeitas ficam na ficha, com o dia e quem desfez; o que vale vem com `desfeita` nulo. */
+    public function test_a_desmama_e_a_categoria_desfeitas_ficam_na_ficha_com_o_dia_e_quem_desfez(): void
+    {
+        $bezerro = $this->animal(['sexo' => 'femea', 'categoria' => 'bezerro', 'custo_aquisicao' => 0, 'tipo_origem' => 'nascido_na_fazenda']);
+        $this->enviar('PUT', '/api/configuracoes/desmama', ['valor_femea' => 1633.5, 'chave_idempotencia' => 'cfg-dc1'])->assertOk();
+        $desmama = $this->enviar('POST', '/api/desmamas', ['animal_ids' => [$bezerro->id], 'data' => $this->dia(3), 'chave_idempotencia' => 'dc1-desm'])->assertStatus(201);
+        $this->assertNull(collect($this->historicoDe($bezerro->id))->firstWhere('tipo', 'desmama')['desfeita']);
+
+        $this->enviar('POST', '/api/desmamas/'.$desmama->json('desmama.id').'/desfazer', ['chave_idempotencia' => 'dc1-desm-d'])->assertStatus(201);
+        $item = collect($this->historicoDe($bezerro->id))->firstWhere('tipo', 'desmama');
+        $this->assertSame([$this->dia(3), $this->dia(0), 'Bruno Costa'], [$item['data'], $item['desfeita']['em'], $item['desfeita']['por']]);
+
+        $jovem = $this->animal(['sexo' => 'macho', 'categoria' => 'jovem']);
+        $categoria = $this->enviar('POST', '/api/reclassificacoes/categoria', ['categoria' => 'adulto', 'animal_ids' => [$jovem->id], 'data' => $this->dia(2), 'chave_idempotencia' => 'dc1-cat'])->assertStatus(201);
+        $this->enviar('POST', '/api/reclassificacoes/categoria/'.$categoria->json('reclassificacao.id').'/desfazer', ['chave_idempotencia' => 'dc1-cat-d'])->assertStatus(201);
+        $cat = collect($this->historicoDe($jovem->id))->firstWhere('tipo', 'categoria');
+        $this->assertSame([$this->dia(2), 'Bruno Costa'], [$cat['data'], $cat['desfeita']['por']]);
+        $this->assertSame($this->dia(0), $cat['desfeita']['em']);
+    }
+
+    /** DC2: a lista vai do mais novo ao mais antigo, pelo dia de entrada e, no empate, pelo maior id; o destino da transferência entra com a `data_entrada`. */
+    public function test_a_lista_de_animais_vai_do_mais_novo_ao_mais_antigo_pela_entrada(): void
+    {
+        $velho = $this->animal(['data_entrada' => $this->dia(30)]);
+        $novo = $this->animal(['data_entrada' => $this->dia(1)]);
+        $meio = $this->animal(['data_entrada' => $this->dia(10)]);
+        $empateA = $this->animal(['data_entrada' => $this->dia(5)]);
+        $empateB = $this->animal(['data_entrada' => $this->dia(5)]);
+
+        $ids = fn () => collect($this->auth()->getJson("/api/animais?fazenda_id={$this->fazenda}")->assertOk()->json('animais'))->pluck('id')->all();
+        $this->assertSame([$novo->id, $empateB->id, $empateA->id, $meio->id, $velho->id], $ids());
+
+        $destino = $this->outraFazendaDoTitular();
+        $this->enviar('POST', '/api/transferencias', ['fazenda_destino_id' => $destino, 'animal_ids' => [$velho->id], 'data' => $this->dia(0), 'chave_idempotencia' => 'dc2-tr'])->assertStatus(201);
+        $noDestino = (int) DB::table('transferencia_animal')->where('animal_origem_id', $velho->id)->value('animal_destino_id');
+        $this->assertSame($this->dia(0), substr((string) DB::table('animais')->where('id', $noDestino)->value('data_entrada'), 0, 10));
+        $lista = $this->auth()->getJson("/api/animais?fazenda_id={$destino}")->assertOk()->json('animais');
+        $this->assertSame($noDestino, $lista[0]['id']);
     }
 
     public function test_a_ficha_traz_a_troca_nos_dois_lados_e_a_transferencia_e_o_animal_da_troca_tem_a_origem_troca(): void
