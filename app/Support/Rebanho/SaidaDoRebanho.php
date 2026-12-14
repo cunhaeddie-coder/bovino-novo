@@ -62,7 +62,9 @@ final class SaidaDoRebanho
         }
 
         $protocolos = $etapas->pluck('protocolo_reprodutivo_id')->unique()->all();
-        if ($animalIds !== null) {
+        $desfeitos = DB::table('desfazeres')->where('tipo', 'protocolo_reprodutivo')->whereIn('registro_id', $protocolos)->pluck('registro_id')->map(fn ($p) => (int) $p)->all();
+        $protocolos = array_values(array_filter($protocolos, fn ($p) => ! in_array((int) $p, $desfeitos, true)));
+        if ($protocolos !== [] && $animalIds !== null) {
             $animalIds = array_values(array_unique(array_map('intval', $animalIds)));
             $protocolos = self::protocolosDos($animalIds, apenasAbertos: false, entre: $protocolos)->pluck('id')->map(fn ($p) => (int) $p)->all();
         }
@@ -128,7 +130,9 @@ final class SaidaDoRebanho
             return collect();
         }
 
-        $consulta = DB::table('protocolos_reprodutivos')->whereIn('fazenda_id', $fazendas)->orderBy('id');
+        // DE21: o protocolo desfeito não fecha nem reabre etapa na saída.
+        $consulta = DB::table('protocolos_reprodutivos')->whereIn('fazenda_id', $fazendas)->orderBy('id')
+            ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'protocolos_reprodutivos.id')->where('desfazeres.tipo', 'protocolo_reprodutivo'));
         if ($apenasAbertos) {
             $consulta->where('status', '!=', 'concluido');
         }

@@ -5,6 +5,7 @@ namespace Tests\Feature\VerticalAnimal;
 use App\Models\Animal;
 use App\Models\AnimalCadastroHistorico;
 use App\Models\ConfirmacaoPrenhez;
+use App\Models\Desfazer;
 use App\Models\Fazenda;
 use App\Models\Insumo;
 use App\Models\Lote;
@@ -12,9 +13,12 @@ use App\Models\MarcacaoCio;
 use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\AuthService;
+use App\Services\ConfirmacaoPrenhezService;
 use App\Services\EventoSaudeService;
+use App\Services\MarcacaoCioService;
 use App\Services\ProtocoloReprodutivoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
 /**
@@ -223,6 +227,35 @@ class FichaDoAnimalTest extends TestCase
             ->assertJsonPath('historico.0.antes.funcao_reprodutiva', 'rufiao')
             ->assertJsonPath('historico.0.depois.funcao_reprodutiva', 'touro')
             ->assertJsonPath('historico.0.por', 'Ana Ribeiro');
+    }
+
+    /** DE21 (DC1): o cio, o exame e o protocolo desfeitos ficam na ficha, riscados com `desfeita {em, por}`; o que não foi desfeito leva nulo. */
+    public function test_a_ficha_marca_desfeita_no_cio_no_montou_na_prenhez_e_nas_etapas_do_protocolo(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-09 15:00:00', 'UTC'));
+        $vaca = $this->animal(['sexo' => 'femea', 'categoria' => 'adulto']);
+        $outra = $this->animal(['sexo' => 'femea', 'categoria' => 'adulto']);
+        $rufiao = $this->animal(['sexo' => 'macho', 'categoria' => 'reprodutor']);
+        $cio = app(MarcacaoCioService::class)->registrar($this->usuarioId, $this->fazenda, $vaca->id, $rufiao->id, '2026-11-20 06:00:00', 'cio-desfeito-da-ficha');
+        $cioMantido = app(MarcacaoCioService::class)->registrar($this->usuarioId, $this->fazenda, $outra->id, $rufiao->id, '2026-11-21 06:00:00', 'cio-mantido-da-ficha');
+        $exame = app(ConfirmacaoPrenhezService::class)->registrar($this->usuarioId, $this->fazenda, $vaca->id, 'positivo', 'toque', '2026-12-02', 'exame-desfeito-da-ficha');
+        $protocolo = app(ProtocoloReprodutivoService::class)->iniciar($this->usuarioId, $this->fazenda, [$vaca->id], '2026-12-01', 'protocolo-desfeito-da-ficha');
+        foreach ([['marcacao_cio', $cio['marcacao']->id], ['confirmacao_prenhez', $exame['confirmacao']->id], ['protocolo_reprodutivo', $protocolo['protocolo']->id]] as $i => [$tipo, $id]) {
+            Desfazer::create(['fazenda_id' => $this->fazenda, 'tipo' => $tipo, 'registro_id' => $id, 'ocorrencia' => 1, 'usuario_id' => $this->usuarioId, 'chave_idempotencia' => "desfeito-da-ficha-{$i}"]);
+        }
+        $esperada = ['em' => '2026-12-09', 'por' => 'Ana Ribeiro'];
+
+        $daVaca = collect($this->ficha($vaca->id)->assertOk()->json('historico'))->keyBy('tipo');
+        $this->assertSame($esperada, $daVaca['cio']['desfeita']);
+        $this->assertSame($esperada, $daVaca['prenhez']['desfeita']);
+        $this->assertSame($esperada, $daVaca['protocolo']['desfeita']);
+
+        $doRufiao = collect($this->ficha($rufiao->id)->assertOk()->json('historico'))->where('tipo', 'montou')->keyBy('marcacao_id');
+        $this->assertSame($esperada, $doRufiao[$cio['marcacao']->id]['desfeita']);
+        $this->assertNull($doRufiao[$cioMantido['marcacao']->id]['desfeita']);
+
+        $daOutra = collect($this->ficha($outra->id)->assertOk()->json('historico'))->keyBy('tipo');
+        $this->assertNull($daOutra['cio']['desfeita']);
     }
 
     public function test_animal_vendido_tambem_abre(): void

@@ -13,6 +13,7 @@ use App\Models\Papel;
 use App\Models\Titular;
 use App\Models\Usuario;
 use App\Models\Venda;
+use App\Services\ConfirmacaoPrenhezService;
 use App\Services\Desfazer\DesfazerNascimentoService;
 use App\Services\MarcacaoCioService;
 use App\Services\MorteService;
@@ -285,6 +286,48 @@ class DesfazerCompraTest extends TestCase
         $this->recusadoSemEfeito($c['compra'], "Não dá para desfazer: a vaca nº {$vaca} teve cio marcado em 06/12/2026. Desfaça a marcação do cio antes.", [
             'tipo' => 'marcacao_cio', 'id' => $marcacao->id, 'animal_id' => $vaca, 'data' => '2026-12-06',
         ]);
+    }
+
+    /** DE21, achado de passagem: o rufião do cio recebe a frase do rufião, e não a da vaca. */
+    public function test_recusa_o_rufiao_de_um_cio_com_a_frase_do_rufiao(): void
+    {
+        $c = $this->comprarGarrotes('2026-12-03', 'compra-do-rufiao', [
+            ['quantidade' => 1, 'sexo' => 'macho', 'categoria' => 'adulto', 'raca' => 'Nelore', 'preco_por_cabeca' => '5230.00'],
+        ]);
+        $boi = $c['animais'][0];
+        Animal::where('id', $boi)->update(['funcao_reprodutiva' => 'rufiao']);
+        $vaca = Animal::create(['fazenda_id' => $this->fazenda, 'custo_aquisicao' => 4770, 'status' => 'ativo', 'sexo' => 'femea', 'categoria' => 'adulto'])->id;
+        $marcacao = app(MarcacaoCioService::class)->registrar($this->usuarioId, $this->fazenda, $vaca, $boi, '2026-12-06', 'cio-do-rufiao')['marcacao'];
+
+        $this->recusadoSemEfeito($c['compra'], "Não dá para desfazer: o boi nº {$boi} foi o rufião de um cio em 06/12/2026. Desfaça a marcação do cio antes.", [
+            'tipo' => 'marcacao_cio', 'id' => $marcacao->id, 'animal_id' => $boi, 'data' => '2026-12-06',
+        ]);
+    }
+
+    /** A jornada da QL1 = A: a compra recusada pelo cio, o cio desfeito, a compra desfeita. Com o exame no meio, são dois passos antes. */
+    public function test_jornada_a_compra_recusada_pelo_cio_o_cio_desfeito_a_compra_desfeita(): void
+    {
+        Carbon::setTestNow('2026-12-08 15:00:00');
+        $c = $this->comprarGarrotes('2026-12-03', 'compra-da-jornada', [
+            ['quantidade' => 1, 'sexo' => 'femea', 'categoria' => 'adulto', 'raca' => 'Nelore', 'preco_por_cabeca' => '4380.00'],
+            ['quantidade' => 1, 'sexo' => 'femea', 'categoria' => 'adulto', 'raca' => 'Nelore', 'preco_por_cabeca' => '4490.00'],
+        ]);
+        [$presa, $solta] = $c['animais'];
+        $touro = Animal::create(['fazenda_id' => $this->fazenda, 'custo_aquisicao' => 9300, 'status' => 'ativo', 'sexo' => 'macho', 'categoria' => 'reprodutor'])->id;
+        $cio = app(MarcacaoCioService::class)->registrar($this->usuarioId, $this->fazenda, $presa, $touro, '2026-12-05', 'cio-da-jornada')['marcacao'];
+        $exame = app(ConfirmacaoPrenhezService::class)->registrar($this->usuarioId, $this->fazenda, $presa, 'positivo', 'toque', '2026-12-07', 'exame-da-jornada')['confirmacao'];
+        $this->assertSame('cio', $exame->base_parto);
+
+        $this->desfazerCompra($c['compra'], 'jornada-1')->assertStatus(422);
+        $this->auth()->postJson("/api/marcacoes-cio/{$cio->id}/desfazer", ['fazenda_id' => $this->fazenda, 'chave_idempotencia' => 'jornada-2'])->assertStatus(422)
+            ->assertJsonPath('mensagem', "Não dá para desfazer: a vaca nº {$presa} teve a prenhez conferida em 07/12/2026. Desfaça o exame antes.");
+        $this->auth()->postJson("/api/confirmacoes-prenhez/{$exame->id}/desfazer", ['fazenda_id' => $this->fazenda, 'chave_idempotencia' => 'jornada-3'])->assertStatus(201);
+        $this->desfazerCompra($c['compra'], 'jornada-4')->assertStatus(422)
+            ->assertJsonPath('mensagem', "Não dá para desfazer: a vaca nº {$presa} teve cio marcado em 05/12/2026. Desfaça a marcação do cio antes.");
+        $this->auth()->postJson("/api/marcacoes-cio/{$cio->id}/desfazer", ['fazenda_id' => $this->fazenda, 'chave_idempotencia' => 'jornada-5'])->assertStatus(201);
+
+        $this->desfazerCompra($c['compra'], 'jornada-6')->assertStatus(201);
+        $this->assertSame(['desfeito', 'desfeito'], DB::table('animais')->whereIn('id', [$presa, $solta])->orderBy('id')->pluck('status')->all());
     }
 
     public function test_recusa_a_venda(): void
