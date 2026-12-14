@@ -101,6 +101,17 @@ class FichaDoAnimalTest extends TestCase
             ->assertJsonPath('historico', []);
     }
 
+    public function test_a_ficha_diz_se_o_custo_e_estimativa(): void
+    {
+        $estimado = $this->animal(['sexo' => 'macho', 'categoria' => 'jovem', 'tipo_origem' => 'nascido_na_fazenda', 'custo_aquisicao' => 1950, 'custo_e_estimativa' => true]);
+        $pendente = $this->animal(['sexo' => 'macho', 'categoria' => 'jovem', 'tipo_origem' => 'nascido_na_fazenda', 'custo_aquisicao' => 0]);
+        $comprado = $this->animal(['sexo' => 'macho', 'categoria' => 'jovem', 'tipo_origem' => 'comprado', 'custo_aquisicao' => 2730]);
+
+        $this->ficha($estimado->id)->assertOk()->assertJsonPath('animal.custo_aquisicao', '1950.00')->assertJsonPath('animal.custo_e_estimativa', true);
+        $this->ficha($pendente->id)->assertOk()->assertJsonPath('animal.custo_aquisicao', '0.00')->assertJsonPath('animal.custo_e_estimativa', false);
+        $this->ficha($comprado->id)->assertOk()->assertJsonPath('animal.custo_e_estimativa', false);
+    }
+
     public function test_historico_da_vaca_na_ordem_do_mais_novo_ao_mais_antigo(): void
     {
         $vaca = $this->animal(['sexo' => 'femea', 'categoria' => 'adulto', 'raca' => 'Nelore']);

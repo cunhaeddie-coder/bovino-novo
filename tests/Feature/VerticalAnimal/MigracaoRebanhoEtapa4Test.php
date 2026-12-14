@@ -8,6 +8,7 @@ use App\Services\AuthService;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use RuntimeException;
@@ -342,6 +343,27 @@ class MigracaoRebanhoEtapa4Test extends TestCase
         $this->assertSame(1, DB::table('transferencia_animal')->where('id', $linha)->count());
         $this->migracao('trocas')->up();
         $this->assertNull(DB::table('transferencia_animal')->where('id', $linha)->value('lote_id'));
+    }
+
+    public function test_o_down_para_com_a_transferencia_de_dia_informado_diferente_do_registro_e_desce_com_o_mesmo_dia(): void
+    {
+        $origem = $this->fazenda('Origem');
+        $destino = $this->fazenda('Destino', 'SP');
+        $transferencia = DB::table('transferencias_fazenda')->insertGetId([
+            'fazenda_origem_id' => $origem->id, 'fazenda_destino_id' => $destino->id, 'chave_idempotencia' => 't-dia',
+            'data_transferencia' => '2026-12-06 14:00:00', 'data' => '2026-12-02', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->recusaDescer('trocas', '1 transferência(s) com o dia informado diferente do dia do registro');
+        $this->assertSame('2026-12-02', Carbon::parse(DB::table('transferencias_fazenda')->where('id', $transferencia)->value('data'))->format('Y-m-d'));
+        $this->assertTrue(Schema::hasColumn('transferencias_fazenda', 'data'));
+
+        // Controle: com o dia igual ao do registro (14:00 UTC é 10:00 em MT, ainda dia 06), desce, e o up refaz o mesmo dia.
+        DB::table('transferencias_fazenda')->where('id', $transferencia)->update(['data' => '2026-12-06']);
+        $this->migracao('trocas')->down();
+        $this->assertFalse(Schema::hasColumn('transferencias_fazenda', 'data'));
+        $this->migracao('trocas')->up();
+        $this->assertSame('2026-12-06', Carbon::parse(DB::table('transferencias_fazenda')->where('id', $transferencia)->value('data'))->format('Y-m-d'));
     }
 
     public function test_o_down_para_com_troca_mesmo_desfeita_e_desce_sem_troca(): void

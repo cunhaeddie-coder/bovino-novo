@@ -111,6 +111,7 @@ class DetalheNegocioService
                     'custo' => isset($custosDaVersao[$id]) ? $this->dinheiro($custosDaVersao[$id]) : null,
                     'lote_id' => $animal->lote_id,
                     'custo_e_media_do_lote' => $mediasDaVersao[$id] ?? false,
+                    'custo_e_estimativa' => (bool) $animal->custo_e_estimativa,
                     'sexo' => $animal->sexo,
                     'categoria' => $animal->categoria,
                     'raca' => $animal->raca,
@@ -163,9 +164,50 @@ class DetalheNegocioService
             'anulada' => $anulacao ? $anuladas[$anulacao->venda_original_id] : null,
             'desfeita' => $this->desfeitasDasVendas($fazendaId, [$venda->id])[$venda->id] ?? null,
             'origem' => $this->canaisDasVendas($fazendaId, [$venda->id])[$venda->id],
+            ...($this->marcasDeCustoDasVendas($fazendaId, collect([$venda]))[$venda->id]),
             'animais' => $montar($venda->animal_ids ?? [], $custosDe($venda->id), $mediaDe($venda->id)),
             'correcoes' => $correcoes,
         ];
+    }
+
+    /**
+     * CV2 = A (14/12/2026): a marca do custo de cada venda, pelo cadastro do animal. `custo_estimados`: animais da venda com
+     * `custo_e_estimativa`; `custo_pendentes`: nascido na fazenda, categoria não nula e não bezerro, custo gravado na venda
+     * igual a 0 e sem estimativa (a regra do valor pendente, LC2.12, sem exigir o animal ativo). Duas consultas para todas
+     * as vendas, nunca uma por venda.
+     *
+     * @param  Collection<int,Venda>  $vendas
+     * @return array<int,array{custo_estimados:int,custo_pendentes:int}> venda_id => contagens
+     */
+    public function marcasDeCustoDasVendas(int $fazendaId, Collection $vendas): array
+    {
+        $ids = $vendas->flatMap(fn (Venda $v) => $v->animal_ids ?? [])->unique()->values()->all();
+        $animais = $ids === [] ? collect() : Animal::where('fazenda_id', $fazendaId)->whereIn('id', $ids)
+            ->get(['id', 'tipo_origem', 'categoria', 'custo_e_estimativa'])->keyBy('id');
+        $custos = $ids === [] ? collect() : DB::table('venda_animal')->whereIn('venda_id', $vendas->pluck('id')->all())
+            ->get(['venda_id', 'animal_id', 'custo'])->groupBy('venda_id');
+
+        $resultado = [];
+        foreach ($vendas as $v) {
+            $custosDaVenda = ($custos->get($v->id) ?? collect())->mapWithKeys(fn ($l) => [$l->animal_id => (float) $l->custo]);
+            $estimados = 0;
+            $pendentes = 0;
+            foreach ($v->animal_ids ?? [] as $id) {
+                $a = $animais->get($id);
+                if (! $a) {
+                    continue;
+                }
+                if ($a->custo_e_estimativa) {
+                    $estimados++;
+                } elseif ($a->tipo_origem === 'nascido_na_fazenda' && $a->categoria !== null && $a->categoria !== 'bezerro'
+                    && (float) ($custosDaVenda[$id] ?? 0) === 0.0) {
+                    $pendentes++;
+                }
+            }
+            $resultado[$v->id] = ['custo_estimados' => $estimados, 'custo_pendentes' => $pendentes];
+        }
+
+        return $resultado;
     }
 
     /**
