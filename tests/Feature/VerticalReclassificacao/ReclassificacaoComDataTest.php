@@ -266,6 +266,42 @@ class ReclassificacaoComDataTest extends TestCase
         $this->assertSame($antes['desfazeres'] + 1, $this->retrato()['desfazeres']);
     }
 
+    /** LC2.19: o desfazer só devolve a marca que a mudança tirou; a marca posta depois fica. */
+    public function test_desfazer_a_categoria_deixa_a_marca_de_rufiao_posta_depois(): void
+    {
+        $garrote = $this->garrote(['custo_aquisicao' => 1777])->id;
+        $futuroTouro = $this->garrote(['funcao_reprodutiva' => 'touro', 'custo_aquisicao' => 2345])->id;
+        $r = $this->mudarCategoria([$garrote, $futuroTouro], 'adulto', $this->dia(-8), 'cat-m');
+        Animal::where('id', $garrote)->update(['funcao_reprodutiva' => 'rufiao']);
+
+        $this->desfazer('reclassificacao_categoria', $r['reclassificacao']->id, 'desfaz-m');
+
+        $a = $this->animalDb($garrote);
+        $this->assertSame('jovem', $a->categoria);
+        $this->assertSame('rufiao', $a->funcao_reprodutiva, 'a marca posta depois fica');
+        $b = $this->animalDb($futuroTouro);
+        $this->assertSame('jovem', $b->categoria);
+        $this->assertSame('touro', $b->funcao_reprodutiva, 'a marca que a mudança tirou volta');
+    }
+
+    public function test_desfazer_a_categoria_recusa_quando_a_marca_de_agora_nao_vale_para_a_que_volta(): void
+    {
+        $id = $this->animal(['sexo' => 'macho', 'categoria' => 'adulto', 'custo_aquisicao' => 1611])->id;
+        $r = $this->mudarCategoria([$id], 'jovem', $this->dia(-5), 'cat-j');
+        Animal::where('id', $id)->update(['funcao_reprodutiva' => 'touro']);
+        $antes = $this->retrato();
+
+        $this->recusado(
+            fn () => $this->desfazer('reclassificacao_categoria', $r['reclassificacao']->id, 'desfaz-j'),
+            "Não dá para desfazer: o garrote nº {$id} ganhou a marca de futuro touro depois desta mudança, e ela não vale para adulto. Tire a marca antes.",
+        );
+
+        $this->assertSame($antes, $this->retrato());
+        $a = $this->animalDb($id);
+        $this->assertSame('jovem', $a->categoria);
+        $this->assertSame('touro', $a->funcao_reprodutiva);
+    }
+
     public function test_desfazer_a_finalidade_devolve_a_de_cada_animal(): void
     {
         $a = $this->garrote(['finalidade' => 'engorda'])->id;

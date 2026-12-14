@@ -14,6 +14,7 @@ use App\Services\Travas;
 use App\Support\HojeDaFazenda;
 use App\Support\Rebanho\FatoQueSegura;
 use App\Support\Rebanho\FraseDoFato;
+use App\Support\RotuloDoAnimal;
 use DomainException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
@@ -88,14 +89,33 @@ class DesfazerReclassificacaoService
                 if ($animais->contains(fn (Animal $a) => $a->status !== 'ativo')) {
                     throw new DomainException('Um ou mais animais desta mudança já não estão no rebanho: nenhum efeito foi aplicado.');
                 }
+                // LC2.19: só a marca que a mudança tirou volta (futuro touro que virou reprodutor e segue sem marca). A marca posta
+                // depois é outro fato e fica; se ela não vale para a categoria que volta, recusa antes de gravar.
+                $gravar = [];
                 foreach ($mudanca->antes as $item) {
                     $animal = $animais->get((int) $item['animal_id']);
-                    if ($tipo === 'reclassificacao_categoria') {
-                        // A categoria e a marca de futuro touro voltam juntas (LC2.19).
-                        $animal->update(['categoria' => $item['categoria'], 'funcao_reprodutiva' => $item['funcao_reprodutiva'] ?? null]);
-                    } else {
-                        $animal->update(['finalidade' => $item['finalidade']]);
+                    if ($tipo !== 'reclassificacao_categoria') {
+                        $gravar[] = [$animal, ['finalidade' => $item['finalidade']]];
+
+                        continue;
                     }
+                    $dados = ['categoria' => $item['categoria']];
+                    $tirada = ($item['funcao_reprodutiva'] ?? null) === Animal::FUNCAO_TOURO
+                        && $animal->categoria === 'reprodutor' && $animal->funcao_reprodutiva === null;
+                    $funcao = $tirada ? Animal::FUNCAO_TOURO : $animal->funcao_reprodutiva;
+                    if ($tirada) {
+                        $dados['funcao_reprodutiva'] = Animal::FUNCAO_TOURO;
+                    }
+                    $permitidas = $funcao === Animal::FUNCAO_RUFIAO ? ['jovem', 'adulto', 'reprodutor'] : ['jovem'];
+                    if ($funcao !== null && ! in_array($item['categoria'], $permitidas, true)) {
+                        $marca = $funcao === Animal::FUNCAO_RUFIAO ? 'rufião' : 'futuro touro';
+                        $volta = $item['categoria'] === null ? 'a categoria de antes' : RotuloDoAnimal::singularDaCategoria($item['categoria']);
+                        throw new DomainException('Não dá para desfazer: '.RotuloDoAnimal::de($animal->sexo, $animal->categoria, (int) $animal->id)." ganhou a marca de {$marca} depois desta mudança, e ela não vale para {$volta}. Tire a marca antes.");
+                    }
+                    $gravar[] = [$animal, $dados];
+                }
+                foreach ($gravar as [$animal, $dados]) {
+                    $animal->update($dados);
                 }
 
                 $desfazer = Desfazer::create([
