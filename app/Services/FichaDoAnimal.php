@@ -125,7 +125,7 @@ class FichaDoAnimal
         );
     }
 
-    /** O registro que não foi desfeito (LC23): o fato desfeito sai do histórico (a troca e a transferência; os outros ficam, com `desfeita`). */
+    /** O registro que não foi desfeito (LC23): usado só na cadeia "Veio da…", onde um desfeito não vira origem. */
     private function naoDesfeito(string $tabela, string $tipo): \Closure
     {
         return fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', "{$tabela}.id")->where('desfazeres.tipo', $tipo);
@@ -201,8 +201,11 @@ class FichaDoAnimal
     /** E4-A2.10: a troca em que o animal saiu (`saiu`) ou entrou (`entrou`), com a contraparte. */
     private function trocas(Animal $animal): array
     {
-        return Troca::with('usuario:id,nome')->where('fazenda_id', $animal->fazenda_id)->whereNotExists($this->naoDesfeito('trocas_animais', 'troca'))->get()
-            ->flatMap(function (Troca $t) use ($animal) {
+        $trocas = Troca::with('usuario:id,nome')->where('fazenda_id', $animal->fazenda_id)->get();
+        $desfeitas = $this->desfeitas($animal->fazenda_id, 'troca', $trocas->pluck('id'));
+
+        return $trocas
+            ->flatMap(function (Troca $t) use ($animal, $desfeitas) {
                 $saiu = collect($t->saem ?? [])->contains(fn ($s) => (int) ($s['animal_id'] ?? 0) === $animal->id);
                 $entrou = collect($t->entram ?? [])->contains(fn ($e) => (int) ($e['animal_id'] ?? 0) === $animal->id);
                 $dia = substr((string) $t->getRawOriginal('dia'), 0, 10);
@@ -210,6 +213,7 @@ class FichaDoAnimal
                 return collect([$saiu ? 'saiu' : null, $entrou ? 'entrou' : null])->filter()->map(fn (string $sentido) => [
                     'data' => $dia, '_id' => $t->id, 'tipo' => 'troca', 'troca_id' => $t->id, 'sentido' => $sentido,
                     'contraparte' => $t->contraparte, 'por' => $t->usuario?->nome,
+                    'desfeita' => $desfeitas[$t->id] ?? null,
                 ]);
             })->values()->all();
     }
@@ -219,13 +223,18 @@ class FichaDoAnimal
     {
         $linhas = DB::table('transferencia_animal')->join('transferencias_fazenda', 'transferencias_fazenda.id', '=', 'transferencia_animal.transferencia_id')
             ->where(fn ($q) => $q->where('transferencia_animal.animal_origem_id', $animal->id)->orWhere('transferencia_animal.animal_destino_id', $animal->id))
-            ->whereNotExists($this->naoDesfeito('transferencias_fazenda', 'transferencia'))
             ->get([
                 'transferencias_fazenda.id', 'transferencias_fazenda.data', 'transferencias_fazenda.chave_idempotencia',
                 'transferencias_fazenda.fazenda_origem_id', 'transferencias_fazenda.fazenda_destino_id', 'transferencia_animal.animal_origem_id',
             ]);
 
-        return $linhas->map(function ($l) use ($animal) {
+        // O desfazer mora na fazenda de origem da transferência: é ela que o leitor do outro lado também consulta.
+        $desfeitas = [];
+        foreach ($linhas->groupBy('fazenda_origem_id') as $origemId => $grupo) {
+            $desfeitas += $this->desfeitas((int) $origemId, 'transferencia', $grupo->pluck('id'));
+        }
+
+        return $linhas->map(function ($l) use ($animal, $desfeitas) {
             $saiu = (int) $l->animal_origem_id === $animal->id;
             $outra = (int) ($saiu ? $l->fazenda_destino_id : $l->fazenda_origem_id);
 
@@ -233,6 +242,7 @@ class FichaDoAnimal
                 'data' => substr((string) $l->data, 0, 10), '_id' => (int) $l->id, 'tipo' => 'transferencia', 'transferencia_id' => (int) $l->id,
                 'sentido' => $saiu ? 'saiu' : 'chegou', 'outra_fazenda' => (string) DB::table('fazendas')->where('id', $outra)->value('nome'),
                 'por' => $this->quemFez((int) $l->fazenda_origem_id, $l->chave_idempotencia),
+                'desfeita' => $desfeitas[(int) $l->id] ?? null,
             ];
         })->values()->all();
     }
