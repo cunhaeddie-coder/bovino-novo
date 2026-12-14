@@ -456,7 +456,7 @@ class EquipeTest extends TestCase
 
         $efeitos = Efeitos::de(fn () => $this->como($this->ana)->acao("/equipe/{$this->papelDeBeto->id}/tornar-dono"));
         $efeitos->nadaNovo('tornar dono quem é gerente de outra fazenda');
-        $efeitos->retorno->assertStatus(422)->assertJsonPath('mensagem', 'Não dá para tornar esta pessoa '.$this->produtor().' por aqui.');
+        $efeitos->retorno->assertStatus(422)->assertJsonPath('mensagem', 'Não dá para tornar esta pessoa '.$this->produtor().' por aqui. Para ser '.$this->produtor().', ela precisa de uma conta com outro e-mail.');
         $this->assertStringNotContainsString('Segredo', $efeitos->retorno->getContent());
         $this->assertNotNull($this->papelDeBeto->fresh()->ativo);
 
@@ -484,7 +484,7 @@ class EquipeTest extends TestCase
         });
 
         $this->como($this->ana)->acao("/equipe/{$this->papelDeBeto->id}/tornar-dono")
-            ->assertStatus(422)->assertJsonPath('mensagem', 'Não dá para tornar esta pessoa '.$this->produtor().' por aqui.');
+            ->assertStatus(422)->assertJsonPath('mensagem', 'Não dá para tornar esta pessoa '.$this->produtor().' por aqui. Para ser '.$this->produtor().', ela precisa de uma conta com outro e-mail.');
         $this->assertSame('gerente', Papel::ativos()->where('fazenda_id', $this->fazenda->id)->where('usuario_id', $this->beto->id)->sole()->papel);
     }
 }

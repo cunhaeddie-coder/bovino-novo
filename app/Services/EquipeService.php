@@ -136,9 +136,11 @@ class EquipeService
             }
 
             // AL8: quem é gerente de outra fazenda não vira dono desta. A frase não diz de qual fazenda (INV-029): o dono que promove
-            // não pode saber onde a pessoa trabalha.
+            // não pode saber onde a pessoa trabalha. A segunda frase diz o caminho (GB7, escolha do produtor em 14/12/2026).
             if ($this->fazendas->fazendaOndeEGerente($antigo->usuario_id, $fazendaId) !== null) {
-                throw new DomainException('Não dá para tornar esta pessoa '.Genero::mencaoGeral('dono').' por aqui.');
+                $produtor = Genero::mencaoGeral('dono');
+
+                throw new DomainException("Não dá para tornar esta pessoa {$produtor} por aqui. Para ser {$produtor}, ela precisa de uma conta com outro e-mail.");
             }
 
             $antigo->update(['ativo' => null, 'encerrado_em' => now(), 'encerrado_por_id' => $usuarioId, 'motivo_encerramento' => 'papel_alterado']);
