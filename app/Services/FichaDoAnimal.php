@@ -94,6 +94,7 @@ class FichaDoAnimal
                 'status' => $animal->status,
                 'tipo_origem' => $animal->tipo_origem,
                 'custo_aquisicao' => $animal->custo_aquisicao,
+                'custo_e_estimativa' => (bool) $animal->custo_e_estimativa,
                 'lote' => $animal->lote ? ['id' => $animal->lote->id, 'nome' => $animal->lote->nome] : null,
                 'piquete' => $animal->piquete ? ['id' => $animal->piquete->id, 'nome' => $animal->piquete->nome] : null,
                 'mae' => $animal->mae ? ResumoDoAnimal::de($animal->mae) : null,

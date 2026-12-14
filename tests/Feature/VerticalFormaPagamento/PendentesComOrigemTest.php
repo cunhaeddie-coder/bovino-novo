@@ -33,6 +33,22 @@ class PendentesComOrigemTest extends TestCase
         return collect($valores)->map(fn ($v, $k) => ['nome' => "p{$k}", 'valor' => $v, 'vencimento' => '2026-12-20', 'pago' => false])->all();
     }
 
+    public function test_parcelas_do_mesmo_vencimento_voltam_sempre_na_ordem_dos_ids(): void
+    {
+        [$fazenda, , $token] = $this->fazendaComDono('ana@x.com');
+        $ordem = OrdemFrete::create(['fazenda_id' => $fazenda, 'status' => 'aguardando_lance', 'chave_idempotencia' => 'ordem-dos-ids']);
+        $obrigacao = ObrigacaoFinanceira::create(['fazenda_id' => $fazenda, 'ordem_frete_id' => $ordem->id, 'direcao' => 'a_pagar', 'valor' => 1100.00]);
+        $ids = [];
+        foreach ([410.00, 290.00, 400.00] as $i => $valor) {
+            $ids[] = FormaPagamento::create(['obrigacao_financeira_id' => $obrigacao->id, 'nome' => 'Parcela '.($i + 1), 'unidade' => 'dinheiro', 'valor' => $valor, 'data' => '2026-11-06', 'vencimento' => '2026-12-20'])->id;
+        }
+
+        for ($leitura = 0; $leitura < 3; $leitura++) {
+            $r = $this->como($token)->getJson("/api/formas-pagamento?fazenda_id={$fazenda}")->assertOk();
+            $this->assertSame($ids, collect($r->json('formas_pagamento'))->pluck('id')->all());
+        }
+    }
+
     public function test_cada_conta_pendente_traz_de_onde_veio_e_a_de_outra_fazenda_nao_aparece(): void
     {
         [$fazenda, $usuario, $token] = $this->fazendaComDono('ana@x.com');

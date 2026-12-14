@@ -184,6 +184,19 @@ class RecusasDoMovimentoTest extends TestCase
         $this->assertSame(1, $this->totalDeMovimentos());
     }
 
+    public function test_previa_com_data_antes_da_chegada_recusa_como_o_mover(): void
+    {
+        [$lote, $ids] = $this->loteCom(2, 'Garrotes');
+        $acude = $this->piquete('Açude', 30);
+        DB::table('animais')->where('id', $ids[0])->update(['data_entrada' => '2026-12-04']);
+
+        $frase = "O boi nº {$ids[0]} chegou à fazenda em 04/12/2026. A data não pode ser antes disso.";
+        $this->assertRecusa($this->previa($this->selecaoAnimais([$ids[0]]), [['piquete_id' => $acude]], '2026-12-01'), $frase);
+        $this->assertRecusa($this->mover($this->selecaoAnimais([$ids[0]]), [['piquete_id' => $acude]], '2026-12-01'), $frase);
+        $this->previa($this->selecaoAnimais([$ids[0]]), [['piquete_id' => $acude]], '2026-12-04')->assertOk();
+        $this->assertNull($this->piqueteDe($ids[0]));
+    }
+
     public function test_data_igual_a_do_ultimo_movimento_vale(): void
     {
         [$lote, $ids] = $this->loteCom(2, 'Garrotes');
