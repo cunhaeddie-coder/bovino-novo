@@ -143,14 +143,11 @@ class LoteService
             ->when(! $incluirDesfeitos, fn ($q) => $q->whereNull('desfeito_em'))
             ->orderBy('id')->get();
 
-        $somas = DB::table('animais')->whereIn('lote_id', $lotes->pluck('id'))->where('status', 'ativo')
-            ->groupBy('lote_id')
-            ->selectRaw('lote_id, COUNT(*) as qtd, SUM(custo_aquisicao) as total')
-            ->get()->keyBy('lote_id');
+        $somas = $this->somasDosLotes($lotes->pluck('id')->all());
 
         $piquetes = $this->piquetesDosLotes($lotes->pluck('id')->all());
 
-        return $lotes->map(fn (Lote $lote) => $this->resumo($lote, (int) ($somas[$lote->id]->qtd ?? 0), (float) ($somas[$lote->id]->total ?? 0), $piquetes[$lote->id] ?? ['piquetes' => [], 'sem_piquete' => 0]))->all();
+        return $lotes->map(fn (Lote $lote) => $this->resumo($lote, $somas[$lote->id] ?? [], $piquetes[$lote->id] ?? ['piquetes' => [], 'sem_piquete' => 0]))->all();
     }
 
     /** @return array<string, mixed> */
@@ -191,9 +188,7 @@ class LoteService
     /** Resposta das ações: o lote com quantidade, soma e média. @return array<string, mixed> */
     public function resumoDe(Lote $lote): array
     {
-        $ativos = DB::table('animais')->where('lote_id', $lote->id)->where('status', 'ativo');
-
-        return $this->resumo($lote, (clone $ativos)->count(), (float) (clone $ativos)->sum('custo_aquisicao'), $this->piquetesDosLotes([$lote->id])[$lote->id] ?? ['piquetes' => [], 'sem_piquete' => 0]);
+        return $this->resumo($lote, $this->somasDosLotes([$lote->id])[$lote->id] ?? [], $this->piquetesDosLotes([$lote->id])[$lote->id] ?? ['piquetes' => [], 'sem_piquete' => 0]);
     }
 
     // ---- por dentro ----------------------------------------------------------
@@ -360,10 +355,31 @@ class LoteService
         }
     }
 
-    /** @return array<string, mixed> */
-    private function resumo(Lote $lote, int $qtd, float $total, array $pastagem): array
+    /**
+     * A quantidade, a soma e quantos têm o custo estimado (valor de desmama, INV-021) ou pendente (INV-018) entre os ativos de cada lote.
+     *
+     * @param  int[]  $loteIds
+     * @return array<int, array{qtd: int, total: float, estimados: int, pendentes: int}>
+     */
+    private function somasDosLotes(array $loteIds): array
     {
-        $total = round($total, 2);
+        $pendente = "tipo_origem = 'nascido_na_fazenda' AND categoria IS NOT NULL AND categoria <> 'bezerro' AND custo_aquisicao = 0 AND custo_e_estimativa = 0";
+
+        return DB::table('animais')->whereIn('lote_id', $loteIds)->where('status', 'ativo')
+            ->groupBy('lote_id')
+            ->selectRaw("lote_id, COUNT(*) as qtd, SUM(custo_aquisicao) as total, SUM(CASE WHEN custo_e_estimativa = 1 THEN 1 ELSE 0 END) as estimados, SUM(CASE WHEN {$pendente} THEN 1 ELSE 0 END) as pendentes")
+            ->get()->mapWithKeys(fn ($l) => [(int) $l->lote_id => ['qtd' => (int) $l->qtd, 'total' => (float) $l->total, 'estimados' => (int) $l->estimados, 'pendentes' => (int) $l->pendentes]])->all();
+    }
+
+    /** @return array<string, mixed> */
+    private function resumo(Lote $lote, array $soma, array $pastagem): array
+    {
+        $qtd = (int) ($soma['qtd'] ?? 0);
+        $total = round((float) ($soma['total'] ?? 0), 2);
+        $estimados = (int) ($soma['estimados'] ?? 0);
+        $pendentes = (int) ($soma['pendentes'] ?? 0);
+        // INV-018: o valor pendente (custo 0) não conta na média; a média é dos animais que têm custo.
+        $comCusto = $qtd - $pendentes;
 
         return [
             'id' => $lote->id,
@@ -371,7 +387,9 @@ class LoteService
             'desfeito_em' => $this->iso($lote->desfeito_em),
             'qtd_animais' => $qtd,
             'custo_total' => $this->dinheiro($total),
-            'custo_medio' => $qtd > 0 ? $this->dinheiro(round($total / $qtd, 2)) : null,
+            'custo_medio' => $comCusto > 0 ? $this->dinheiro(round($total / $comCusto, 2)) : null,
+            'custo_estimados' => $estimados,
+            'custo_pendentes' => $pendentes,
             'piquetes' => $pastagem['piquetes'],
             'sem_piquete' => $pastagem['sem_piquete'],
         ];

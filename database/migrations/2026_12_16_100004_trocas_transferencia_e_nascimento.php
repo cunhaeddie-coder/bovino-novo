@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Schema;
 //  - `transferencia_animal.lote_id` (FK nula para `lotes`): o lote de antes, na origem (LC2.23).
 // O down() PARA, sem apagar nada (LC2.35), se houver animal `trocado` (status que só existe com a
 // tabela), troca (mesmo desfeita), nascimento com `mortos` maior que 0, com `mae_id` ou com `modo`, ou transferência com
-// `transferencia_animal.lote_id`. A chave estrangeira cai antes da coluna (MySQL 1553).
+// `transferencia_animal.lote_id` ou com `data` (o dia informado) diferente do dia do instante. A chave estrangeira cai antes da coluna (MySQL 1553).
 return new class extends Migration
 {
     public function up(): void
@@ -84,6 +84,18 @@ return new class extends Migration
         $comLote = DB::table('transferencia_animal')->whereNotNull('lote_id')->count();
         if ($comLote > 0) {
             throw new RuntimeException("Não dá para descer: {$comLote} animal(is) transferido(s) com o lote de antes guardado, e descer apagaria o lote. Nada foi apagado.");
+        }
+
+        // `data` guarda o dia informado pelo usuário: se for diferente do dia do instante (no horário da origem, como no up),
+        // descer apagaria esse dia (LC2.35).
+        $comDiaProprio = DB::table('transferencias_fazenda')
+            ->join('fazendas', 'fazendas.id', '=', 'transferencias_fazenda.fazenda_origem_id')
+            ->whereNotNull('transferencias_fazenda.data')
+            ->get(['transferencias_fazenda.data', 'transferencias_fazenda.data_transferencia', 'fazendas.fuso'])
+            ->filter(fn ($l) => Carbon::parse($l->data)->format('Y-m-d') !== Carbon::parse($l->data_transferencia, 'UTC')->setTimezone($l->fuso ?: 'America/Sao_Paulo')->format('Y-m-d'))
+            ->count();
+        if ($comDiaProprio > 0) {
+            throw new RuntimeException("Não dá para descer: {$comDiaProprio} transferência(s) com o dia informado diferente do dia do registro, e descer apagaria o dia. Nada foi apagado.");
         }
 
         Schema::table('transferencia_animal', function (Blueprint $table) {

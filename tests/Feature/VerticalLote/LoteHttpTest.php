@@ -46,6 +46,29 @@ class LoteHttpTest extends TestCase
         return $this->como($this->token)->postJson("/api/lotes/{$lote}/{$acao}", array_merge(['fazenda_id' => $this->fazenda, 'chave_idempotencia' => $chave], $corpo));
     }
 
+    public function test_o_lote_diz_quantos_tem_custo_estimado_ou_pendente_e_a_media_nao_conta_o_pendente(): void
+    {
+        $nascido = ['sexo' => 'macho', 'categoria' => 'jovem', 'tipo_origem' => 'nascido_na_fazenda'];
+        $estimado = $this->animalSemLote($this->fazenda, 1730.00, $nascido + ['custo_e_estimativa' => true])->id;
+        $pendente = $this->animalSemLote($this->fazenda, 0.00, $nascido)->id;
+        $pendente2 = $this->animalSemLote($this->fazenda, 0.00, $nascido)->id;
+
+        $r = $this->criar([$this->animais[0], $estimado, $pendente, $pendente2], 'Misto', 'misto-1')->assertCreated();
+        $r->assertJsonPath('lote.qtd_animais', 4)->assertJsonPath('lote.custo_total', '3580.00')
+            ->assertJsonPath('lote.custo_estimados', 1)->assertJsonPath('lote.custo_pendentes', 2)
+            ->assertJsonPath('lote.custo_medio', '1790.00');
+        $id = $r->json('lote.id');
+
+        $lido = collect($this->como($this->token)->getJson("/api/lotes?fazenda_id={$this->fazenda}")->assertOk()->json('lotes'))->keyBy('id')[$id];
+        $this->assertSame([1, 2, '1790.00'], [$lido['custo_estimados'], $lido['custo_pendentes'], $lido['custo_medio']]);
+        $this->como($this->token)->getJson("/api/lotes/{$id}?fazenda_id={$this->fazenda}")->assertOk()
+            ->assertJsonPath('lote.custo_estimados', 1)->assertJsonPath('lote.custo_pendentes', 2);
+
+        $solto = $this->animalSemLote($this->fazenda, 0.00, $nascido)->id;
+        $this->criar([$solto], 'So pendente', 'misto-2')->assertCreated()
+            ->assertJsonPath('lote.custo_total', '0.00')->assertJsonPath('lote.custo_pendentes', 1)->assertJsonPath('lote.custo_medio', null);
+    }
+
     public function test_criar_lote_responde_201_com_quantidade_soma_e_media(): void
     {
         $r = $this->criar([$this->animais[0], $this->animais[1]])->assertCreated();
