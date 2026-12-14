@@ -22,7 +22,7 @@ As regras da agência continuam valendo: `_Agencia/claude-code/CLAUDE.md`, ligad
 | Onde paramos | `laragon/www/bovino/HANDOFF.md`. O `PLAN.md` da API e o do site (fora do git) guardam as tarefas da etapa. O topo do mapa guarda as fases. |
 | Organização do processo | `laragon/www/bovino/ROTEIRO-ORGANIZACAO.md` |
 | Mapa vivo | https://admin.cunhaengenhariadigital.com.br/documentacao/bovino-novo/mapa. Envio: `bash _Agencia/ferramentas/enviar-documentacao.sh bovino-novo mapa "o que mudou"`. Conferência: `--trazer --para=<pasta nova>` e o sha256 igual ao do disco. Antes de cada envio, na pasta do mapa: `python -B ferramentas-mapa/estado_do_mapa.py --gravar mapa-bovino-novo.html` e `python -B ferramentas-mapa/conferir_mapa.py mapa-bovino-novo.html`, que tem de sair com 0. |
-| Homologação (`homolog.bovino.agr.br`, KVM4) | API em `/var/www/bovino-lab/api/current`, site em `/var/www/bovino-lab/web/current`; o PHP roda como `sudo -n -u deploy-bovino-lab php`. Deploy, só com o "pode": `sudo -u deploy-bovino-lab -H bash /var/www/bovino-lab/{api,web}/current/deploy/atualizar.sh`. A API copia o banco, cifrado, antes de migrar. Leituras prontas em `bovino/auditoria-modulos/laboratorio/ferramentas-reteste/`. Não há usuário real, só fazendas de teste. |
+| Homologação (`homolog.bovino.agr.br`, KVM4) | API em `/var/www/bovino-lab/api/current`, site em `/var/www/bovino-lab/web/current`; o PHP roda como `sudo -n -u deploy-bovino-lab php`. Deploy, com a autorização permanente da R1 (as condições estão lá): `sudo -u deploy-bovino-lab -H bash /var/www/bovino-lab/{api,web}/current/deploy/atualizar.sh`. A API copia o banco, cifrado, antes de migrar. Leituras prontas em `bovino/auditoria-modulos/laboratorio/ferramentas-reteste/`. Não há usuário real, só fazendas de teste. |
 
 ## Regras do processo (aprovadas pelo produtor em 07/12/2026)
 
@@ -51,6 +51,8 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
   A descrição do PR diz se migração vai junto. O deploy da API copia o banco, cifrado, antes de migrar. No mesmo turno do deploy, o roteiro ganha os passos do que entrou, o mapa é enviado, e o produtor recebe uma mensagem curta: o que entrou e onde testar.
 
   Deploy que falha, conferência que não bate ou qualquer dúvida sobre as condições: parar e avisar o produtor, sem tentar de novo por outro caminho.
+
+  A autorização não cobre o PR que mexe no próprio revisor (`.github/workflows/revisao.yml`, `.github/revisao/`) nem nas configurações do Claude Code (`.claude/`): esse continua pedindo o "pode" do produtor, como no item de cima. Um item que traga uma mudança assim espera o "pode" inteiro.
 - **Pede o "pode" à parte:**
   - mudar uma regra aprovada (invariante), um desenho aprovado ou um texto de tela aprovado;
   - qualquer comando que apague dado.
