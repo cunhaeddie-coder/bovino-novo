@@ -17,6 +17,7 @@ use App\Models\ReclassificacaoFinalidade;
 use App\Models\Troca;
 use App\Models\Usuario;
 use App\Support\HojeDaFazenda;
+use App\Support\Rebanho\Desfeitos;
 use App\Support\ResumoDoAnimal;
 use App\Support\RotuloDoAnimal;
 use DomainException;
@@ -143,10 +144,8 @@ class FichaDoAnimal
         if ($ids === []) {
             return [];
         }
-        $hoje = HojeDaFazenda::de($fazendaId);
 
-        return Desfazer::with('usuario:id,nome')->where('fazenda_id', $fazendaId)->where('tipo', $tipo)->whereIn('registro_id', $ids)->get()
-            ->mapWithKeys(fn (Desfazer $d) => [(int) $d->registro_id => ['em' => $hoje->diaDe($d->created_at), 'por' => $d->usuario?->nome]])->all();
+        return Desfeitos::de($fazendaId, $tipo, $ids);
     }
 
     /** O nome de quem registrou o fato, pelo evento dele (`<chave>:evento`) na fazenda dada. */
@@ -247,45 +246,62 @@ class FichaDoAnimal
             ->first(['transferencia_animal.animal_origem_id', 'transferencias_fazenda.data', 'transferencias_fazenda.id as transferencia_id']);
     }
 
+    /** DE21 (DC1): o cio, o exame e o protocolo desfeitos ficam, riscados com `desfeita`. */
     private function cios(Animal $animal): array
     {
-        return MarcacaoCio::with('rufiao.piquete:id,nome')->where('fazenda_id', $animal->fazenda_id)->where('vaca_id', $animal->id)->get()
+        $marcacoes = MarcacaoCio::with('rufiao.piquete:id,nome')->where('fazenda_id', $animal->fazenda_id)->where('vaca_id', $animal->id)->get();
+        $desfeitas = $this->desfeitas($animal->fazenda_id, 'marcacao_cio', $marcacoes->pluck('id'));
+
+        return $marcacoes
             ->map(fn (MarcacaoCio $m) => [
                 'data' => $m->data_marcacao->format('Y-m-d'), '_id' => $m->id, 'tipo' => 'cio',
                 'marcacao_id' => $m->id, 'quem_montou' => $m->rufiao ? ResumoDoAnimal::de($m->rufiao) : null,
+                'desfeita' => $desfeitas[$m->id] ?? null,
             ])->all();
     }
 
     private function montou(Animal $animal): array
     {
-        return MarcacaoCio::with('vaca.piquete:id,nome')->where('fazenda_id', $animal->fazenda_id)->where('rufiao_id', $animal->id)->get()
+        $marcacoes = MarcacaoCio::with('vaca.piquete:id,nome')->where('fazenda_id', $animal->fazenda_id)->where('rufiao_id', $animal->id)->get();
+        $desfeitas = $this->desfeitas($animal->fazenda_id, 'marcacao_cio', $marcacoes->pluck('id'));
+
+        return $marcacoes
             ->map(fn (MarcacaoCio $m) => [
                 'data' => $m->data_marcacao->format('Y-m-d'), '_id' => $m->id, 'tipo' => 'montou',
                 'marcacao_id' => $m->id, 'vaca' => $m->vaca ? ResumoDoAnimal::de($m->vaca) : null,
+                'desfeita' => $desfeitas[$m->id] ?? null,
             ])->all();
     }
 
     private function prenhezes(Animal $animal): array
     {
-        return ConfirmacaoPrenhez::where('fazenda_id', $animal->fazenda_id)->where('vaca_id', $animal->id)->get()
+        $exames = ConfirmacaoPrenhez::where('fazenda_id', $animal->fazenda_id)->where('vaca_id', $animal->id)->get();
+        $desfeitas = $this->desfeitas($animal->fazenda_id, 'confirmacao_prenhez', $exames->pluck('id'));
+
+        return $exames
             ->map(fn (ConfirmacaoPrenhez $c) => [
                 'data' => $c->data_confirmacao->format('Y-m-d'), '_id' => $c->id, 'tipo' => 'prenhez',
                 'confirmacao_id' => $c->id, 'resultado' => $c->resultado, 'tipo_exame' => $c->tipo_exame,
                 'data_parto_estimada' => $c->data_parto_estimada?->format('Y-m-d'),
                 'base_parto' => $c->base_parto,
                 'data_base_parto' => $c->data_base_parto?->format('Y-m-d'),
+                'desfeita' => $desfeitas[$c->id] ?? null,
             ])->all();
     }
 
     /** Cada etapa cumprida de um protocolo que inclui o animal. */
     private function protocolos(Animal $animal): array
     {
-        return EtapaProtocolo::with('protocoloReprodutivo')
+        $etapas = EtapaProtocolo::with('protocoloReprodutivo')
             ->where('fazenda_id', $animal->fazenda_id)->whereNotNull('data_realizada')->get()
-            ->filter(fn (EtapaProtocolo $e) => in_array($animal->id, $e->protocoloReprodutivo->animal_ids ?? [], true))
+            ->filter(fn (EtapaProtocolo $e) => in_array($animal->id, $e->protocoloReprodutivo->animal_ids ?? [], true));
+        $desfeitas = $this->desfeitas($animal->fazenda_id, 'protocolo_reprodutivo', $etapas->pluck('protocolo_reprodutivo_id')->unique());
+
+        return $etapas
             ->map(fn (EtapaProtocolo $e) => [
                 'data' => $e->data_realizada->format('Y-m-d'), '_id' => $e->id, 'tipo' => 'protocolo',
                 'protocolo_id' => $e->protocolo_reprodutivo_id, 'etapa' => $e->tipo,
+                'desfeita' => $desfeitas[$e->protocolo_reprodutivo_id] ?? null,
             ])->values()->all();
     }
 

@@ -2,10 +2,13 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Api\Concerns\RecusaCampoDesconhecido;
 use App\Http\Controllers\Controller;
 use App\Models\ProtocoloReprodutivo;
 use App\Services\Acesso;
+use App\Services\Desfazer\DesfazerProtocoloReprodutivoService;
 use App\Services\ProtocoloReprodutivoService;
+use App\Support\Rebanho\Desfeitos;
 use App\Support\Rebanho\SaidaDoRebanho;
 use Illuminate\Http\Request;
 
@@ -16,6 +19,8 @@ use Illuminate\Http\Request;
  */
 class ProtocoloReprodutivoController extends Controller
 {
+    use RecusaCampoDesconhecido;
+
     public function __construct(private readonly ProtocoloReprodutivoService $protocolos) {}
 
     public function index(Request $request)
@@ -30,7 +35,9 @@ class ProtocoloReprodutivoController extends Controller
             ->get();
 
         // LC26: a frase da etapa fechada pela saída, escrita pela API ("não feita: a vaca nº 17 saiu do rebanho em 05/12/2026").
+        $desfeitos = Desfeitos::de((int) $dados['fazenda_id'], 'protocolo_reprodutivo', $protocolos->pluck('id'));
         foreach ($protocolos as $protocolo) {
+            $protocolo->setAttribute('desfeita', $desfeitos[$protocolo->id] ?? null);
             foreach ($protocolo->etapas as $etapa) {
                 $etapa->setAttribute('nao_feita', SaidaDoRebanho::fraseDaEtapa($etapa, $protocolo->animal_ids ?? []));
             }
@@ -82,5 +89,23 @@ class ProtocoloReprodutivoController extends Controller
             'reenvio_detectado' => $resultado['reenvio_detectado'],
             'protocolo' => $resultado['protocolo']->load('etapas'),
         ]);
+    }
+
+    public function desfazer(Request $request, int $protocolo, DesfazerProtocoloReprodutivoService $desfazedor)
+    {
+        $this->recusarCampoDesconhecido($request, ['fazenda_id', 'chave_idempotencia', 'motivo']);
+        $dados = $request->validate([
+            'fazenda_id' => ['required', 'integer'],
+            'chave_idempotencia' => ['required', 'string'],
+            'motivo' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $resultado = $desfazedor->desfazer($request->user()->id, (int) $dados['fazenda_id'], $protocolo, $dados['chave_idempotencia'], $dados['motivo'] ?? null);
+
+        return response()->json([
+            'reenvio_detectado' => $resultado['reenvio_detectado'],
+            'desfazer' => $resultado['desfazer'],
+            'protocolo' => $resultado['protocolo'],
+        ], $resultado['reenvio_detectado'] ? 200 : 201);
     }
 }

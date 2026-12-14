@@ -3,6 +3,7 @@
 namespace Tests\Feature\VerticalAnimal;
 
 use App\Models\Animal;
+use App\Models\Desfazer;
 use App\Services\ConfirmacaoPrenhezService;
 use App\Services\EventoSaudeService;
 use App\Services\MarcacaoCioService;
@@ -232,6 +233,47 @@ class CorrigirCadastroTest extends TestCase
 
         $resposta->assertStatus(422);
         $resposta->assertJsonPath('mensagem', "O sexo não se corrige: a vaca nº {$noFim} teve cio marcado na Fazenda Boa Vista em {$this->br($this->dia(6))}.");
+    }
+
+    private function desfeito(string $tipo, int $id): void
+    {
+        Desfazer::create(['fazenda_id' => $this->fazenda, 'tipo' => $tipo, 'registro_id' => $id, 'ocorrencia' => 1, 'usuario_id' => $this->usuarioId, 'chave_idempotencia' => "desfeito-{$tipo}-{$id}"]);
+    }
+
+    /** DE21: o cio, o exame e o protocolo desfeitos não seguram o sexo (a vaca e o rufião). O controle de cada um, sem o desfazer, recusa. */
+    public function test_o_cio_o_exame_e_o_protocolo_desfeitos_nao_seguram_o_sexo(): void
+    {
+        $vaca = $this->animal(['sexo' => 'femea', 'categoria' => 'adulto']);
+        $touro = $this->animal(['sexo' => 'macho', 'categoria' => 'reprodutor']);
+        $cio = app(MarcacaoCioService::class)->registrar($this->usuarioId, $this->fazenda, $vaca->id, $touro->id, $this->dia(6).' 06:00:00', 'cio-solto');
+        $exame = app(ConfirmacaoPrenhezService::class)->registrar($this->usuarioId, $this->fazenda, $vaca->id, 'negativo', 'toque', $this->dia(5).' 09:00:00', 'exame-solto');
+        $protocolo = app(ProtocoloReprodutivoService::class)->iniciar($this->usuarioId, $this->fazenda, [$vaca->id], $this->dia(4), 'protocolo-solto');
+        $this->corrigir($vaca->id, ['sexo' => 'macho'], 'corrige-ainda-preso')->assertStatus(422);
+        $this->corrigir($touro->id, ['sexo' => 'femea'], 'corrige-rufiao-preso')->assertStatus(422);
+
+        $this->desfeito('marcacao_cio', $cio['marcacao']->id);
+        $this->desfeito('confirmacao_prenhez', $exame['confirmacao']->id);
+        $this->desfeito('protocolo_reprodutivo', $protocolo['protocolo']->id);
+
+        $this->corrigir($touro->id, ['sexo' => 'femea'], 'corrige-rufiao-solto')->assertSuccessful();
+        $this->corrigir($vaca->id, ['sexo' => 'macho'], 'corrige-vaca-solta')->assertSuccessful();
+        $this->assertSame('macho', DB::table('animais')->where('id', $vaca->id)->value('sexo'));
+    }
+
+    /** DE21: o cio desfeito na origem também não segura o sexo no destino (LC2.39); o do outro animal segue segurando. */
+    public function test_o_cio_desfeito_da_origem_nao_segura_o_sexo_no_destino(): void
+    {
+        $destino = $this->outraFazendaDoTitular();
+        $vaca = $this->animal(['sexo' => 'femea', 'categoria' => 'adulto']);
+        $outra = $this->animal(['sexo' => 'femea', 'categoria' => 'adulto']);
+        $touro = $this->animal(['sexo' => 'macho', 'categoria' => 'reprodutor']);
+        $cioSolto = app(MarcacaoCioService::class)->registrar($this->usuarioId, $this->fazenda, $vaca->id, $touro->id, $this->dia(6).' 06:00:00', 'cio-origem-solto');
+        app(MarcacaoCioService::class)->registrar($this->usuarioId, $this->fazenda, $outra->id, $touro->id, $this->dia(5).' 06:00:00', 'cio-origem-preso');
+        $this->desfeito('marcacao_cio', $cioSolto['marcacao']->id);
+        $this->transferirPara($destino, [$vaca->id, $outra->id], 'transfere-cios');
+
+        $this->corrigir($this->noDestino($vaca->id), ['sexo' => 'macho'], 'corrige-destino-solto', $destino)->assertSuccessful();
+        $this->corrigir($this->noDestino($outra->id), ['sexo' => 'macho'], 'corrige-destino-preso', $destino)->assertStatus(422);
     }
 
     private function transferirPara(int $destino, array $animalIds, string $chave, ?string $dia = null): void

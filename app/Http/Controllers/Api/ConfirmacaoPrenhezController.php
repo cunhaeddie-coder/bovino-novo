@@ -2,11 +2,14 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Api\Concerns\RecusaCampoDesconhecido;
 use App\Http\Controllers\Controller;
 use App\Models\Animal;
 use App\Models\ConfirmacaoPrenhez;
 use App\Services\Acesso;
 use App\Services\ConfirmacaoPrenhezService;
+use App\Services\Desfazer\DesfazerConfirmacaoPrenhezService;
+use App\Support\Rebanho\Desfeitos;
 use App\Support\Rebanho\PartosDoRebanho;
 use App\Support\ResumoDoAnimal;
 use Illuminate\Http\Request;
@@ -17,6 +20,8 @@ use Illuminate\Http\Request;
  */
 class ConfirmacaoPrenhezController extends Controller
 {
+    use RecusaCampoDesconhecido;
+
     public function __construct(private readonly ConfirmacaoPrenhezService $confirmacoes) {}
 
     public function index(Request $request)
@@ -31,9 +36,11 @@ class ConfirmacaoPrenhezController extends Controller
         $partos = PartosDoRebanho::registradoEm((int) $dados['fazenda_id'], $confirmacoes->map(fn (ConfirmacaoPrenhez $c) => (object) [
             'id' => $c->id, 'vaca_id' => $c->vaca_id, 'resultado' => $c->resultado, 'data_confirmacao' => $c->data_confirmacao->format('Y-m-d'),
         ]));
+        $desfeitas = Desfeitos::de((int) $dados['fazenda_id'], 'confirmacao_prenhez', $confirmacoes->pluck('id'));
         $confirmacoes = $confirmacoes->map(fn (ConfirmacaoPrenhez $c) => array_merge($c->toArray(), [
             'vaca' => ResumoDoAnimal::de($animais[$c->vaca_id]),
             'parto_registrado_em' => $partos[$c->id] ?? null,
+            'desfeita' => $desfeitas[$c->id] ?? null,
         ]));
 
         return response()->json(['confirmacoes' => $confirmacoes]);
@@ -62,6 +69,24 @@ class ConfirmacaoPrenhezController extends Controller
 
         return response()->json([
             'reenvio_detectado' => $resultado['reenvio_detectado'],
+            'confirmacao' => $resultado['confirmacao'],
+        ], $resultado['reenvio_detectado'] ? 200 : 201);
+    }
+
+    public function desfazer(Request $request, int $confirmacao, DesfazerConfirmacaoPrenhezService $desfazedor)
+    {
+        $this->recusarCampoDesconhecido($request, ['fazenda_id', 'chave_idempotencia', 'motivo']);
+        $dados = $request->validate([
+            'fazenda_id' => ['required', 'integer'],
+            'chave_idempotencia' => ['required', 'string'],
+            'motivo' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $resultado = $desfazedor->desfazer($request->user()->id, (int) $dados['fazenda_id'], $confirmacao, $dados['chave_idempotencia'], $dados['motivo'] ?? null);
+
+        return response()->json([
+            'reenvio_detectado' => $resultado['reenvio_detectado'],
+            'desfazer' => $resultado['desfazer'],
             'confirmacao' => $resultado['confirmacao'],
         ], $resultado['reenvio_detectado'] ? 200 : 201);
     }

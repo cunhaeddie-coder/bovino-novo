@@ -4,6 +4,7 @@ namespace Tests\Feature\VerticalMarcacaoCioPrenhez;
 
 use App\Models\Animal;
 use App\Models\ConfirmacaoPrenhez;
+use App\Models\Desfazer;
 use App\Models\EventoDominio;
 use App\Models\Fazenda;
 use App\Models\Papel;
@@ -12,6 +13,7 @@ use App\Services\ConfirmacaoPrenhezService;
 use App\Services\MarcacaoCioService;
 use App\Services\ProtocoloReprodutivoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
@@ -75,6 +77,48 @@ class PartoPrevistoTest extends TestCase
     private function parto(ConfirmacaoPrenhez $c): ?string
     {
         return $c->data_parto_estimada?->toDateString();
+    }
+
+    private function desfeito(string $tipo, string $tabela): void
+    {
+        Desfazer::create([
+            'fazenda_id' => $this->fazenda, 'tipo' => $tipo, 'registro_id' => (int) DB::table($tabela)->max('id'), 'ocorrencia' => 1,
+            'usuario_id' => $this->jose, 'chave_idempotencia' => 'desfeito-'.$tipo.'-'.uniqid(),
+        ]);
+    }
+
+    /** DE21: o cio desfeito deixa de ser base do parto previsto; o cio de antes, que não foi desfeito, volta a ser a base. */
+    public function test_o_cio_desfeito_nao_e_base_do_parto_previsto(): void
+    {
+        $vaca = $this->vaca();
+        $outra = $this->vaca();
+        $this->cio($vaca, '2026-05-02', 'pp-cio-d1');
+        $this->cio($vaca, '2026-05-30', 'pp-cio-d2');
+        $this->desfeito('marcacao_cio', 'marcacoes_cio');
+        $this->cio($outra, '2026-05-12', 'pp-cio-d3');
+        $this->desfeito('marcacao_cio', 'marcacoes_cio');
+
+        $volta = $this->exame($vaca, 'positivo', '2026-07-01', 'pp-ex-d1');
+        $semBase = $this->exame($outra, 'positivo', '2026-07-01', 'pp-ex-d2');
+
+        $this->assertSame('2026-05-02', $volta->data_base_parto->toDateString());
+        $this->assertSame('2027-02-09', $this->parto($volta));
+        $this->assertNull($semBase->base_parto);
+        $this->assertNull($this->parto($semBase));
+    }
+
+    /** DE21: a inseminação do protocolo desfeito deixa de ser base; o cio mais antigo volta. */
+    public function test_a_inseminacao_do_protocolo_desfeito_nao_e_base_do_parto_previsto(): void
+    {
+        $vaca = $this->vaca();
+        $this->cio($vaca, '2026-05-02', 'pp-cio-d4');
+        $this->inseminacao([$vaca], '2026-05-11', '2026-05-20', 'pp-prot-d1');
+        $this->desfeito('protocolo_reprodutivo', 'protocolos_reprodutivos');
+
+        $c = $this->exame($vaca, 'positivo', '2026-07-01', 'pp-ex-d3');
+
+        $this->assertSame('cio', $c->base_parto);
+        $this->assertSame('2026-05-02', $c->data_base_parto->toDateString());
     }
 
     public function test_com_cio_marcado_o_parto_conta_do_cio_e_nao_do_exame(): void

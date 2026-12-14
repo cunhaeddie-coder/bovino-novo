@@ -18,7 +18,7 @@ class Desfazer extends Model
     public const UPDATED_AT = null;
 
     /** Cada pacote seguinte acrescenta os seus. @var list<string> */
-    public const TIPOS = ['compra', 'pagamento', 'venda', 'evento_saude', 'consumo_insumo', 'nascimento', 'desmama', 'morte', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'transferencia', 'troca'];
+    public const TIPOS = ['compra', 'pagamento', 'venda', 'evento_saude', 'consumo_insumo', 'nascimento', 'desmama', 'morte', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'transferencia', 'troca', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'producao_leiteira'];
 
     protected $table = 'desfazeres';
 
@@ -64,6 +64,10 @@ class Desfazer extends Model
             'reclassificacao_finalidade' => DB::table('reclassificacoes_finalidade')->where('id', $registroId)->value('fazenda_id'),
             'transferencia' => DB::table('transferencias_fazenda')->where('id', $registroId)->value('fazenda_origem_id'),
             'troca' => DB::table('trocas_animais')->where('id', $registroId)->value('fazenda_id'),
+            'marcacao_cio' => DB::table('marcacoes_cio')->where('id', $registroId)->value('fazenda_id'),
+            'confirmacao_prenhez' => DB::table('confirmacoes_prenhez')->where('id', $registroId)->value('fazenda_id'),
+            'protocolo_reprodutivo' => DB::table('protocolos_reprodutivos')->where('id', $registroId)->value('fazenda_id'),
+            'producao_leiteira' => DB::table('producoes_leiteiras')->where('id', $registroId)->value('fazenda_id'),
         };
 
         return $fazenda === null ? null : (int) $fazenda;

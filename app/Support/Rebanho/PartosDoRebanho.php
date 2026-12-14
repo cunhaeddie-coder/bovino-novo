@@ -55,8 +55,12 @@ final class PartosDoRebanho
      */
     public static function registradoEm(int $fazendaId, iterable $confirmacoes): array
     {
+        // DE21: o exame desfeito não é contado pelo parto.
+        $confirmacoes = collect($confirmacoes);
+        $desfeitos = DB::table('desfazeres')->where('tipo', 'confirmacao_prenhez')->whereIn('registro_id', $confirmacoes->pluck('id')->map(fn ($id) => (int) $id)->all())
+            ->pluck('registro_id')->map(fn ($id) => (int) $id)->all();
         $porMae = [];
-        foreach ($confirmacoes as $c) {
+        foreach ($confirmacoes->reject(fn ($c) => in_array((int) $c->id, $desfeitos, true)) as $c) {
             if ($c->resultado === 'positivo') {
                 $porMae[(int) $c->vaca_id][] = ['id' => (int) $c->id, 'dia' => substr((string) $c->data_confirmacao, 0, 10)];
             }
