@@ -9,6 +9,7 @@ use App\Models\Fornecedor;
 use App\Models\Papel;
 use App\Models\Piquete;
 use App\Models\Usuario;
+use App\Services\Travas;
 use App\Support\Genero;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -444,5 +445,46 @@ class EquipeTest extends TestCase
         $this->editar(['nome' => 'Fazenda Boa Esperança', 'estado' => 'AC'])->assertOk()->assertJsonPath('fazenda.fuso', 'America/Rio_Branco')->assertJsonPath('horario_mudou', true);
 
         $mover($piqueteB, 'depois-da-troca')->assertStatus(422)->assertJsonPath('mensagem', 'A data não pode ser depois de hoje.');
+    }
+
+    /** AL8: quem é gerente de outra fazenda não vira dono desta; a frase não diz onde; sem efeito. Deixou de ser gerente lá, vira. */
+    public function test_nao_torna_dono_quem_e_gerente_de_outra_fazenda_e_a_frase_nao_diz_onde(): void
+    {
+        $dona = $this->gente('Dora Reis', 'dora.reis@exemplo.test');
+        $outra = $this->fazendaDaDona($dona, 'Fazenda Segredo', 'MS', '11144477735');
+        $papelLa = $this->papelDe($this->beto, $outra, 'gerente');
+
+        $efeitos = Efeitos::de(fn () => $this->como($this->ana)->acao("/equipe/{$this->papelDeBeto->id}/tornar-dono"));
+        $efeitos->nadaNovo('tornar dono quem é gerente de outra fazenda');
+        $efeitos->retorno->assertStatus(422)->assertJsonPath('mensagem', 'Não dá para tornar esta pessoa '.$this->produtor().' por aqui. Para ser '.$this->produtor().', ela precisa de uma conta com outro e-mail.');
+        $this->assertStringNotContainsString('Segredo', $efeitos->retorno->getContent());
+        $this->assertNotNull($this->papelDeBeto->fresh()->ativo);
+
+        // Controle: o outro gerente (sem papel em outra fazenda) vira dono; e o Beto, depois de sair de lá.
+        $this->como($this->ana)->acao("/equipe/{$this->papelDeCaio->id}/tornar-dono")->assertOk();
+        $this->encerrar($papelLa, 'saiu');
+        $this->como($this->ana)->acao("/equipe/{$this->papelDeBeto->id}/tornar-dono")->assertOk();
+    }
+
+    /** AL8: a conferência vem depois da trava da conta de quem é promovido; o papel que nasce enquanto ela espera a trava vale. */
+    public function test_a_conferencia_do_tornar_dono_vem_depois_da_trava_da_conta(): void
+    {
+        $dona = $this->gente('Dora Reis', 'dora.reis@exemplo.test');
+        $outra = $this->fazendaDaDona($dona, 'Fazenda Segredo', 'MS', '11144477735');
+        $beto = $this->beto;
+        $this->app->bind(Travas::class, fn () => new class(fn () => $this->papelDe($beto, $outra, 'gerente')) extends Travas
+        {
+            public function __construct(private \Closure $grava) {}
+
+            public function conta(int $id): void
+            {
+                parent::conta($id);
+                ($this->grava)();
+            }
+        });
+
+        $this->como($this->ana)->acao("/equipe/{$this->papelDeBeto->id}/tornar-dono")
+            ->assertStatus(422)->assertJsonPath('mensagem', 'Não dá para tornar esta pessoa '.$this->produtor().' por aqui. Para ser '.$this->produtor().', ela precisa de uma conta com outro e-mail.');
+        $this->assertSame('gerente', Papel::ativos()->where('fazenda_id', $this->fazenda->id)->where('usuario_id', $this->beto->id)->sole()->papel);
     }
 }
