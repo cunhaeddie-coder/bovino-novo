@@ -7,6 +7,7 @@ use App\Models\ConfiguracaoFazendaHistorico;
 use App\Models\Piquete;
 use App\Models\TipoPastagem;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\HojeDaFazenda;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -27,6 +28,8 @@ class ConfiguracaoFazendaService
     private const CAMPOS_CAPACIDADE = ['capacidade_estacao', 'meses_seca'];
 
     private const CAMPOS_CATEGORIAS = ['conta_bezerro', 'conta_jovem'];
+
+    private const CAMPOS_DESMAMA = ['valor_desmama_macho', 'valor_desmama_femea'];
 
     /** @return array{pastagem: array<string, mixed>, tipos_pastagem: array<int, array<string, mixed>>, faltam: array<int, string>} */
     public function ler(int $usuarioId, int $fazendaId): array
@@ -71,14 +74,34 @@ class ConfiguracaoFazendaService
      */
     public function gravarPastagem(int $usuarioId, int $fazendaId, array $campos, string $chave): array
     {
+        return $this->gravar($usuarioId, $fazendaId, $campos, $chave, false);
+    }
+
+    /**
+     * O valor de desmama (RB2, LC2.11): `valor_desmama_macho` e `valor_desmama_femea`, positivos ou nulos, com duas casas.
+     * Um assunto por pedido, no molde da pastagem; o assunto do histórico e do evento é `desmama`.
+     *
+     * @param  array<string, mixed>  $campos
+     * @return array{reenvio_detectado: bool, pastagem: array<string, mixed>, faltam: array<int, string>, desmama: array<string, mixed>}
+     */
+    public function gravarDesmama(int $usuarioId, int $fazendaId, array $campos, string $chave): array
+    {
+        return $this->gravar($usuarioId, $fazendaId, $campos, $chave, true);
+    }
+
+    private function gravar(int $usuarioId, int $fazendaId, array $campos, string $chave, bool $desmama): array
+    {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chave);
 
         if ($this->historicoDaChave($fazendaId, $chave)) {
-            return ['reenvio_detectado' => true] + $this->estado($fazendaId);
+            return ['reenvio_detectado' => true] + $this->estado($fazendaId, $desmama);
         }
 
         [$assunto, $novos] = $this->interpretar($campos);
+        if (($assunto === 'desmama') !== $desmama) {
+            throw new DomainException('Informe o que mudar.');
+        }
 
         try {
             DB::transaction(function () use ($usuarioId, $fazendaId, $chave, $assunto, $novos) {
@@ -109,12 +132,12 @@ class ConfiguracaoFazendaService
             });
         } catch (QueryException $e) {
             if ($this->violacaoDeUnicidade($e) && $this->historicoDaChave($fazendaId, $chave)) {
-                return ['reenvio_detectado' => true] + $this->estado($fazendaId);
+                return ['reenvio_detectado' => true] + $this->estado($fazendaId, $desmama);
             }
             throw $e;
         }
 
-        return ['reenvio_detectado' => false] + $this->estado($fazendaId);
+        return ['reenvio_detectado' => false] + $this->estado($fazendaId, $desmama);
     }
 
     /** @return array{reenvio_detectado: bool, tipo: array<string, mixed>} */
@@ -258,7 +281,7 @@ class ConfiguracaoFazendaService
     private function interpretar(array $campos): array
     {
         $assuntos = [];
-        foreach (['unidade_area' => self::CAMPOS_UNIDADE, 'capacidade' => self::CAMPOS_CAPACIDADE, 'categorias' => self::CAMPOS_CATEGORIAS] as $assunto => $nomes) {
+        foreach (['unidade_area' => self::CAMPOS_UNIDADE, 'capacidade' => self::CAMPOS_CAPACIDADE, 'categorias' => self::CAMPOS_CATEGORIAS, 'desmama' => self::CAMPOS_DESMAMA] as $assunto => $nomes) {
             if (array_intersect($nomes, array_keys($campos)) !== []) {
                 $assuntos[] = $assunto;
             }
@@ -273,6 +296,7 @@ class ConfiguracaoFazendaService
         return [$assuntos[0], match ($assuntos[0]) {
             'unidade_area' => $this->validarUnidade($campos),
             'capacidade' => $this->validarCapacidade($campos),
+            'desmama' => $this->validarDesmama($campos),
             default => $this->validarCategorias($campos),
         }];
     }
@@ -338,6 +362,34 @@ class ConfiguracaoFazendaService
     }
 
     /** @return array<string, mixed> */
+    private function validarDesmama(array $campos): array
+    {
+        $mensagem = 'Informe um valor maior que zero, com até duas casas, ou deixe vazio.';
+        $novos = [];
+        foreach (self::CAMPOS_DESMAMA as $campo) {
+            if (! array_key_exists($campo, $campos)) {
+                continue;
+            }
+            $valor = $campos[$campo];
+            if ($valor === null || $valor === '') {
+                $novos[$campo] = null;
+
+                continue;
+            }
+            if (! is_numeric($valor) || is_bool($valor)) {
+                throw new DomainException($mensagem);
+            }
+            $valor = (float) $valor;
+            if ($valor <= 0 || $valor > 999999999999.99 || abs($valor * 100 - round($valor * 100)) > 1e-6) {
+                throw new DomainException($mensagem);
+            }
+            $novos[$campo] = round($valor, 2);
+        }
+
+        return $novos;
+    }
+
+    /** @return array<string, mixed> */
     private function validarCategorias(array $campos): array
     {
         $novos = [];
@@ -372,6 +424,8 @@ class ConfiguracaoFazendaService
             'meses_seca' => $linha?->meses_seca ?: null,
             'conta_bezerro' => $numero($linha?->conta_bezerro),
             'conta_jovem' => $numero($linha?->conta_jovem),
+            'valor_desmama_macho' => $numero($linha?->valor_desmama_macho),
+            'valor_desmama_femea' => $numero($linha?->valor_desmama_femea),
         ];
     }
 
@@ -385,7 +439,7 @@ class ConfiguracaoFazendaService
     }
 
     /** @return array{pastagem: array<string, mixed>, faltam: array<int, string>} */
-    private function estado(int $fazendaId): array
+    private function estado(int $fazendaId, bool $comDesmama = true): array
     {
         $v = $this->valores(ConfiguracaoFazenda::where('fazenda_id', $fazendaId)->first());
 
@@ -401,8 +455,50 @@ class ConfiguracaoFazendaService
         }
 
         $v['meses_seca'] = $v['meses_seca'] ?? [];
+        $desmama = $comDesmama ? [
+            'valor_macho' => $v['valor_desmama_macho'], 'valor_femea' => $v['valor_desmama_femea'],
+        ] + $this->mediaDasVendas($fazendaId) : null;
+        unset($v['valor_desmama_macho'], $v['valor_desmama_femea']);
 
-        return ['pastagem' => $v, 'faltam' => $faltam];
+        return ['pastagem' => $v, 'faltam' => $faltam] + ($desmama === null ? [] : ['desmama' => $desmama]);
+    }
+
+    /**
+     * A média das vendas de garrotes e novilhas (LC2.11, INV-017), ao lado do valor de desmama: por sexo, a soma dos valores sobre a
+     * soma das cabeças das vendas da fazenda cujos animais são todos `jovem` daquele sexo, nos últimos 12 meses até o hoje da
+     * fazenda, na versão atual (fora a anulada e a desfeita). Arredondada ao centavo; nula sem venda.
+     *
+     * @return array{media_vendas_macho: ?float, media_vendas_femea: ?float}
+     */
+    private function mediaDasVendas(int $fazendaId): array
+    {
+        $hoje = HojeDaFazenda::de($fazendaId);
+        $inicio = $hoje->dia()->subMonths(12)->format('Y-m-d').' 00:00:00';
+        $fim = $hoje->dia()->addDay()->format('Y-m-d').' 00:00:00';
+
+        $vendas = DB::table('vendas')->where('fazenda_id', $fazendaId)->where('anulacao', false)
+            ->where('data_venda', '>=', $inicio)->where('data_venda', '<', $fim)
+            ->whereNotExists(fn ($q) => $q->select(DB::raw(1))->from('vendas as c')->whereColumn('c.venda_original_id', 'vendas.id'))
+            ->whereNotExists(fn ($q) => $q->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'vendas.id')->where('desfazeres.tipo', 'venda'))
+            ->get(['id', 'valor_bruto'])->keyBy('id');
+
+        $soma = ['macho' => 0.0, 'femea' => 0.0];
+        $cabecas = ['macho' => 0, 'femea' => 0];
+        if ($vendas->isNotEmpty()) {
+            $animais = DB::table('venda_animal')->join('animais', 'animais.id', '=', 'venda_animal.animal_id')
+                ->whereIn('venda_animal.venda_id', $vendas->keys()->all())
+                ->get(['venda_animal.venda_id as venda', 'animais.sexo', 'animais.categoria'])->groupBy('venda');
+            foreach ($animais as $vendaId => $lista) {
+                $sexos = $lista->map(fn ($a) => $a->categoria === 'jovem' ? $a->sexo : null)->unique()->values()->all();
+                if (count($sexos) === 1 && in_array($sexos[0], ['macho', 'femea'], true)) {
+                    $soma[$sexos[0]] += (float) $vendas[$vendaId]->valor_bruto;
+                    $cabecas[$sexos[0]] += $lista->count();
+                }
+            }
+        }
+        $media = fn (string $sexo) => $cabecas[$sexo] > 0 ? round($soma[$sexo] / $cabecas[$sexo], 2) : null;
+
+        return ['media_vendas_macho' => $media('macho'), 'media_vendas_femea' => $media('femea')];
     }
 
     /** @return array<string, mixed> */

@@ -9,6 +9,7 @@ use App\Services\AnimalCadastroService;
 use App\Services\FichaDoAnimal;
 use App\Services\FuncaoReprodutivaService;
 use App\Services\NomeDoAnimalService;
+use App\Services\Rebanho\PendenciasDoRebanho;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -25,6 +26,7 @@ class AnimalController extends Controller
         private readonly NomeDoAnimalService $nomes,
         private readonly FuncaoReprodutivaService $funcoes,
         private readonly FichaDoAnimal $ficha,
+        private readonly PendenciasDoRebanho $pendencias,
     ) {}
 
     public function index(Request $request)
@@ -40,6 +42,7 @@ class AnimalController extends Controller
             'piquete_id' => ['nullable', 'integer'],
             'sem_piquete' => ['nullable', Rule::in(['0', '1', 0, 1, true, false, 'true', 'false'])],
             'sexo' => ['nullable', 'string', Rule::in(Animal::SEXOS)],
+            'busca' => ['nullable', 'string', 'max:100'],
             'pendente' => ['nullable', Rule::in(['0', '1', 0, 1, true, false, 'true', 'false'])],
         ]);
 
@@ -63,7 +66,19 @@ class AnimalController extends Controller
         }
         if ($request->boolean('pendente')) {
             $query->where('status', 'ativo')->where(function ($q) {
-                $q->where('sexo', Animal::SEXO_A_SEXAR)->orWhereNull('categoria');
+                $q->where('sexo', Animal::SEXO_A_SEXAR)->orWhereNull('categoria')
+                    ->orWhere(fn ($valor) => PendenciasDoRebanho::valorPendente($valor));
+            });
+        }
+        // LC2.30: o número exato (só quando a busca tem só dígitos) e a identificação ou o nome que contêm o texto.
+        if (! empty($dados['busca'])) {
+            $texto = trim($dados['busca']);
+            $contem = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_strtolower($texto)).'%';
+            $query->where(function ($q) use ($texto, $contem) {
+                if (ctype_digit($texto)) {
+                    $q->orWhere('id', (int) $texto);
+                }
+                $q->orWhereRaw("LOWER(identificacao) LIKE ? ESCAPE '!'", [$contem])->orWhereRaw("LOWER(nome) LIKE ? ESCAPE '!'", [$contem]);
             });
         }
         if (! empty($dados['finalidade'])) {
@@ -86,15 +101,17 @@ class AnimalController extends Controller
             $query->where('status', 'ativo')->whereNull('piquete_id');
         }
 
+        // DC2: do mais novo ao mais antigo, pelo dia em que entrou na fazenda (o rebanho existente, que não tem `data_entrada`, pelo dia do
+        // cadastro) e, no empate, pelo maior id.
         // Resumo (DA7): animais ativos da fazenda, sem os filtros do pedido.
-        $resumo = DB::table('animais')->where('fazenda_id', $fazendaId)->where('status', 'ativo')
-            ->selectRaw('COALESCE(SUM(CASE WHEN sexo = ? THEN 1 ELSE 0 END), 0) as a_sexar', [Animal::SEXO_A_SEXAR])
-            ->selectRaw('COALESCE(SUM(CASE WHEN categoria IS NULL THEN 1 ELSE 0 END), 0) as sem_categoria')
-            ->first();
+        $pendencias = $this->pendencias->ler($fazendaId);
 
         return response()->json([
-            'animais' => $query->orderBy('id')->get(),
-            'pendencias' => ['a_sexar' => (int) $resumo->a_sexar, 'sem_categoria' => (int) $resumo->sem_categoria],
+            'animais' => $query->orderByRaw('COALESCE(data_entrada, DATE(created_at)) DESC')->orderByDesc('id')->get(),
+            'pendencias' => [
+                'a_sexar' => $pendencias['a_sexar'], 'sem_categoria' => $pendencias['sem_categoria'],
+                'valor_de_desmama' => count($pendencias['valor_de_desmama']), 'sugestoes' => $pendencias['sugestoes'],
+            ],
         ]);
     }
 

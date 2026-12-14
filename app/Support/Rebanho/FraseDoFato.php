@@ -46,9 +46,29 @@ final class FraseDoFato
             'producao_leiteira' => "teve leite lançado em {$dia}",
             'nascimento' => "teve um parto em {$dia}",
             'movimento_pastagem' => "foi movid{$o} em {$dia}",
+            // A2.07 (INV-072): a desmama, a mudança de categoria e de finalidade e a volta ao rebanho limitam a data de uma saída.
+            'desmama' => "foi desmamad{$o} em {$dia}",
+            'reclassificacao_categoria' => "mudou de categoria em {$dia}",
+            'reclassificacao_finalidade' => "mudou de finalidade em {$dia}",
+            'volta' => "voltou ao rebanho em {$dia}",
         };
 
         return "{$r} {$o_que}. A data não pode ser antes disso.";
+    }
+
+    /**
+     * A recusa do desfazer da transferência (desenho 8): o fato do animal no destino, com o nome da fazenda e sem o "Desfaça…":
+     * "Não dá para desfazer: a novilha nº 61 foi pesada na Fazenda Santa Luzia em 05/12/2026."
+     *
+     * @param  array{tipo: string, id: int, animal_id: ?int, data: string}  $fato
+     */
+    public static function daTransferencia(array $fato, string $fazenda): string
+    {
+        $dia = Carbon::createFromFormat('!Y-m-d', $fato['data'])->format('d/m/Y');
+        $corpo = (string) preg_replace('/\. (Desfaça|Anule|Cancele|Registre) .*$/u', '', self::corpo($fato, 'transferência'));
+        $corpo = (string) preg_replace('/ (em|desde) '.preg_quote($dia, '/').'/u', " na {$fazenda} $1 {$dia}", $corpo, 1);
+
+        return "Não dá para desfazer: {$corpo}.";
     }
 
     /** @param  array{tipo: string, id: int, animal_id: ?int, data: string}  $fato */
@@ -71,13 +91,17 @@ final class FraseDoFato
             'confirmacao_prenhez' => "{$r} teve a prenhez conferida em {$dia}. Desfaça a confirmação antes.",
             'protocolo_reprodutivo' => "{$r} entrou num protocolo em {$dia}. Desfaça o protocolo antes.",
             'producao_leiteira' => "{$r} teve leite lançado em {$dia}. Desfaça o lançamento do leite antes.",
+            'desmama' => "{$r} foi desmamad{$o} em {$dia}. Desfaça a desmama antes.",
+            'nascimento' => "{$r} teve um parto em {$dia}. Desfaça o nascimento antes.",
             'reclassificacao_categoria' => "{$r} mudou de categoria em {$dia}. Desfaça a mudança antes.",
             'reclassificacao_finalidade' => "{$r} mudou de finalidade em {$dia}. Desfaça a mudança antes.",
             'venda' => "{$r} foi vendid{$o} em {$dia}. Anule a venda antes.",
             'separacao_venda' => "{$r} está separad{$o} para venda desde {$dia}. Cancele a separação antes.",
             'gta' => "{$r} está na GTA de {$dia}. Cancele a GTA antes.",
             'morte' => "{$r} morreu em {$dia}. Desfaça a morte antes.",
+            'sumico' => "{$r} sumiu em {$dia}. Registre a volta ".($o === 'a' ? 'dela' : 'dele').' antes.',
             'transferencia' => "{$r} foi transferid{$o} em {$dia}. Desfaça a transferência antes.",
+            'troca' => "{$r} foi trocad{$o} em {$dia}. Desfaça a troca antes.",
             'forma_pagamento' => "{$r} foi entregue em pagamento de '".DB::table('formas_pagamento')->where('id', $fato['id'])->value('nome')."' em {$dia}. Desfaça o pagamento antes.",
         };
     }

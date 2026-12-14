@@ -96,7 +96,7 @@ class TodasAsRotasTest extends TestCase
     // Passo 2: o registro da dona com a fazenda de quem pede continua com a recusa do próprio registro (DA12, INV-029). Duas recusas de
     // posse (lote e anúncio) ficam com outra redação, que não muda: a mesma frase serve ao animal da própria fazenda que já saiu do
     // rebanho, e não diz se o animal existe.
-    private const NAO_ENCONTRADO = '/não encontrad[oa]|não pertence|animais não são ativos desta fazenda|aceita animais ativos da própria Fazenda/u';
+    private const NAO_ENCONTRADO = '/não encontrad[oa]|não pertence|animais não são ativos desta fazenda|aceita animais ativos da própria Fazenda|animais pedidos não estão no rebanho desta Fazenda/u';
 
     /**
      * Chaves `*_id` do pedido que ficam fora de `ids_no_corpo`, cada uma com o motivo (DA23). A guarda do `conferir` falha

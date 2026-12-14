@@ -17,10 +17,10 @@ use Illuminate\Support\Facades\Schema;
  *
  * Seguram (pacote 1): saúde (a desfeita não), pesagem, cio, prenhez, protocolo (pelo `data_inicio`),
  * leite, mudança de categoria e de finalidade, venda (a versão atual, não a desfeita), separação
- * aberta, GTA emitida ou concluída, morte, transferência e o animal entregue em pagamento.
+ * aberta, GTA emitida ou concluída, morte, transferência e o animal entregue em pagamento. Do pacote 2: a desmama, o sumiço sem
+ * volta, a troca (pelo animal que saiu, a não desfeita) e o parto como mãe (vivo ou nascido morto, não desfeito, LC2.9).
  * NÃO seguram: o lote e o piquete (DF1), e o nome, a identificação e a correção de cadastro.
- * Os fatos dos pacotes seguintes (a mãe do nascimento, a desmama, o sumiço, a troca) entram aqui
- * com o pacote deles.
+ * Só a etapa feita do protocolo, o movimento de pastagem e a volta ficam de fora do desfazer (`SO_PELO_FILTRO`).
  *
  * Só lê. Roda sob a trava dos animais (DE6): quem chama já os travou. O `fato` devolvido é o da
  * LC6: `{tipo, id, animal_id, data}` (`data` em AAAA-MM-DD; `animal_id` nulo no que não é de um animal).
@@ -30,8 +30,8 @@ final class FatoQueSegura
     /** A ordem fixa dos tipos, para o empate de data (LC6). @var list<string> */
     public const TIPOS = [
         'evento_saude', 'pesagem', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'etapa_protocolo', 'producao_leiteira',
-        'nascimento', 'movimento_pastagem', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'venda', 'separacao_venda', 'gta', 'morte',
-        'transferencia', 'forma_pagamento',
+        'nascimento', 'desmama', 'movimento_pastagem', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'venda', 'separacao_venda', 'gta', 'morte', 'sumico',
+        'transferencia', 'troca', 'forma_pagamento', 'volta',
     ];
 
     /**
@@ -44,10 +44,16 @@ final class FatoQueSegura
     public const DA_SAIDA = [
         'evento_saude', 'pesagem', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'etapa_protocolo',
         'producao_leiteira', 'nascimento', 'movimento_pastagem',
+        // Pacote 2 (INV-072, A2.07): a desmama, a mudança de categoria e de finalidade (as não desfeitas) e a volta ao rebanho
+        // (a saída com dia antes da volta é recusada, LC2.17).
+        'desmama', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'volta',
     ];
 
-    /** Os tipos de sempre (o desfazer): os três novos só vêm pelo filtro. */
-    private const SO_PELO_FILTRO = ['etapa_protocolo', 'nascimento', 'movimento_pastagem'];
+    /** Os tipos de sempre (o desfazer): os três que só valem para a saída vêm pelo filtro. A volta não segura desfazer (LC2.5). */
+    private const SO_PELO_FILTRO = ['etapa_protocolo', 'movimento_pastagem', 'volta'];
+
+    /** @var array{tipo: string, id: int}|null o registro do próprio desfazer, que não conta como fato que segura (a mudança que se desfaz) */
+    private ?array $exceto = null;
 
     /** @var array<int, HojeDaFazenda> */
     private array $horarios = [];
@@ -57,11 +63,16 @@ final class FatoQueSegura
      * @param  list<array{tipo: string, id: int, animal_id: ?int, data: string}>  $tambem  fatos que o chamador já achou (a parcela
      *                                                                                     paga noutro dia, por exemplo) e que disputam o "primeiro"
      * @param  list<string>|null  $tipos  só estes tipos (o filtro da saída, `DA_SAIDA`); nulo = os tipos de sempre
+     * @param  list<string>  $menos  tipos que não contam (o fato do próprio desfazer: a desmama não se segura)
+     * @param  array{tipo: string, id: int}|null  $exceto  um registro que não conta (a mudança de categoria que se desfaz não se segura)
      * @return array{tipo: string, id: int, animal_id: ?int, data: string}|null
      */
-    public static function primeiro(array $animalIds, string $desdeODia, array $tambem = [], ?array $tipos = null): ?array
+    public static function primeiro(array $animalIds, string $desdeODia, array $tambem = [], ?array $tipos = null, array $menos = [], ?array $exceto = null): ?array
     {
-        return (new self)->achar(array_values(array_unique(array_map('intval', $animalIds))), $desdeODia, $tambem, $tipos);
+        $instancia = new self;
+        $instancia->exceto = $exceto;
+
+        return $instancia->achar(array_values(array_unique(array_map('intval', $animalIds))), $desdeODia, $tambem, $tipos, $menos);
     }
 
     /**
@@ -87,7 +98,7 @@ final class FatoQueSegura
     }
 
     /** @return array{tipo: string, id: int, animal_id: ?int, data: string}|null */
-    private function achar(array $ids, string $desde, array $tambem, ?array $tipos = null): ?array
+    private function achar(array $ids, string $desde, array $tambem, ?array $tipos = null, array $menos = []): ?array
     {
         $candidatos = $tambem;
         if ($ids !== []) {
@@ -101,17 +112,26 @@ final class FatoQueSegura
                 'etapa_protocolo' => fn () => $this->etapaFeita($fazendas, $ids, $desde),
                 'producao_leiteira' => fn () => $this->deUmAnimal('producao_leiteira', 'producoes_leiteiras', 'animal_id', 'data_producao', $fazendas, $ids, $desde),
                 'nascimento' => fn () => $this->nascimentoComMae($fazendas, $ids, $desde),
+                'desmama' => fn () => $this->deVarios('desmama', 'desmamas', 'dia', $fazendas, $ids, $desde, fn ($q) => $q->whereNotExists(
+                    fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'desmamas.id')->where('desfazeres.tipo', 'desmama')
+                )),
                 'movimento_pastagem' => fn () => $this->movimento($fazendas, $ids, $desde),
                 'reclassificacao_categoria' => fn () => $this->reclassificacao('reclassificacao_categoria', 'reclassificacoes_categoria', $fazendas, $ids, $desde),
                 'reclassificacao_finalidade' => fn () => $this->reclassificacao('reclassificacao_finalidade', 'reclassificacoes_finalidade', $fazendas, $ids, $desde),
                 'venda' => fn () => $this->venda($fazendas, $ids, $desde),
                 'separacao_venda' => fn () => $this->deVarios('separacao_venda', 'separacoes_venda', 'data_separacao', $fazendas, $ids, $desde, fn ($q) => $q->where('status', 'aberta')),
                 'gta' => fn () => $this->deVarios('gta', 'gtas', 'data_emissao', $fazendas, $ids, $desde, fn ($q) => $q->whereIn('status', ['emitida', 'concluida'])),
-                'morte' => fn () => $this->deVarios('morte', 'mortes', 'data_morte', $fazendas, $ids, $desde),
+                'morte' => fn () => $this->morte($fazendas, $ids, $desde),
+                'sumico' => fn () => $this->sumico($fazendas, $ids, $desde),
                 'transferencia' => fn () => $this->transferencia($ids, $desde),
+                'troca' => fn () => $this->troca($fazendas, $ids, $desde),
                 'forma_pagamento' => fn () => $this->animalEntregueEmPagamento($ids, $desde),
+                'volta' => fn () => $this->volta($fazendas, $ids, $desde),
             ];
             foreach ($produtores as $tipo => $produzir) {
+                if (in_array($tipo, $menos, true)) {
+                    continue;
+                }
                 if ($tipos === null ? in_array($tipo, self::SO_PELO_FILTRO, true) : ! in_array($tipo, $tipos, true)) {
                     continue;
                 }
@@ -156,8 +176,19 @@ final class FatoQueSegura
         $linha = DB::table('animais')->whereIn('fazenda_id', $fazendas)->whereIn('mae_id', $ids)->where('tipo_origem', 'nascido_na_fazenda')
             ->where('status', '!=', 'desfeito')->where('data_entrada', '>=', $desde)
             ->orderBy('data_entrada')->orderBy('id')->first(['id', 'mae_id', 'data_entrada']);
+        $candidatos = $linha === null ? [] : [$this->fato('nascimento', (int) $linha->id, (int) $linha->mae_id, $linha->data_entrada)];
 
-        return $linha === null ? null : $this->fato('nascimento', (int) $linha->id, (int) $linha->mae_id, $linha->data_entrada);
+        // O parto do nascido morto (LC2.9) não tem animal: lê-se a mãe da linha do nascimento (o não desfeito).
+        $morto = DB::table('nascimentos')->whereIn('fazenda_id', $fazendas)->whereIn('mae_id', $ids)->where('mortos', '>', 0)
+            ->where('data_nascimento', '>=', $desde.' 00:00:00')
+            ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'nascimentos.id')->where('desfazeres.tipo', 'nascimento'))
+            ->orderBy('data_nascimento')->orderBy('id')->first(['id', 'mae_id', 'data_nascimento']);
+        if ($morto !== null) {
+            $candidatos[] = $this->fato('nascimento', (int) $morto->id, (int) $morto->mae_id, $morto->data_nascimento);
+        }
+        usort($candidatos, fn ($a, $b) => [$a['data'], $a['id']] <=> [$b['data'], $b['id']]);
+
+        return $candidatos[0] ?? null;
     }
 
     /** O movimento de pastagem não desfeito. */
@@ -168,6 +199,44 @@ final class FatoQueSegura
             ->orderBy('m.data')->orderBy('m.id')->orderBy('l.animal_id')->first(['m.id as id', 'l.animal_id as animal', 'm.data as dia']);
 
         return $linha === null ? null : $this->fato('movimento_pastagem', (int) $linha->id, (int) $linha->animal, $linha->dia);
+    }
+
+    /** A morte não desfeita (o sumiço é outro tipo: só segura enquanto o animal não voltou). */
+    private function morte(array $fazendas, array $ids, string $desde): ?array
+    {
+        return $this->deVarios('morte', 'mortes', 'data_morte', $fazendas, $ids, $desde, fn ($q) => $q->where('tipo', 'morte')->whereNotExists(
+            fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'mortes.id')->where('desfazeres.tipo', 'morte')
+        ));
+    }
+
+    /** O sumiço sem volta depois: o par sumiço e volta se anula, como a venda anulada (LC2.5). O animal citado é o de menor id que ainda não voltou. */
+    private function sumico(array $fazendas, array $ids, string $desde): ?array
+    {
+        $linhas = DB::table('mortes')->whereIn('fazenda_id', $fazendas)->where('tipo', 'sumico')->where('data_morte', '>=', $desde)
+            ->orderBy('data_morte')->orderBy('id')->get(['id', 'animal_ids', 'data_morte']);
+
+        foreach ($linhas as $linha) {
+            $quemSumiu = array_values(array_intersect(array_map('intval', json_decode((string) $linha->animal_ids, true) ?: []), $ids));
+            if ($quemSumiu === []) {
+                continue;
+            }
+            $voltaram = DB::table('voltas_ao_rebanho')->where('morte_id', $linha->id)->whereIn('animal_id', $quemSumiu)->pluck('animal_id')->map(fn ($a) => (int) $a)->all();
+            $faltam = array_diff($quemSumiu, $voltaram);
+            if ($faltam !== []) {
+                return $this->fato('sumico', (int) $linha->id, min($faltam), $linha->data_morte);
+            }
+        }
+
+        return null;
+    }
+
+    /** A volta ao rebanho: só para a saída (a saída com dia antes da volta é recusada). */
+    private function volta(array $fazendas, array $ids, string $desde): ?array
+    {
+        $linha = DB::table('voltas_ao_rebanho')->whereIn('fazenda_id', $fazendas)->whereIn('animal_id', $ids)->where('dia', '>=', $desde)
+            ->orderBy('dia')->orderBy('id')->first(['id', 'animal_id', 'dia']);
+
+        return $linha === null ? null : $this->fato('volta', (int) $linha->id, (int) $linha->animal_id, $linha->dia);
     }
 
     private function cio(array $fazendas, array $ids, string $desde): ?array
@@ -204,7 +273,12 @@ final class FatoQueSegura
     private function reclassificacao(string $tipo, string $tabela, array $fazendas, array $ids, string $desde): ?array
     {
         if (Schema::hasColumn($tabela, 'data')) {
-            return $this->deVarios($tipo, $tabela, 'data', $fazendas, $ids, $desde);
+            return $this->deVarios($tipo, $tabela, 'data', $fazendas, $ids, $desde, function ($q) use ($tipo, $tabela) {
+                $q->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', "{$tabela}.id")->where('desfazeres.tipo', $tipo));
+                if ($this->exceto !== null && $this->exceto['tipo'] === $tipo) {
+                    $q->where("{$tabela}.id", '!=', $this->exceto['id']);
+                }
+            });
         }
 
         // O instante em UTC: o dia da fazenda pode ser o anterior ao do UTC, por isso a folga de um dia.
@@ -227,19 +301,30 @@ final class FatoQueSegura
         return $linha === null ? null : $this->fato('venda', (int) $linha->id, (int) $linha->animal, $linha->dia);
     }
 
-    /** Pelo animal de ORIGEM, no dia da fazenda de origem (DAr12: o instante é UTC). */
+    /** Pelo animal de ORIGEM, no dia da transferência (`data`, DE8), a não desfeita. */
     private function transferencia(array $ids, string $desde): ?array
     {
-        $limite = Carbon::createFromFormat('!Y-m-d', $desde, 'UTC')->subDay()->format('Y-m-d').' 00:00:00';
-        $linhas = DB::table('transferencia_animal')->join('transferencias_fazenda', 'transferencias_fazenda.id', '=', 'transferencia_animal.transferencia_id')
-            ->whereIn('transferencia_animal.animal_origem_id', $ids)->where('transferencias_fazenda.data_transferencia', '>=', $limite)
-            ->orderBy('transferencias_fazenda.data_transferencia')->orderBy('transferencias_fazenda.id')->orderBy('transferencia_animal.animal_origem_id')
-            ->get(['transferencias_fazenda.id as id', 'transferencia_animal.animal_origem_id as animal', 'transferencias_fazenda.fazenda_origem_id as fazenda', 'transferencias_fazenda.data_transferencia as dia']);
+        $linha = DB::table('transferencia_animal')->join('transferencias_fazenda', 'transferencias_fazenda.id', '=', 'transferencia_animal.transferencia_id')
+            ->whereIn('transferencia_animal.animal_origem_id', $ids)->where('transferencias_fazenda.data', '>=', $desde)
+            ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'transferencias_fazenda.id')->where('desfazeres.tipo', 'transferencia'))
+            ->orderBy('transferencias_fazenda.data')->orderBy('transferencias_fazenda.id')->orderBy('transferencia_animal.animal_origem_id')
+            ->first(['transferencias_fazenda.id as id', 'transferencia_animal.animal_origem_id as animal', 'transferencias_fazenda.data as dia']);
 
-        foreach ($linhas as $l) {
-            $dia = $this->horario((int) $l->fazenda)->diaDe($l->dia);
-            if ($dia >= $desde) {
-                return ['tipo' => 'transferencia', 'id' => (int) $l->id, 'animal_id' => (int) $l->animal, 'data' => $dia];
+        return $linha === null ? null : $this->fato('transferencia', (int) $linha->id, (int) $linha->animal, $linha->dia);
+    }
+
+    /** Pelo animal que SAIU na troca (`saem`), no dia dela, a não desfeita: quem saiu não se desfaz de onde veio (LC2.5). */
+    private function troca(array $fazendas, array $ids, string $desde): ?array
+    {
+        $linhas = DB::table('trocas_animais')->whereIn('fazenda_id', $fazendas)->where('dia', '>=', $desde)
+            ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'trocas_animais.id')->where('desfazeres.tipo', 'troca'))
+            ->orderBy('dia')->orderBy('id')->get(['id', 'saem', 'dia']);
+
+        foreach ($linhas as $linha) {
+            $quemSaiu = array_map(fn ($s) => (int) ($s['animal_id'] ?? 0), json_decode((string) $linha->saem, true) ?: []);
+            $comuns = array_intersect($quemSaiu, $ids);
+            if ($comuns !== []) {
+                return $this->fato('troca', (int) $linha->id, min($comuns), $linha->dia);
             }
         }
 

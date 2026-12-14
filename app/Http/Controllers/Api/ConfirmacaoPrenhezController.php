@@ -7,6 +7,7 @@ use App\Models\Animal;
 use App\Models\ConfirmacaoPrenhez;
 use App\Services\Acesso;
 use App\Services\ConfirmacaoPrenhezService;
+use App\Support\Rebanho\PartosDoRebanho;
 use App\Support\ResumoDoAnimal;
 use Illuminate\Http\Request;
 
@@ -26,8 +27,13 @@ class ConfirmacaoPrenhezController extends Controller
 
         $confirmacoes = ConfirmacaoPrenhez::where('fazenda_id', $dados['fazenda_id'])->orderByDesc('data_confirmacao')->get();
         $animais = Animal::with('piquete:id,nome')->where('fazenda_id', $dados['fazenda_id'])->whereIn('id', $confirmacoes->pluck('vaca_id')->unique())->get()->keyBy('id');
+        // LC2.7: o dia do parto registrado (ou nulo), para o site tirar o parto previsto da lista.
+        $partos = PartosDoRebanho::registradoEm((int) $dados['fazenda_id'], $confirmacoes->map(fn (ConfirmacaoPrenhez $c) => (object) [
+            'id' => $c->id, 'vaca_id' => $c->vaca_id, 'resultado' => $c->resultado, 'data_confirmacao' => $c->data_confirmacao->format('Y-m-d'),
+        ]));
         $confirmacoes = $confirmacoes->map(fn (ConfirmacaoPrenhez $c) => array_merge($c->toArray(), [
             'vaca' => ResumoDoAnimal::de($animais[$c->vaca_id]),
+            'parto_registrado_em' => $partos[$c->id] ?? null,
         ]));
 
         return response()->json(['confirmacoes' => $confirmacoes]);

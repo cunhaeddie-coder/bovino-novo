@@ -130,7 +130,11 @@ class SchemaEstruturalTest extends TestCase
         ]);
     }
 
-    /** INV-052 — diferente de vendido/morto, transferido é terminal de verdade (sem mecanismo de correção nesta rodada). */
+    /**
+     * INV-052 — diferente de vendido/morto, transferido é terminal de verdade: nenhum `update` reabre a linha.
+     * A única exceção é o desfazer da transferência (INV-052 nova, LC2.26), que reabre a linha da origem uma vez por
+     * caminho próprio do serviço; sem esse caminho, o `update` ainda dá `LogicException`.
+     */
     public function test_animal_transferido_e_terminal_nunca_aceita_novo_update(): void
     {
         $fazenda = Fazenda::create(['nome' => 'A']);

@@ -62,6 +62,13 @@ class VendaController extends Controller
             $v->setAttribute('comprador', $canais[$v->id]['comprador']);
         });
 
+        // CV2 = A (14/12/2026): quantos animais da venda têm custo estimado ou pendente.
+        $marcas = $this->detalhes->marcasDeCustoDasVendas((int) $dados['fazenda_id'], $vendas);
+        $vendas->each(function (Venda $v) use ($marcas) {
+            $v->setAttribute('custo_estimados', $marcas[$v->id]['custo_estimados']);
+            $v->setAttribute('custo_pendentes', $marcas[$v->id]['custo_pendentes']);
+        });
+
         return response()->json(['vendas' => $vendas]);
     }
 

@@ -1,0 +1,85 @@
+<?php
+
+namespace App\Services\Rebanho;
+
+use App\Models\Animal;
+use App\Services\Acesso;
+use App\Support\Rebanho\PartosDoRebanho;
+use App\Support\RotuloDoAnimal;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * O que falta completar no rebanho (DA7, RB2, desenho 6): o sexo a sexar, a categoria que falta, o valor de desmama pendente
+ * (LC2.12: o nascido na fazenda, já desmamado, com custo zero e sem estimativa) e as sugestões ("A novilha nº 12 pariu em
+ * 05/12/2026. Passar para vaca?", LC2.15: a API só lista, o "Agora não" é do site). Só lê.
+ */
+class PendenciasDoRebanho
+{
+    /**
+     * Acrescenta a condição do valor pendente a uma consulta de animais (usada no filtro `pendente=1` e no Painel).
+     *
+     * @template T of \Illuminate\Database\Eloquent\Builder|\Illuminate\Database\Query\Builder
+     *
+     * @param  T  $consulta
+     * @return T
+     */
+    public static function valorPendente($consulta)
+    {
+        return $consulta->where('tipo_origem', 'nascido_na_fazenda')->whereNotNull('categoria')->where('categoria', '!=', 'bezerro')
+            ->where('custo_aquisicao', 0)->where('custo_e_estimativa', false);
+    }
+
+    /** @return array{a_sexar: int, sem_categoria: int, valor_de_desmama: list<int>, sugestoes: list<array{animal_id: int, frase: string}>} */
+    public function de(int $usuarioId, int $fazendaId): array
+    {
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
+
+        return $this->ler($fazendaId);
+    }
+
+    /** Sem a conferência de acesso: quem chama já a fez. @return array{a_sexar: int, sem_categoria: int, valor_de_desmama: list<int>, sugestoes: list<array{animal_id: int, frase: string}>} */
+    public function ler(int $fazendaId): array
+    {
+        $resumo = DB::table('animais')->where('fazenda_id', $fazendaId)->where('status', 'ativo')
+            ->selectRaw('COALESCE(SUM(CASE WHEN sexo = ? THEN 1 ELSE 0 END), 0) as a_sexar', [Animal::SEXO_A_SEXAR])
+            ->selectRaw('COALESCE(SUM(CASE WHEN categoria IS NULL THEN 1 ELSE 0 END), 0) as sem_categoria')
+            ->first();
+
+        $pendentes = self::valorPendente(DB::table('animais')->where('fazenda_id', $fazendaId)->where('status', 'ativo'))
+            ->orderBy('id')->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        return [
+            'a_sexar' => (int) $resumo->a_sexar,
+            'sem_categoria' => (int) $resumo->sem_categoria,
+            'valor_de_desmama' => $pendentes,
+            'sugestoes' => $this->sugestoes($fazendaId),
+        ];
+    }
+
+    /** A novilha (fêmea `jovem`, ativa) com parto não desfeito, vivo ou morto. @return list<array{animal_id: int, frase: string}> */
+    private function sugestoes(int $fazendaId): array
+    {
+        $novilhas = DB::table('animais')->where('fazenda_id', $fazendaId)->where('status', 'ativo')->where('sexo', Animal::SEXO_FEMEA)
+            ->where('categoria', 'jovem')->orderBy('id')->get(['id', 'sexo', 'categoria']);
+        if ($novilhas->isEmpty()) {
+            return [];
+        }
+
+        $partos = PartosDoRebanho::dias($fazendaId, $novilhas->pluck('id')->map(fn ($id) => (int) $id)->all());
+        $sugestoes = [];
+        foreach ($novilhas as $n) {
+            $dias = $partos[(int) $n->id] ?? [];
+            if ($dias === []) {
+                continue;
+            }
+            $dia = Carbon::createFromFormat('!Y-m-d', end($dias))->format('d/m/Y');
+            $sugestoes[] = [
+                'animal_id' => (int) $n->id,
+                'frase' => RotuloDoAnimal::de($n->sexo, $n->categoria, (int) $n->id, true)." pariu em {$dia}. Passar para vaca?",
+            ];
+        }
+
+        return $sugestoes;
+    }
+}

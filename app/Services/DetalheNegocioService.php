@@ -111,6 +111,7 @@ class DetalheNegocioService
                     'custo' => isset($custosDaVersao[$id]) ? $this->dinheiro($custosDaVersao[$id]) : null,
                     'lote_id' => $animal->lote_id,
                     'custo_e_media_do_lote' => $mediasDaVersao[$id] ?? false,
+                    'custo_e_estimativa' => (bool) $animal->custo_e_estimativa,
                     'sexo' => $animal->sexo,
                     'categoria' => $animal->categoria,
                     'raca' => $animal->raca,
@@ -163,9 +164,50 @@ class DetalheNegocioService
             'anulada' => $anulacao ? $anuladas[$anulacao->venda_original_id] : null,
             'desfeita' => $this->desfeitasDasVendas($fazendaId, [$venda->id])[$venda->id] ?? null,
             'origem' => $this->canaisDasVendas($fazendaId, [$venda->id])[$venda->id],
+            ...($this->marcasDeCustoDasVendas($fazendaId, collect([$venda]))[$venda->id]),
             'animais' => $montar($venda->animal_ids ?? [], $custosDe($venda->id), $mediaDe($venda->id)),
             'correcoes' => $correcoes,
         ];
+    }
+
+    /**
+     * CV2 = A (14/12/2026): a marca do custo de cada venda, pelo cadastro do animal. `custo_estimados`: animais da venda com
+     * `custo_e_estimativa`; `custo_pendentes`: nascido na fazenda, categoria não nula e não bezerro, custo gravado na venda
+     * igual a 0 e sem estimativa (a regra do valor pendente, LC2.12, sem exigir o animal ativo). Duas consultas para todas
+     * as vendas, nunca uma por venda.
+     *
+     * @param  Collection<int,Venda>  $vendas
+     * @return array<int,array{custo_estimados:int,custo_pendentes:int}> venda_id => contagens
+     */
+    public function marcasDeCustoDasVendas(int $fazendaId, Collection $vendas): array
+    {
+        $ids = $vendas->flatMap(fn (Venda $v) => $v->animal_ids ?? [])->unique()->values()->all();
+        $animais = $ids === [] ? collect() : Animal::where('fazenda_id', $fazendaId)->whereIn('id', $ids)
+            ->get(['id', 'tipo_origem', 'categoria', 'custo_e_estimativa'])->keyBy('id');
+        $custos = $ids === [] ? collect() : DB::table('venda_animal')->whereIn('venda_id', $vendas->pluck('id')->all())
+            ->get(['venda_id', 'animal_id', 'custo'])->groupBy('venda_id');
+
+        $resultado = [];
+        foreach ($vendas as $v) {
+            $custosDaVenda = ($custos->get($v->id) ?? collect())->mapWithKeys(fn ($l) => [$l->animal_id => (float) $l->custo]);
+            $estimados = 0;
+            $pendentes = 0;
+            foreach ($v->animal_ids ?? [] as $id) {
+                $a = $animais->get($id);
+                if (! $a) {
+                    continue;
+                }
+                if ($a->custo_e_estimativa) {
+                    $estimados++;
+                } elseif ($a->tipo_origem === 'nascido_na_fazenda' && $a->categoria !== null && $a->categoria !== 'bezerro'
+                    && (float) ($custosDaVenda[$id] ?? 0) === 0.0) {
+                    $pendentes++;
+                }
+            }
+            $resultado[$v->id] = ['custo_estimados' => $estimados, 'custo_pendentes' => $pendentes];
+        }
+
+        return $resultado;
     }
 
     /**
@@ -301,6 +343,7 @@ class DetalheNegocioService
                     }
                     break;
                 case 'morto':
+                case 'sumido':
                     $s['data'] = $animal->data_saida?->toDateString();
                     break;
                 case 'transferido':
@@ -321,7 +364,7 @@ class DetalheNegocioService
 
     /**
      * Origem de cada animal da venda (DA17): compra, transferência,
-     * patrimônio inicial, nascimento ou sem registro, nesta ordem.
+     * troca, patrimônio inicial, nascimento ou sem registro, nesta ordem.
      *
      * @param  Collection<int,Animal>  $animais  keyBy id
      * @return array<int,array<string,mixed>>
@@ -344,7 +387,17 @@ class DetalheNegocioService
         $transferencias = DB::table('transferencia_animal')
             ->join('transferencias_fazenda', 'transferencias_fazenda.id', '=', 'transferencia_animal.transferencia_id')
             ->whereIn('transferencia_animal.animal_destino_id', $ids)
-            ->pluck('transferencias_fazenda.data_transferencia', 'transferencia_animal.animal_destino_id')->all();
+            ->pluck('transferencias_fazenda.data', 'transferencia_animal.animal_destino_id')->all();
+
+        // E4-A2.10: o animal que entrou por uma troca (`tipo_origem` `troca`): o dia da troca e a contraparte, que a troca desfeita não perde.
+        $trocas = [];
+        $dasTrocas = $animais->contains(fn (Animal $a) => $a->tipo_origem === 'troca')
+            ? DB::table('trocas_animais')->where('fazenda_id', $fazendaId)->orderBy('id')->get(['dia', 'contraparte', 'entram']) : collect();
+        foreach ($dasTrocas as $t) {
+            foreach (json_decode((string) $t->entram, true) ?: [] as $entrou) {
+                $trocas[(int) $entrou['animal_id']] ??= ['dia' => substr((string) $t->dia, 0, 10), 'contraparte' => $t->contraparte];
+            }
+        }
 
         $entradas = DB::table('entrada_patrimonio_inicial_animais')
             ->join('entradas_patrimonio_inicial', 'entradas_patrimonio_inicial.id', '=', 'entrada_patrimonio_inicial_animais.entrada_id')
@@ -352,15 +405,15 @@ class DetalheNegocioService
             ->whereIn('entrada_patrimonio_inicial_animais.animal_id', $ids)
             ->pluck('entradas_patrimonio_inicial.data_referencia', 'entrada_patrimonio_inicial_animais.animal_id')->all();
 
-        // A chegada é o dia do destino, a fazenda do detalhe (DAr13, FU5).
-        $horario = HojeDaFazenda::de($fazendaId);
-
+        // A chegada é o dia da transferência (`data`, DE8): o dia escolhido, igual nas duas fazendas.
         $resultado = [];
         foreach ($animais as $id => $animal) {
             if (isset($compras[$id])) {
                 $resultado[$id] = ['tipo' => 'compra', 'data' => Carbon::parse($compras[$id]->data_compra)->toDateString(), 'fornecedor' => $compras[$id]->nome];
             } elseif (isset($transferencias[$id])) {
-                $resultado[$id] = ['tipo' => 'transferencia', 'data' => $horario->diaDe($transferencias[$id]), 'fornecedor' => null];
+                $resultado[$id] = ['tipo' => 'transferencia', 'data' => substr((string) $transferencias[$id], 0, 10), 'fornecedor' => null];
+            } elseif (isset($trocas[$id])) {
+                $resultado[$id] = ['tipo' => 'troca', 'data' => $trocas[$id]['dia'], 'fornecedor' => null, 'contraparte' => $trocas[$id]['contraparte']];
             } elseif (isset($entradas[$id])) {
                 $resultado[$id] = ['tipo' => 'patrimonio_inicial', 'data' => Carbon::parse($entradas[$id])->toDateString(), 'fornecedor' => null];
             } elseif ($animal->tipo_origem === 'nascido_na_fazenda') {

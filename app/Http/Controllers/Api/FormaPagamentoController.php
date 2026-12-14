@@ -38,7 +38,7 @@ class FormaPagamentoController extends Controller
         }
 
         $origem = app(OrigemDaConta::class);
-        $lidas = $query->orderBy('vencimento')->get();
+        $lidas = $query->orderBy('vencimento')->orderBy('id')->get();
         // E4-A1.12 (DE9): cada parcela traz `numero_pagamento` e `cancelada_em` (as colunas) e `pagamentos_desfeitos`.
         $desfeitos = app(PagamentosDesfeitos::class)->das((int) $dados['fazenda_id'], $lidas->pluck('id')->all());
         $formas = $lidas->map(function (FormaPagamento $forma) use ($origem, $desfeitos) {

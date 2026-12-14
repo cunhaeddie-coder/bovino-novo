@@ -10,7 +10,7 @@ class TransferenciaFazenda extends Model
 {
     protected $table = 'transferencias_fazenda';
 
-    protected $fillable = ['fazenda_origem_id', 'fazenda_destino_id', 'chave_idempotencia', 'data_transferencia'];
+    protected $fillable = ['fazenda_origem_id', 'fazenda_destino_id', 'chave_idempotencia', 'data_transferencia', 'data'];
 
     protected $casts = [
         'data_transferencia' => 'datetime',

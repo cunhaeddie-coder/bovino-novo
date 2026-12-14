@@ -319,6 +319,30 @@ class AnularVendaTest extends TestCase
         $this->assertSame($depois, $this->foto());
     }
 
+    /** Achado da revisão do pacote 1 — a chave de reenvio da anulação de uma venda não anula outra: recusa, sem efeito. */
+    public function test_a_chave_da_anulacao_de_outra_venda_e_recusada_e_o_reenvio_da_mesma_continua_devolvendo(): void
+    {
+        $a = $this->vender(null, 'venda-a');
+        $outros = collect([733.90, 951.25])
+            ->map(fn (float $custo) => Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => $custo, 'status' => 'ativo'])->id)->all();
+        $b = $this->vendas->registrar($this->jose, $this->fazenda, $outros, 3920.00, self::DIA_DA_VENDA.' 10:00:00', 'venda-b')['venda'];
+        $anulacaoDeA = $this->vendas->anular($this->jose, $a->id, 'anular-a');
+        $antes = $this->foto();
+
+        try {
+            $this->vendas->anular($this->jose, $b->id, 'anular-a');
+            $this->fail('A chave da anulação da venda A não pode anular a venda B.');
+        } catch (DomainException $e) {
+            $this->assertStringContainsString('A chave de reenvio já pertence a outra venda', $e->getMessage());
+        }
+
+        $this->assertSame($antes, $this->foto());
+        $this->assertSame('vendido', Animal::find($outros[0])->status, 'a venda B continua valendo');
+        $reenvio = $this->vendas->anular($this->jose, $a->id, 'anular-a'); // o controle: a mesma venda devolve a mesma anulação
+        $this->assertTrue($reenvio['reenvio_detectado']);
+        $this->assertSame($anulacaoDeA['venda']->id, $reenvio['venda']->id);
+    }
+
     /** C6 — o reenvio simultâneo: o primeiro envio termina entre a conferência e a transação do segundo. O segundo reconhece, não recusa. */
     public function test_reenvio_simultaneo_do_anular_devolve_o_registro_em_vez_de_recusar(): void
     {

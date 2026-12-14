@@ -274,10 +274,10 @@ class LeitoresDoDesfazerTest extends TestCase
         $anulacao = Venda::where('anulacao', true)->sole();
 
         $daCompra = $this->auth()->getJson("/api/animais/{$c['animais'][0]}?fazenda_id={$this->fazenda}")->assertOk()->json('historico');
-        $this->assertSame([['data' => '2026-12-07', 'tipo' => 'compra_desfeita', 'compra_id' => $c['compra'], 'por' => 'Bruno Costa']], $daCompra);
+        $this->assertSame([['data' => '2026-12-07', 'tipo' => 'compra_desfeita', 'compra_id' => $c['compra'], 'por' => 'Bruno Costa', 'fazenda' => null]], $daCompra);
 
         $doVendido = $this->auth()->getJson("/api/animais/{$vendido->id}?fazenda_id={$this->fazenda}")->assertOk()->json('historico');
-        $this->assertSame([['data' => '2026-12-09', 'tipo' => 'venda_anulada', 'venda_id' => $venda->id, 'anulacao_id' => $anulacao->id, 'por' => 'Bruno Costa']], $doVendido);
+        $this->assertSame([['data' => '2026-12-09', 'tipo' => 'venda_anulada', 'venda_id' => $venda->id, 'anulacao_id' => $anulacao->id, 'por' => 'Bruno Costa', 'fazenda' => null]], $doVendido);
 
         $semNada = $this->animal(800.10);
         $this->assertSame([], $this->auth()->getJson("/api/animais/{$semNada->id}?fazenda_id={$this->fazenda}")->json('historico'));

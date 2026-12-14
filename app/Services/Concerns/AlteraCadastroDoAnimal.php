@@ -47,4 +47,21 @@ trait AlteraCadastroDoAnimal
             'chave_idempotencia' => $chave,
         ]);
     }
+
+    /**
+     * A trilha da correção do cadastro (E4-A2.09, LC2.27): uma linha com todos os campos que mudaram, cada um com o valor de antes
+     * e o de depois, a `acao` `corrigir` e o motivo (opcional).
+     *
+     * @param  array<string, mixed>  $antes
+     * @param  array<string, mixed>  $depois
+     */
+    private function gravarCorrecao(int $usuarioId, Animal $animal, array $antes, array $depois, ?string $motivo, string $chave): AnimalCadastroHistorico
+    {
+        return AnimalCadastroHistorico::create([
+            'fazenda_id' => $animal->fazenda_id,
+            'usuario_id' => $usuarioId,
+            'alteracoes' => [['animal_id' => $animal->id, 'acao' => 'corrigir', 'antes' => $antes, 'depois' => $depois, 'motivo' => $motivo]],
+            'chave_idempotencia' => $chave,
+        ]);
+    }
 }

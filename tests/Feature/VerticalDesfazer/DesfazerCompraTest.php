@@ -13,8 +13,10 @@ use App\Models\Papel;
 use App\Models\Titular;
 use App\Models\Usuario;
 use App\Models\Venda;
+use App\Services\Desfazer\DesfazerNascimentoService;
 use App\Services\MarcacaoCioService;
 use App\Services\MorteService;
+use App\Services\NascimentoService;
 use App\Services\NegociacaoService;
 use App\Services\OutboxService;
 use App\Services\PesagemService;
@@ -454,5 +456,50 @@ class DesfazerCompraTest extends TestCase
 
         $this->desfazerCompra($c['compra'], 'desfaz-comum')->assertStatus(201);
         $this->assertSame(1, DB::table('desfazeres')->count());
+    }
+
+    // ---- o parto como mãe segura (DE5, LC2.5, LC2.9) ---------------------------------------------------
+
+    /** @return array{compra: int, animais: list<int>} a compra de uma vaca (R$ 3.150,00) e de um garrote (R$ 2.680,00) */
+    private function comprarUmaVaca(): array
+    {
+        return $this->comprarGarrotes('2026-12-03', 'compra-vaca', [
+            ['quantidade' => 1, 'sexo' => 'femea', 'categoria' => 'adulto', 'raca' => 'Nelore', 'preco_por_cabeca' => '3150.00'],
+            ['quantidade' => 1, 'sexo' => 'macho', 'categoria' => 'jovem', 'raca' => 'Nelore', 'preco_por_cabeca' => '2680.00'],
+        ]);
+    }
+
+    public function test_o_parto_da_vaca_comprada_segura_o_desfazer_da_compra_e_o_nascimento_desfeito_solta(): void
+    {
+        Carbon::setTestNow('2026-12-08 15:00:00');
+        $c = $this->comprarUmaVaca();
+        $vaca = $c['animais'][0];
+        $nascimento = app(NascimentoService::class)->registrar($this->usuarioId, $this->fazenda, [['sexo' => 'femea', 'mae_id' => $vaca]], '2026-12-06', 'parto-vaca')['nascimento'];
+        $bezerra = (int) $nascimento->animal_ids[0];
+
+        $this->recusadoSemEfeito($c['compra'], "Não dá para desfazer: a vaca nº {$vaca} teve um parto em 06/12/2026. Desfaça o nascimento antes.", [
+            'tipo' => 'nascimento', 'id' => $bezerra, 'animal_id' => $vaca, 'data' => '2026-12-06',
+        ]);
+        $this->assertSame('ativo', DB::table('animais')->where('id', $vaca)->value('status'));
+
+        // controle: com o nascimento desfeito, a compra se desfaz
+        app(DesfazerNascimentoService::class)->desfazer($this->usuarioId, $this->fazenda, $nascimento->id, 'desfaz-parto-vaca');
+        $this->desfazerCompra($c['compra'], 'desfaz-compra-depois-do-parto')->assertStatus(201);
+        $this->assertSame('desfeito', DB::table('animais')->where('id', $vaca)->value('status'));
+    }
+
+    public function test_o_parto_de_nascido_morto_fica_na_mae_e_segura_o_desfazer_da_compra(): void
+    {
+        Carbon::setTestNow('2026-12-09 15:00:00');
+        $c = $this->comprarUmaVaca();
+        $vaca = $c['animais'][0];
+        $nascimento = app(NascimentoService::class)->registrar($this->usuarioId, $this->fazenda, [['nasceu_morto' => true, 'mae_id' => $vaca]], '2026-12-07', 'parto-morto')['nascimento'];
+
+        $this->recusadoSemEfeito($c['compra'], "Não dá para desfazer: a vaca nº {$vaca} teve um parto em 07/12/2026. Desfaça o nascimento antes.", [
+            'tipo' => 'nascimento', 'id' => $nascimento->id, 'animal_id' => $vaca, 'data' => '2026-12-07',
+        ]);
+
+        app(DesfazerNascimentoService::class)->desfazer($this->usuarioId, $this->fazenda, $nascimento->id, 'desfaz-parto-morto');
+        $this->desfazerCompra($c['compra'], 'desfaz-compra-depois-do-morto')->assertStatus(201);
     }
 }

@@ -9,7 +9,7 @@ class TransferenciaAnimal extends Model
 {
     protected $table = 'transferencia_animal';
 
-    protected $fillable = ['transferencia_id', 'animal_origem_id', 'animal_destino_id'];
+    protected $fillable = ['transferencia_id', 'animal_origem_id', 'animal_destino_id', 'lote_id'];
 
     public function transferencia(): BelongsTo
     {

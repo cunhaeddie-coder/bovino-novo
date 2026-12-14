@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Route;
 Route::get('/configuracoes', [ConfiguracaoController::class, 'index']);
 Route::get('/configuracoes/historico', [ConfiguracaoController::class, 'historico']);
 Route::put('/configuracoes/pastagem', [ConfiguracaoController::class, 'gravarPastagem']);
+Route::put('/configuracoes/desmama', [ConfiguracaoController::class, 'gravarDesmama']);
 Route::post('/configuracoes/tipos-pastagem', [ConfiguracaoController::class, 'criarTipo']);
 Route::put('/configuracoes/tipos-pastagem/{tipo}', [ConfiguracaoController::class, 'renomearTipo'])->whereNumber('tipo');
 Route::post('/configuracoes/tipos-pastagem/{tipo}/arquivar', [ConfiguracaoController::class, 'arquivarTipo'])->whereNumber('tipo');

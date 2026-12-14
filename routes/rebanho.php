@@ -4,8 +4,35 @@
 // Incluído dentro do grupo auth:sanctum de routes/api.php.
 
 use App\Http\Controllers\Api\AnimalController;
+use App\Http\Controllers\Api\Rebanho\CorrecaoCadastroController;
+use App\Http\Controllers\Api\Rebanho\DesmamaController;
+use App\Http\Controllers\Api\Rebanho\MorteController;
+use App\Http\Controllers\Api\Rebanho\NascimentoController;
+use App\Http\Controllers\Api\Rebanho\ReclassificacaoController;
+use App\Http\Controllers\Api\Rebanho\TransferenciaController;
+use App\Http\Controllers\Api\Rebanho\TrocaController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/animais/{animal}/nome', [AnimalController::class, 'nomear'])->whereNumber('animal');
 Route::post('/animais/{animal}/funcao-reprodutiva', [AnimalController::class, 'funcaoReprodutiva'])->whereNumber('animal');
 Route::get('/animais/{animal}', [AnimalController::class, 'show'])->whereNumber('animal');
+Route::post('/transferencias', [TransferenciaController::class, 'store']);
+Route::post('/transferencias/{transferencia}/desfazer', [TransferenciaController::class, 'desfazer'])->whereNumber('transferencia');
+Route::post('/animais/{animal}/corrigir-cadastro', [CorrecaoCadastroController::class, 'corrigir'])->whereNumber('animal');
+Route::get('/trocas', [TrocaController::class, 'index']);
+Route::post('/trocas', [TrocaController::class, 'store']);
+Route::post('/trocas/{troca}/desfazer', [TrocaController::class, 'desfazer'])->whereNumber('troca');
+
+// E4-A2.10 (LC2.3): o nascimento, a desmama, a morte ou o sumiço, a volta e as mudanças de categoria e de finalidade, cada um com o desfazer.
+Route::post('/nascimentos', [NascimentoController::class, 'store']);
+Route::post('/nascimentos/{nascimento}/desfazer', [NascimentoController::class, 'desfazer'])->whereNumber('nascimento');
+Route::post('/desmamas', [DesmamaController::class, 'store']);
+Route::post('/desmamas/usar-valor', [DesmamaController::class, 'usarValor']);
+Route::post('/desmamas/{desmama}/desfazer', [DesmamaController::class, 'desfazer'])->whereNumber('desmama');
+Route::post('/mortes', [MorteController::class, 'store']);
+Route::post('/mortes/{morte}/desfazer', [MorteController::class, 'desfazer'])->whereNumber('morte');
+Route::post('/animais/{animal}/volta', [MorteController::class, 'volta'])->whereNumber('animal');
+Route::post('/reclassificacoes/categoria', [ReclassificacaoController::class, 'categoria']);
+Route::post('/reclassificacoes/finalidade', [ReclassificacaoController::class, 'finalidade']);
+Route::post('/reclassificacoes/categoria/{reclassificacao}/desfazer', [ReclassificacaoController::class, 'desfazerCategoria'])->whereNumber('reclassificacao');
+Route::post('/reclassificacoes/finalidade/{reclassificacao}/desfazer', [ReclassificacaoController::class, 'desfazerFinalidade'])->whereNumber('reclassificacao');

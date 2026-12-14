@@ -10,7 +10,7 @@ class Nascimento extends Model
 {
     protected $table = 'nascimentos';
 
-    protected $fillable = ['fazenda_id', 'animal_ids', 'data_nascimento', 'chave_idempotencia'];
+    protected $fillable = ['fazenda_id', 'mae_id', 'animal_ids', 'mortos', 'modo', 'data_nascimento', 'chave_idempotencia'];
 
     protected $casts = [
         'animal_ids' => 'array',

@@ -9,6 +9,8 @@ use App\Models\Lancamento;
 use App\Models\Pesagem;
 use App\Models\Piquete;
 use App\Models\Venda;
+use App\Services\Desfazer\DesfazerNascimentoService;
+use App\Services\NascimentoService;
 use App\Services\OutboxService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -421,5 +423,29 @@ class DesfazerPagamentoComAnimalTest extends TestCase
         app(OutboxService::class)->processarPendentes();
         $this->assertNotNull($this->lancamentoDe($p, ':pagamento-2:desfeito'));
         $this->assertEqualsWithDelta(0.00, $this->saldoDaCarteira(), 0.001);
+    }
+
+    public function test_a_receber_o_animal_recebido_que_pariu_e_recusado_com_a_frase_e_o_nascimento_desfeito_solta(): void
+    {
+        [$fazenda, $usuario, $token] = $this->fazendaComDono('jose@x.com');
+        $p = $this->parcela($fazenda, 'a_receber', 3320.75, 'Venda de vacas');
+        $this->liquidar($token, $p->id, ['meio' => 'especie', 'valor_animal' => 3320.75])->assertOk();
+        $recebido = Animal::findOrFail($p->fresh()->animal_id);
+        $recebido->update(['sexo' => 'femea', 'categoria' => 'adulto']);
+        $nascimento = app(NascimentoService::class)->registrar($usuario, $fazenda, [['sexo' => 'femea', 'mae_id' => $recebido->id]], $this->hoje(), 'parto-recebida')['nascimento'];
+        $antes = $this->efeitos();
+
+        $r = $this->desfazer($token, $p->id)->assertStatus(422);
+
+        $this->assertSame("Não dá para desfazer: a vaca nº {$recebido->id} teve um parto em ".Carbon::createFromFormat('!Y-m-d', $this->hoje())->format('d/m/Y').'. Desfaça o nascimento antes.', $r->json('mensagem'));
+        $this->assertSame('nascimento', $r->json('fato.tipo'));
+        $this->assertSame($antes, $this->efeitos());
+        $this->assertSame('ativo', $recebido->fresh()->status);
+        $this->assertNotNull($p->fresh()->pago_em);
+
+        // controle: com o nascimento desfeito, o pagamento se desfaz
+        app(DesfazerNascimentoService::class)->desfazer($usuario, $fazenda, $nascimento->id, 'desfaz-parto-recebida');
+        $this->desfazer($token, $p->id)->assertStatus(201);
+        $this->assertSame('desfeito', $recebido->fresh()->status);
     }
 }

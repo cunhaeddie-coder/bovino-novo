@@ -127,7 +127,8 @@ class HorarioNosNegociosTest extends TestCase
     }
 
     #[DataProvider('osQuatroRelogios')]
-    public function test_a_transferencia_sai_no_dia_da_origem_e_chega_no_dia_do_destino(string $relogio, string $goias, string $ms, string $acre): void
+    /** LC2.22 (DE8): o dia é um só, a saída da origem e a chegada do destino; sem dia no pedido, vale o hoje mais antigo das duas (o do Acre). */
+    public function test_a_transferencia_sem_dia_vale_o_menor_hoje_das_duas_fazendas_na_saida_e_na_chegada(string $relogio, string $goias, string $ms, string $acre): void
     {
         $f = $this->fazendasDoMesmoTitular();
         $dono = $f['donos']['goias'];
@@ -137,7 +138,7 @@ class HorarioNosNegociosTest extends TestCase
 
         app(TransferenciaFazendaService::class)->transferir($dono->id, $f['goias']->id, $f['acre']->id, [$animal->id], 'transf-go-ac');
 
-        $this->assertSame($goias, $animal->fresh()->data_saida->format('Y-m-d'), 'saiu no dia de Goiás');
+        $this->assertSame($acre, $animal->fresh()->data_saida->format('Y-m-d'), 'saiu no dia único, o hoje mais antigo das duas');
         $destino = DB::table('transferencia_animal')->where('animal_origem_id', $animal->id)->value('animal_destino_id');
         $donoDoAcre = $f['donos']['acre'];
         $venda = app(VendaService::class)->registrar($donoDoAcre->id, $f['acre']->id, [$destino], 2780.00, '2026-12-09 10:00:00', 'venda-acre')['venda'];
