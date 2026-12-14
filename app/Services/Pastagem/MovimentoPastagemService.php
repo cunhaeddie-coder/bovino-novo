@@ -37,7 +37,7 @@ class MovimentoPastagemService
 
     private const CATEGORIAS = ['bezerro', 'jovem', 'adulto', 'reprodutor'];
 
-    private const COLUNAS_DO_ANIMAL = ['id', 'sexo', 'categoria', 'piquete_id', 'status'];
+    private const COLUNAS_DO_ANIMAL = ['id', 'sexo', 'categoria', 'piquete_id', 'status', 'data_entrada'];
 
     // ------------------------------------------------------------------ mover
 
