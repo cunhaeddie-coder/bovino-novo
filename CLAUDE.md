@@ -99,7 +99,7 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
   - cada parte que entra no ar para o produtor testar ganha os seus passos no roteiro da etapa, na Documentação do admin (`bovino-novo/roteiro-teste-<etapa>`);
   - cada passo tem um código fixo, o "Esperado" com o texto exato da tela e as opções A (funcionou), B (estranhei) e C (não consegui testar);
   - no início de cada sessão, ler as respostas com `bash _Agencia/ferramentas/enviar-documentacao.sh --respostas bovino-novo roteiro-teste-<etapa>`;
-  - erro vira correção, que vai ao ar com o "pode"; pergunta vira resposta escrita no próprio passo; recomendação fica guardada para o produtor decidir.
+  - erro vira correção, que vai ao ar pela autorização permanente da R1; pergunta vira resposta escrita no próprio passo; recomendação fica guardada para o produtor decidir.
   - Roteiro em markdown solto ou no chat não conta.
 
 ### R6. Segredos
