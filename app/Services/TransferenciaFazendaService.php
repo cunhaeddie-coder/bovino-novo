@@ -83,8 +83,7 @@ class TransferenciaFazendaService
         // INV-050 — só entre Fazendas do MESMO Titular, nunca nulo.
         if ($fazendaOrigem->titular_id === null || $fazendaOrigem->titular_id !== $fazendaDestino->titular_id) {
             throw new DomainException(
-                'Transferência sem evento comercial só é permitida entre Fazendas do mesmo Titular. '
-                .'Fazendas sem Titular vinculado ou de Titulares diferentes precisam de uma Venda/Compra formal.'
+                "A {$fazendaDestino->nomeNaFrase()} é de outro titular. Só se transfere entre fazendas do mesmo titular: para levar os animais para lá, lance uma venda."
             );
         }
 

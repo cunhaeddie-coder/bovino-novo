@@ -140,6 +140,7 @@ class TransferenciaFazendaDominioTest extends TestCase
         $animal = $this->criarAnimalAtivo($this->fazendaOrigemId);
 
         $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('A Fazenda Outro Titular é de outro titular. Só se transfere entre fazendas do mesmo titular: para levar os animais para lá, lance uma venda.');
         $this->service->transferir($this->usuarioId, $this->fazendaOrigemId, $fazendaOutroTitular->id, [$animal->id], 'chave-1');
     }
 
