@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\Animal;
-use App\Models\ConfiguracaoFazenda;
 use App\Models\Desfazer;
 use App\Models\FormaPagamento;
 use App\Models\LancamentoFiscal;
@@ -94,32 +93,15 @@ class VendaService
      * ordem da DA23, antes do fornecedor e das fazendas). Com elas, a venda não trava de novo: nenhuma trava nova depois da
      * primeira gravação (DA13). Sem elas (a venda direta), a venda trava pela `Travas::animais`.
      *
-     * `$recusaCustoPendente`: a recusa do custo pendente (CV1, DCV1). A conclusão da negociação a passa como `false`
-     * (DCV2): o Marketplace espera a resposta da CV1-M.
+     * `$recusaCustoPendente`: a recusa do custo pendente (CV1, DCV1). A conclusão da negociação a passa como `false` só
+     * quando quem confirma por último é o comprador (DCV2, VP3 = A): ele não vê o custo de outra fazenda, e a venda fecha marcada
+     * "custo pendente" (CV2). A confirmação do vendedor recusa.
      */
     /** CV1-F1 (aprovada): o valor de desmama do sexo não está nas Configurações. Troca a frase aqui, numa linha. */
     public const CUSTO_PENDENTE_SEM_VALOR = '%s está com o custo pendente. Informe o valor de desmama nas Configurações antes de vender.';
 
-    /** CV1-F2 (proposta): o valor do sexo já está nas Configurações, e ninguém o aplicou ao animal. */
+    /** CV1-F2 (aprovada, VP1 = A): o valor do sexo já está nas Configurações, e ninguém o aplicou ao animal. */
     public const CUSTO_PENDENTE_COM_VALOR = '%s está com o custo pendente. Use o valor de desmama das Configurações antes de vender.';
-
-    /**
-     * CV1 = A (DCV1): cita o primeiro pendente na ordem de id. As Configurações são lidas sem trava, só para escolher a frase.
-     *
-     * @param  Collection<int, Animal>  $animais  feitos das linhas travadas
-     */
-    private function recusarCustoPendente(int $fazendaId, Collection $animais): void
-    {
-        $pendente = $animais->sortBy('id')->first(fn (Animal $a) => PendenciasDoRebanho::linhaPendente((object) $a->getAttributes()));
-        if ($pendente === null) {
-            return;
-        }
-
-        $valor = ConfiguracaoFazenda::where('fazenda_id', $fazendaId)->first()?->valorDeDesmama($pendente->sexo);
-        $frase = $valor === null ? self::CUSTO_PENDENTE_SEM_VALOR : self::CUSTO_PENDENTE_COM_VALOR;
-
-        throw new DomainException(sprintf($frase, RotuloDoAnimal::de($pendente->sexo, $pendente->categoria, (int) $pendente->id, true)));
-    }
 
     public function registrarSemAcesso(int $usuarioId, int $fazendaId, array $animalIds, float $valorBruto, string $dataVenda, string $chaveIdempotencia, ?array $parcelas = null, ?Collection $animaisJaTravados = null, bool $recusaCustoPendente = true): array
     {
@@ -183,7 +165,9 @@ class VendaService
                 // CV1 = A (DCV1): o animal com o custo pendente não sai por venda. Lê os `$animais` feitos das linhas
                 // travadas (DCV5), antes do primeiro efeito, e a transação de fora se desfaz inteira.
                 if ($recusaCustoPendente) {
-                    $this->recusarCustoPendente($fazendaId, $animais);
+                    PendenciasDoRebanho::recusarCustoPendente(
+                        $fazendaId, $animais->map(fn (Animal $a) => (object) $a->getAttributes()), self::CUSTO_PENDENTE_SEM_VALOR, self::CUSTO_PENDENTE_COM_VALOR
+                    );
                 }
 
                 // INV-008 — a saída, o pagamento à vista e o lançamento fiscal

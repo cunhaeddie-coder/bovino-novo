@@ -10,6 +10,7 @@ use App\Models\Kyc;
 use App\Models\Negociacao;
 use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Services\Rebanho\PendenciasDoRebanho;
 use App\Support\DivisaoIgual;
 use App\Support\HojeDaFazenda;
 use DomainException;
@@ -272,18 +273,30 @@ class NegociacaoService
                 $travas->fazendas([$vendedoraId, $compradoraId, ...$outras->pluck('fazenda_compradora_id')->all()]);
             }
 
+            // VP3 = A (DCV14): o vendedor que confirma primeiro não conclui, e a venda ainda pode acontecer: o animal pendente é
+            // recusado com a frase da venda, antes de gravar a confirmação. Leitura comum, sem trava nova (DCV15); a ordem das
+            // travas não muda. Se algum animal já não está ativo na fazenda vendedora, grava como hoje: a conclusão vai cancelar.
+            if ($lado === 'vendedor' && ! $conclui) {
+                $linhas = DB::table('animais')->whereIn('id', $animalIds)->orderBy('id')->get();
+                $todosAtivos = $linhas->count() === count($animalIds)
+                    && $linhas->every(fn (object $a) => $a->status === 'ativo' && (int) $a->fazenda_id === $vendedoraId);
+                if ($todosAtivos) {
+                    PendenciasDoRebanho::recusarCustoPendente($vendedoraId, $linhas, VendaService::CUSTO_PENDENTE_SEM_VALOR, VendaService::CUSTO_PENDENTE_COM_VALOR);
+                }
+            }
+
             $negociacao->update(["confirmado_{$lado}_em" => now(), "confirmado_{$lado}_por" => $usuarioId]);
 
             if (! $conclui) {
                 return ['reenvio_detectado' => false, 'negociacao' => $negociacao->fresh()];
             }
 
-            return $this->concluir($usuarioId, $negociacao, $anuncio, $animais, $outras, $fornecedor, $horarioDoVendedor, $horarioDoComprador);
+            return $this->concluir($usuarioId, $negociacao, $anuncio, $animais, $outras, $fornecedor, $horarioDoVendedor, $horarioDoComprador, $lado === 'vendedor');
         });
     }
 
     // 2ª confirmação: reconfere os animais (já travados) e cria venda e compra.
-    private function concluir(int $usuarioId, Negociacao $negociacao, Anuncio $anuncio, Collection $animais, Collection $outras, Fornecedor $fornecedor, HojeDaFazenda $horarioDoVendedor, HojeDaFazenda $horarioDoComprador): array
+    private function concluir(int $usuarioId, Negociacao $negociacao, Anuncio $anuncio, Collection $animais, Collection $outras, Fornecedor $fornecedor, HojeDaFazenda $horarioDoVendedor, HojeDaFazenda $horarioDoComprador, bool $recusaCustoPendente): array
     {
         $animalIds = $animais->pluck('id')->map(fn ($id) => (int) $id)->all();
         $esperados = $anuncio->animais()->count();
@@ -307,9 +320,9 @@ class NegociacaoService
             $negociacao->chave_idempotencia.':venda',
             null,
             $animais,
-            // DCV2: o Marketplace fica fora da recusa do custo pendente até a resposta da CV1-M (a segunda confirmação
-            // pode ser do comprador, que não vê o custo de outra fazenda).
-            recusaCustoPendente: false
+            // DCV2 (VP3 = A): recusa quando o vendedor confirma por último. Se for o comprador, ele não vê o custo de outra
+            // fazenda: a venda fecha marcada "custo pendente" (CV2).
+            recusaCustoPendente: $recusaCustoPendente
         )['venda'];
 
         $compra = app(CompraService::class)->registrarSemAcesso(

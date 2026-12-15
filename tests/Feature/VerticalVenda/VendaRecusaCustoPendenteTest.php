@@ -20,18 +20,17 @@ use App\Services\SeparacaoVendaService;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use Tests\Feature\VerticalVenda\Concerns\VendeNoMarketplace;
 use Tests\TestCase;
 
 /**
  * CV1 = A (14/12/2026), DCV1 a DCV3: um animal com o custo pendente (nascido na fazenda, fora de bezerro, custo 0 e sem
  * estimativa) não sai por venda. A recusa mora no `VendaService::registrarSemAcesso`, por onde passam a Nova venda, o
- * pagamento com animal e a conclusão da GTA e da separação. O Marketplace fica de fora até a resposta da CV1-M.
+ * pagamento com animal e a conclusão da GTA e da separação. O Marketplace tem a recusa dele (VP3 = A, 15/12/2026) no
+ * `MarketplaceRecusaCustoPendenteTest`: a venda do Marketplace passa por aqui só na confirmação do vendedor.
  */
 class VendaRecusaCustoPendenteTest extends TestCase
 {
     use RefreshDatabase;
-    use VendeNoMarketplace;
 
     private const F1 = 'O garrote nº %d está com o custo pendente. Informe o valor de desmama nas Configurações antes de vender.';
 
@@ -257,18 +256,6 @@ class VendaRecusaCustoPendenteTest extends TestCase
         $this->assertStringContainsString('não pertencem a esta Fazenda', $r->json('mensagem'));
         $this->assertStringNotContainsString('custo pendente', $r->json('mensagem'));
         $this->assertSame($antes, $this->retrato());
-    }
-
-    /** DCV2: até a resposta da CV1-M, a venda do Marketplace grava o pendente como hoje, e a CV2 a marca. */
-    public function test_conclusao_do_marketplace_com_pendente_grava_como_hoje(): void
-    {
-        $pendente = $this->nascido('jovem', 'macho');
-
-        $venda = $this->vendaDoMarketplace($this->fazendaA, $this->donoA, [$pendente->id], 5230.00, 'neg-cvp');
-
-        $this->assertSame('0.00', (string) $venda->cpv);
-        $this->assertSame('vendido', $pendente->fresh()->status);
-        $this->ana()->getJson("/api/vendas/{$venda->id}?fazenda_id={$this->fazendaA}")->assertOk()->assertJsonPath('venda.custo_pendentes', 1);
     }
 
     public function test_usar_valor_continua_recusando_o_animal_que_nao_esta_pendente_com_a_frase_de_hoje(): void

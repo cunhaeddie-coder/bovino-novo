@@ -6,6 +6,7 @@ use App\Models\Animal;
 use App\Models\Anuncio;
 use App\Models\Fazenda;
 use App\Models\Kyc;
+use App\Services\Rebanho\PendenciasDoRebanho;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +23,12 @@ use Illuminate\Support\Facades\DB;
  */
 class AnuncioService
 {
+    /** VP3 = A (aprovada): o valor de desmama do sexo não está nas Configurações. */
+    public const CUSTO_PENDENTE_SEM_VALOR = '%s está com o custo pendente. Informe o valor de desmama nas Configurações antes de anunciar.';
+
+    /** VP3 = A (derivada da CV1-F2 aprovada, "vender" trocado por "anunciar"): o valor do sexo já está nas Configurações. */
+    public const CUSTO_PENDENTE_COM_VALOR = '%s está com o custo pendente. Use o valor de desmama das Configurações antes de anunciar.';
+
     public function publicar(int $usuarioId, int $fazendaId, float $precoTotal, array $animalIds, string $chaveIdempotencia): array
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
@@ -49,10 +56,15 @@ class AnuncioService
         // das invariantes, 27/10/2026: antes qualquer id era aceito, e a
         // vitrine mostrava o animal de outra Fazenda).
         $animalIds = array_values(array_unique($animalIds));
-        $validos = Animal::where('fazenda_id', $fazendaId)->whereIn('id', $animalIds)->where('status', 'ativo')->count();
-        if ($validos !== count($animalIds)) {
+        $linhas = DB::table('animais')->whereIn('id', $animalIds)->orderBy('id')->get();
+        $validos = $linhas->filter(fn (object $a) => (int) $a->fazenda_id === $fazendaId && $a->status === 'ativo');
+        if ($validos->count() !== count($animalIds)) {
             throw new DomainException('Anúncio só aceita animais ativos da própria Fazenda: um ou mais animais pedidos são de outra Fazenda ou já saíram do rebanho.');
         }
+
+        // VP3 = A (DCV13): o animal com o custo pendente não se anuncia. Lê sem trava, como a conferência acima; o que ficar
+        // pendente depois é pego na confirmação do vendedor (DCV14, DCV15).
+        PendenciasDoRebanho::recusarCustoPendente($fazendaId, $validos, self::CUSTO_PENDENTE_SEM_VALOR, self::CUSTO_PENDENTE_COM_VALOR);
 
         try {
             return DB::transaction(function () use ($fazendaId, $precoTotal, $animalIds, $chaveIdempotencia) {
