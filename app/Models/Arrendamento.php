@@ -57,4 +57,10 @@ class Arrendamento extends Model
     {
         return $this->hasMany(ParcelaArrendamento::class);
     }
+
+    // PA10: os encerramentos deste contrato (o ativo é o que não tem `desfeita`).
+    public function encerramentos(): HasMany
+    {
+        return $this->hasMany(EncerramentoArrendamento::class);
+    }
 }

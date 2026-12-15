@@ -4,8 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Api\Concerns\ConfereFornecedorDaRota;
 use App\Http\Controllers\Controller;
-use App\Models\Arrendamento;
 use App\Services\Acesso;
+use App\Services\Arrendamento\LeituraDoArrendamento;
 use App\Services\ArrendamentoService;
 use Illuminate\Http\Request;
 
@@ -17,7 +17,7 @@ class ArrendamentoController extends Controller
 {
     use ConfereFornecedorDaRota;
 
-    public function __construct(private readonly ArrendamentoService $arrendamentos) {}
+    public function __construct(private readonly ArrendamentoService $arrendamentos, private readonly LeituraDoArrendamento $leituras) {}
 
     public function index(Request $request)
     {
@@ -25,12 +25,34 @@ class ArrendamentoController extends Controller
 
         app(Acesso::class)->garantirOperar($request->user()->id, (int) $dados['fazenda_id']);
 
-        $arrendamentos = Arrendamento::where('fazenda_id', $dados['fazenda_id'])
-            ->with('parcelas')
-            ->orderByDesc('data_inicio')
-            ->get();
+        return response()->json(['arrendamentos' => $this->leituras->lista((int) $dados['fazenda_id'])]);
+    }
 
-        return response()->json(['arrendamentos' => $arrendamentos]);
+    public function show(Request $request, int $arrendamento)
+    {
+        $dados = $request->validate(['fazenda_id' => ['required', 'integer']]);
+
+        app(Acesso::class)->garantirOperar($request->user()->id, (int) $dados['fazenda_id']);
+
+        return response()->json($this->leituras->aberto((int) $dados['fazenda_id'], $arrendamento));
+    }
+
+    /** PA11: a prévia do que o registro grava. Só leitura; os dados que não fecham voltam em 422 com a frase da FA1. */
+    public function previa(Request $request)
+    {
+        $dados = $request->validate([
+            'fazenda_id' => ['required', 'integer'],
+            'periodicidade' => ['required', 'string', 'in:mensal,anual'],
+            'valor_parcela' => ['required', 'numeric'],
+            'inicio' => ['required', 'date_format:Y-m-d,Y-m-d H:i:s'],
+            'fim' => ['required', 'date_format:Y-m-d,Y-m-d H:i:s'],
+            'primeiro_vencimento' => ['nullable', 'date_format:Y-m-d,Y-m-d H:i:s'],
+            'parcelas_antes' => ['nullable', 'integer', 'min:0'],
+        ]);
+
+        app(Acesso::class)->garantirOperar($request->user()->id, (int) $dados['fazenda_id']);
+
+        return response()->json($this->leituras->previa((int) $dados['fazenda_id'], $dados));
     }
 
     public function store(Request $request)

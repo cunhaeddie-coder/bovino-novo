@@ -2,7 +2,6 @@
 
 use App\Http\Controllers\Api\AnimalController;
 use App\Http\Controllers\Api\AnuncioController;
-use App\Http\Controllers\Api\ArrendamentoController;
 use App\Http\Controllers\Api\CompraController;
 use App\Http\Controllers\Api\CompraInsumoController;
 use App\Http\Controllers\Api\ConfirmacaoPrenhezController;
@@ -89,9 +88,6 @@ Route::middleware(['auth:sanctum', ExigeTermosAceitos::class, RecusaChaveDeReenv
     Route::post('/ordens-frete/{ordemFrete}/cancelar', [OrdemFreteController::class, 'cancelar']);
     Route::post('/ordens-frete/{ordemFrete}/concluir', [OrdemFreteController::class, 'concluir']);
 
-    Route::get('/arrendamentos', [ArrendamentoController::class, 'index']);
-    Route::post('/arrendamentos', [ArrendamentoController::class, 'store']);
-
     Route::get('/funcionarios', [FuncionarioController::class, 'index']);
     Route::post('/funcionarios', [FuncionarioController::class, 'store']);
     Route::post('/funcionarios/{funcionario}/desligar', [FuncionarioController::class, 'desligar']);
@@ -137,6 +133,7 @@ Route::middleware(['auth:sanctum', ExigeTermosAceitos::class, RecusaChaveDeReenv
     require __DIR__.'/rebanho.php';
     require __DIR__.'/financeiro.php';
     require __DIR__.'/desfazer.php';
+    require __DIR__.'/arrendamento.php';
     require __DIR__.'/painel.php';
     require __DIR__.'/configuracoes.php';
     require __DIR__.'/piquetes.php';

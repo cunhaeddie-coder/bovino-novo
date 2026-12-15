@@ -111,6 +111,21 @@ class ArrendamentoHttpTest extends TestCase
         $this->auth()->getJson("/api/arrendamentos?fazenda_id={$outraFazenda}")->assertStatus(422);
     }
 
+    public function test_a_lista_e_o_contrato_aberto_leem_o_que_o_registro_gravou(): void
+    {
+        $id = $this->auth()->postJson('/api/arrendamentos', $this->pedido('arrendamento-http-3', ['valor_parcela' => 777.77, 'data_fim' => '2027-03-31']))->json('arrendamento.id');
+
+        $lista = $this->auth()->getJson("/api/arrendamentos?fazenda_id={$this->fazenda}")->assertOk();
+        $lista->assertJsonPath('arrendamentos.0.id', $id);
+        $lista->assertJsonPath('arrendamentos.0.numero_parcelas', 6);
+        $lista->assertJsonPath('arrendamentos.0.valor_total', '4666.62');
+        $lista->assertJsonPath('arrendamentos.0.fornecedor.nome', 'Fazenda Vizinha');
+
+        $aberto = $this->auth()->getJson("/api/arrendamentos/{$id}?fazenda_id={$this->fazenda}")->assertOk();
+        $aberto->assertJsonPath('registrado_por', 'José');
+        $this->assertCount(6, $aberto->json('arrendamento.parcelas'));
+    }
+
     public function test_registrar_arrendamento_sem_token_retorna_401(): void
     {
         $this->postJson('/api/arrendamentos', ['fazenda_id' => $this->fazenda])->assertStatus(401);
