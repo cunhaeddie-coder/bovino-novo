@@ -26,7 +26,7 @@ class IsolamentoTest extends TestCase
         $fornecedor = Fornecedor::create(['nome' => 'Zé da Terra'])->id;
 
         $service = app(ArrendamentoService::class);
-        $registro = $service->registrar($jose, $fazendaA, $fornecedor, 1000.00, 'mensal', '2026-01-01 08:00:00', '2026-06-01 08:00:00', 'arrendamento-1');
+        $registro = $service->registrar($jose, $fazendaA, $fornecedor, 1000.00, 'mensal', '2026-01-01', '2026-06-01', 'arrendamento-1');
 
         $this->assertNull($service->buscar($mariazinha, $registro['arrendamento']->id));
         $this->assertNotNull($service->buscar($jose, $registro['arrendamento']->id));
@@ -43,8 +43,8 @@ class IsolamentoTest extends TestCase
         $fornecedor = Fornecedor::create(['nome' => 'Zé da Terra'])->id;
 
         $service = app(ArrendamentoService::class);
-        $resultadoA = $service->registrar($jose, $fazendaA, $fornecedor, 1000.00, 'mensal', '2026-01-01 08:00:00', '2026-06-01 08:00:00', 'chave-igual');
-        $resultadoB = $service->registrar($mariazinha, $fazendaB, $fornecedor, 2000.00, 'anual', '2026-01-01 08:00:00', '2028-01-01 08:00:00', 'chave-igual');
+        $resultadoA = $service->registrar($jose, $fazendaA, $fornecedor, 1000.00, 'mensal', '2026-01-01', '2026-06-01', 'chave-igual');
+        $resultadoB = $service->registrar($mariazinha, $fazendaB, $fornecedor, 2000.00, 'anual', '2026-01-01', '2027-12-31', 'chave-igual');
 
         $this->assertFalse($resultadoB['reenvio_detectado']);
         $this->assertNotSame($resultadoA['arrendamento']->id, $resultadoB['arrendamento']->id);

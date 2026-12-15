@@ -9,8 +9,8 @@ use App\Models\Papel;
 use App\Models\ParcelaArrendamento;
 use App\Services\Concerns\ConfereFornecedorDaGravacao;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\Arrendamento\PeriodoDoContrato;
 use App\Support\HojeDaFazenda;
-use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -51,7 +51,13 @@ class ArrendamentoService
         return $arrendamento;
     }
 
-    public function registrar(int $usuarioId, int $fazendaId, int $fornecedorId, float $valorTotal, string $periodicidade, string $dataInicio, string $dataFim, string $chaveIdempotencia): array
+    /**
+     * PA2, PA3, PA5, PA6 e PA8: o contrato nasce com as parcelas `parcelas_antes + 1` a `numero_parcelas`, na mesma
+     * transação (parcela + obrigação + forma, como as parcelas declaradas da compra, DA27). O pedido traz o valor de
+     * cada parcela; o total é `valor_parcela × numero_parcelas`. Quem conta parcelas e vencimentos é a PeriodoDoContrato.
+     * As pagas antes do Bovino (`parcelas_antes`) não ganham linha nenhuma.
+     */
+    public function registrar(int $usuarioId, int $fazendaId, int $fornecedorId, float $valorParcela, string $periodicidade, string $dataInicio, string $dataFim, string $chaveIdempotencia, ?string $primeiroVencimento = null, int $parcelasAntes = 0): array
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
@@ -65,20 +71,31 @@ class ArrendamentoService
 
         $this->fornecedorDaGravacao($fornecedorId, $fazendaId);
 
-        if ($valorTotal <= 0) {
-            throw new DomainException("Arrendamento exige valor_total positivo (recebido: {$valorTotal}).");
+        if ($valorParcela <= 0) {
+            throw new DomainException('O valor de cada parcela tem de ser maior que zero.');
         }
 
-        if (! in_array($periodicidade, ['mensal', 'anual'], true)) {
-            throw new DomainException("periodicidade precisa ser 'mensal' ou 'anual' (recebido: {$periodicidade}).");
-        }
+        // O "hoje" da fazenda, antes da transação (DAr13).
+        $hoje = HojeDaFazenda::de($fazendaId);
 
-        if (Carbon::parse($dataFim)->lessThanOrEqualTo(Carbon::parse($dataInicio))) {
-            throw new DomainException('data_fim precisa ser posterior a data_inicio.');
-        }
+        $inicio = substr($dataInicio, 0, 10);
+        $fim = substr($dataFim, 0, 10);
+        $numeroParcelas = PeriodoDoContrato::numeroDeParcelas($inicio, $fim, $periodicidade);
+        $primeiroVencimento = $primeiroVencimento === null
+            ? PeriodoDoContrato::primeiroVencimentoPadrao($inicio, $periodicidade)
+            : substr($primeiroVencimento, 0, 10);
+        PeriodoDoContrato::conferirPrimeiroVencimento($inicio, $periodicidade, $primeiroVencimento);
+        PeriodoDoContrato::conferirParcelasAntes(
+            $parcelasAntes,
+            PeriodoDoContrato::vencidasAte($inicio, $periodicidade, $primeiroVencimento, $numeroParcelas, $hoje->data()),
+        );
+
+        $valorParcela = round($valorParcela, 2);
+        $valorTotal = round($valorParcela * $numeroParcelas, 2);
+        $vencimentos = PeriodoDoContrato::vencimentos($inicio, $periodicidade, $primeiroVencimento, $numeroParcelas);
 
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $fornecedorId, $valorTotal, $periodicidade, $dataInicio, $dataFim, $chaveIdempotencia) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $fornecedorId, $valorParcela, $valorTotal, $periodicidade, $inicio, $fim, $chaveIdempotencia, $primeiroVencimento, $parcelasAntes, $numeroParcelas, $vencimentos, $hoje) {
                 // DA3 — primeira leitura da transação: o fornecedor, com trava
                 // compartilhada; se sumiu, "não encontrado", nunca erro de
                 // chave estrangeira confundido com reenvio.
@@ -88,14 +105,26 @@ class ArrendamentoService
                     'fazenda_id' => $fazendaId,
                     'fornecedor_id' => $fornecedorId,
                     'valor_total' => $valorTotal,
+                    'valor_parcela' => $valorParcela,
+                    'numero_parcelas' => $numeroParcelas,
+                    'primeiro_vencimento' => $primeiroVencimento,
+                    'parcelas_antes' => $parcelasAntes,
                     'periodicidade' => $periodicidade,
-                    'data_inicio' => $dataInicio,
-                    'data_fim' => $dataFim,
+                    'data_inicio' => $inicio,
+                    'data_fim' => $fim,
                     'chave_idempotencia' => $chaveIdempotencia,
                 ]);
 
+                $parcelas = [];
+                for ($k = $parcelasAntes + 1; $k <= $numeroParcelas; $k++) {
+                    $parcelas[] = $this->criarParcela($arrendamento, $k, $numeroParcelas, $valorParcela, $vencimentos[$k - 1], $hoje->dia());
+                }
+
                 $this->registrarEvento('arrendamento_registrado', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'arrendamento_registrado', 'arrendamento_id' => $arrendamento->id, 'fornecedor_id' => $fornecedorId,
+                    'valor_parcela' => $valorParcela, 'valor_total' => $valorTotal, 'numero_parcelas' => $numeroParcelas,
+                    'primeiro_vencimento' => $primeiroVencimento, 'parcelas_antes' => $parcelasAntes,
+                    'parcelas' => $parcelas,
                 ], $usuarioId);
 
                 return ['reenvio_detectado' => false, 'arrendamento' => $arrendamento];
@@ -108,77 +137,42 @@ class ArrendamentoService
         }
     }
 
-    public function gerarProximaParcela(int $usuarioId, int $arrendamentoId): array
+    /**
+     * PAc10: a criação de uma parcela (parcela + obrigação a pagar + forma), num método só. Roda dentro da transação de quem chama.
+     *
+     * @return array{numero_parcela: int, parcela_arrendamento_id: int, obrigacao_financeira_id: int, forma_pagamento_id: int, valor: float, vencimento: string}
+     */
+    private function criarParcela(Arrendamento $arrendamento, int $numero, int $total, float $valor, string $vencimento, string|\DateTimeInterface $dataDaForma): array
     {
-        $arrendamento = Arrendamento::find($arrendamentoId);
-        app(Acesso::class)->garantirOperarRegistro($usuarioId, $arrendamento?->fazenda_id);
+        $parcela = ParcelaArrendamento::create([
+            'fazenda_id' => $arrendamento->fazenda_id,
+            'arrendamento_id' => $arrendamento->id,
+            'numero_parcela' => $numero,
+            'valor' => $valor,
+            'data_geracao' => now(),
+        ]);
 
-        $totalParcelas = $this->calcularNumeroTotalParcelas($arrendamento);
-        $jaGeradas = ParcelaArrendamento::where('arrendamento_id', $arrendamentoId)->count();
+        $obrigacao = ObrigacaoFinanceira::create([
+            'fazenda_id' => $arrendamento->fazenda_id,
+            'parcela_arrendamento_id' => $parcela->id,
+            'direcao' => 'a_pagar',
+            'valor' => $valor,
+        ]);
 
-        if ($jaGeradas >= $totalParcelas) {
-            throw new DomainException("Arrendamento #{$arrendamentoId} já tem todas as {$totalParcelas} parcelas geradas.");
-        }
+        $forma = FormaPagamento::create([
+            'obrigacao_financeira_id' => $obrigacao->id,
+            'nome' => "Parcela {$numero} de {$total}",
+            'unidade' => 'dinheiro',
+            'valor' => $valor,
+            'data' => $dataDaForma,
+            'vencimento' => $vencimento,
+            'pago_em' => null,
+        ]);
 
-        $numeroParcela = $jaGeradas + 1;
-        $valorParcela = $numeroParcela === $totalParcelas
-            ? round((float) $arrendamento->valor_total - round(((float) $arrendamento->valor_total / $totalParcelas), 2) * ($totalParcelas - 1), 2)
-            : round((float) $arrendamento->valor_total / $totalParcelas, 2);
-
-        $hoje = HojeDaFazenda::de($arrendamento->fazenda_id);
-
-        try {
-            return DB::transaction(function () use ($usuarioId, $arrendamento, $numeroParcela, $valorParcela, $hoje) {
-                $parcela = ParcelaArrendamento::create([
-                    'fazenda_id' => $arrendamento->fazenda_id,
-                    'arrendamento_id' => $arrendamento->id,
-                    'numero_parcela' => $numeroParcela,
-                    'valor' => $valorParcela,
-                    'data_geracao' => now(),
-                ]);
-
-                $obrigacao = ObrigacaoFinanceira::create([
-                    'fazenda_id' => $arrendamento->fazenda_id,
-                    'parcela_arrendamento_id' => $parcela->id,
-                    'direcao' => 'a_pagar',
-                    'valor' => $valorParcela,
-                ]);
-
-                $vencimento = $arrendamento->periodicidade === 'anual'
-                    ? Carbon::parse($arrendamento->data_inicio)->addYears($numeroParcela)->toDateString()
-                    : Carbon::parse($arrendamento->data_inicio)->addMonths($numeroParcela)->toDateString();
-
-                FormaPagamento::create([
-                    'obrigacao_financeira_id' => $obrigacao->id,
-                    'nome' => "Parcela {$numeroParcela}",
-                    'unidade' => 'dinheiro',
-                    'valor' => $valorParcela,
-                    'data' => $hoje->dia(),
-                    'vencimento' => $vencimento,
-                    'pago_em' => null,
-                ]);
-
-                $this->registrarEvento('parcela_arrendamento_gerada', $arrendamento->fazenda_id, "arrendamento:{$arrendamento->id}:parcela:{$numeroParcela}:evento", [
-                    'tipo' => 'parcela_arrendamento_gerada', 'arrendamento_id' => $arrendamento->id,
-                    'numero_parcela' => $numeroParcela, 'obrigacao_financeira_id' => $obrigacao->id,
-                ], $usuarioId);
-
-                return ['parcela' => $parcela];
-            });
-        } catch (QueryException $e) {
-            if ($this->violacaoDeUnicidade($e)) {
-                return ['parcela' => ParcelaArrendamento::where('arrendamento_id', $arrendamento->id)->where('numero_parcela', $numeroParcela)->firstOrFail(), 'reenvio_detectado' => true];
-            }
-            throw $e;
-        }
-    }
-
-    private function calcularNumeroTotalParcelas(Arrendamento $arrendamento): int
-    {
-        $inicio = Carbon::parse($arrendamento->data_inicio);
-        $fim = Carbon::parse($arrendamento->data_fim);
-
-        return max(1, $arrendamento->periodicidade === 'anual' ? $inicio->diffInYears($fim) : $inicio->diffInMonths($fim));
+        return [
+            'numero_parcela' => $numero, 'parcela_arrendamento_id' => $parcela->id, 'obrigacao_financeira_id' => $obrigacao->id,
+            'forma_pagamento_id' => $forma->id, 'valor' => $valor, 'vencimento' => $vencimento,
+        ];
     }
 
     private function violacaoDeUnicidade(QueryException $e): bool

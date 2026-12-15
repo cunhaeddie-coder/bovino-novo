@@ -62,7 +62,7 @@ class HorarioNasContasTest extends TestCase
             $dono = $f['donos'][$chave]->id;
             $fornecedor = Fornecedor::create(['nome' => "Arrendador {$chave}"])->id;
             $registro = app(ArrendamentoService::class)->registrar($dono, $f[$chave]->id, $fornecedor, $valor, 'mensal', '2026-01-01', '2026-02-01', "arr-{$chave}");
-            $parcela = app(ArrendamentoService::class)->gerarProximaParcela($dono, $registro['arrendamento']->id)['parcela'];
+            $parcela = $registro['arrendamento']->parcelas()->sole();
 
             $forma = DB::table('formas_pagamento')
                 ->join('obrigacoes_financeiras', 'obrigacoes_financeiras.id', '=', 'formas_pagamento.obrigacao_financeira_id')

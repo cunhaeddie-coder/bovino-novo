@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use LogicException;
 
 class Arrendamento extends Model
@@ -44,6 +45,12 @@ class Arrendamento extends Model
     public function fornecedor(): BelongsTo
     {
         return $this->belongsTo(Fornecedor::class);
+    }
+
+    // PA9: a linha do desfazer deste contrato, se ele foi desfeito (o molde de `Compra::desfeita()`).
+    public function desfeita(): HasOne
+    {
+        return $this->hasOne(Desfazer::class, 'registro_id')->where('tipo', 'arrendamento');
     }
 
     public function parcelas(): HasMany

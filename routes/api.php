@@ -91,7 +91,6 @@ Route::middleware(['auth:sanctum', ExigeTermosAceitos::class, RecusaChaveDeReenv
 
     Route::get('/arrendamentos', [ArrendamentoController::class, 'index']);
     Route::post('/arrendamentos', [ArrendamentoController::class, 'store']);
-    Route::post('/arrendamentos/{arrendamento}/gerar-parcela', [ArrendamentoController::class, 'gerarProximaParcela']);
 
     Route::get('/funcionarios', [FuncionarioController::class, 'index']);
     Route::post('/funcionarios', [FuncionarioController::class, 'store']);
