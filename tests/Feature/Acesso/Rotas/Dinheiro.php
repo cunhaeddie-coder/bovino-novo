@@ -4,9 +4,11 @@ use App\Models\Animal;
 use App\Models\Arrendamento;
 use App\Models\Compra;
 use App\Models\CompraInsumo;
+use App\Models\EncerramentoArrendamento;
 use App\Models\FormaPagamento;
 use App\Models\Fornecedor;
 use App\Models\ObrigacaoFinanceira;
+use App\Services\Arrendamento\EncerramentoArrendamentoService;
 use App\Services\ArrendamentoService;
 use App\Services\CompraInsumoService;
 use App\Services\CompraService;
@@ -96,6 +98,13 @@ return [
 
             return (int) Arrendamento::where('fazenda_id', $c->fazendaDaDona)->where('chave_idempotencia', 'elenco-arrendamento-desfazer')->value('id');
         },
+        // O contrato de 5 parcelas de R$ 1.411,30 já encerrado em 01/10/2026; o id é o do encerramento.
+        'din_encerramento_desfazer' => function (Cenario $c): int {
+            $contrato = app(ArrendamentoService::class)->registrar($c->donaId, $c->fazendaDaDona, $c->registro('fornecedor'), 1411.30, 'mensal', '2026-09-01', '2027-01-31', 'elenco-encerramento-registro')['arrendamento'];
+            app(EncerramentoArrendamentoService::class)->encerrar($c->donaId, $c->fazendaDaDona, $contrato->id, '2026-10-01', 'acordo', null, 'elenco-encerramento-desfazer');
+
+            return (int) EncerramentoArrendamento::where('fazenda_id', $c->fazendaDaDona)->where('chave_idempotencia', 'elenco-encerramento-desfazer')->value('id');
+        },
     ],
     'a_preencher' => [],
     'linhas' => [
@@ -122,6 +131,9 @@ return [
         ]),
         $linha('POST', 'api/arrendamentos/{arrendamento}/desfazer', 'din_arrendamento_desfazer', fn (Cenario $c): array => [
             'chave_idempotencia' => $c->chave('desfazer-arrendamento'),
+        ]),
+        $linha('POST', 'api/encerramentos-arrendamento/{encerramento}/desfazer', 'din_encerramento_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-encerramento'),
         ]),
         $linha('POST', 'api/compras-insumo/{compra}/desfazer', 'din_compra_insumo', fn (Cenario $c): array => [
             'chave_idempotencia' => $c->chave('desfazer-compra-insumo'),

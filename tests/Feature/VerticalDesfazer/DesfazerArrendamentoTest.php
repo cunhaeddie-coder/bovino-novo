@@ -4,14 +4,15 @@ namespace Tests\Feature\VerticalDesfazer;
 
 use App\Models\Arrendamento;
 use App\Models\Desfazer;
-use App\Models\EncerramentoArrendamento;
 use App\Models\EventoDominio;
 use App\Models\Fazenda;
 use App\Models\Fornecedor;
 use App\Models\Papel;
 use App\Models\Usuario;
+use App\Services\Arrendamento\EncerramentoArrendamentoService;
 use App\Services\ArrendamentoService;
 use App\Services\AuthService;
+use App\Services\Desfazer\DesfazerEncerramentoArrendamentoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -20,7 +21,7 @@ use Tests\TestCase;
 /**
  * E4-A3.06 (PA9, DP1): desfazer o contrato de arrendamento (`POST /api/arrendamentos/{id}/desfazer`). O contrato não muda
  * (INV-026); as parcelas a pagar ficam canceladas, e cada fato que segura recusa com a frase da FA1, sem efeito nenhum.
- * O encerramento ainda não tem serviço (E4-A3.07): a recusa por ele grava a linha direto no banco. "Hoje" é 08/12/2026.
+ * A recusa pelo encerramento usa o serviço do encerrar e o do desfazer dele (E4-A3.07). "Hoje" é 08/12/2026.
  * Valores diferentes em cada teste (R3).
  */
 class DesfazerArrendamentoTest extends TestCase
@@ -156,11 +157,7 @@ class DesfazerArrendamentoTest extends TestCase
     public function test_recusa_pelo_encerramento_ativo_e_o_encerramento_desfeito_nao_segura(): void
     {
         $contrato = $this->registrar('arr-enc', 987.65, '2026-01-01', '2027-12-31');
-        // O encerramento ainda não tem serviço (E4-A3.07): a linha entra direto no banco.
-        $encerramento = EncerramentoArrendamento::create([
-            'fazenda_id' => $this->fazenda, 'arrendamento_id' => $contrato->id, 'data' => '2026-06-15', 'como_terminou' => 'acordo',
-            'usuario_id' => $this->usuario, 'forma_pagamento_ids' => [], 'chave_idempotencia' => 'enc-direto',
-        ]);
+        $encerramento = app(EncerramentoArrendamentoService::class)->encerrar($this->usuario, $this->fazenda, $contrato->id, '2026-06-15', 'acordo', null, 'enc-servico')['encerramento'];
         $antes = $this->retrato();
 
         $this->desfazer($contrato->id, 'desf-enc')->assertStatus(422)
@@ -168,7 +165,7 @@ class DesfazerArrendamentoTest extends TestCase
         $this->assertEquals($antes, $this->retrato());
 
         // Com o encerramento desfeito, o contrato se desfaz.
-        DB::table('desfazeres')->insert(['fazenda_id' => $this->fazenda, 'tipo' => 'arrendamento_encerramento', 'registro_id' => $encerramento->id, 'ocorrencia' => 1, 'usuario_id' => $this->usuario, 'chave_idempotencia' => 'desf-enc-direto', 'created_at' => now()]);
+        app(DesfazerEncerramentoArrendamentoService::class)->desfazer($this->usuario, $this->fazenda, $encerramento->id, 'desf-enc-servico');
         $this->desfazer($contrato->id, 'desf-enc-2')->assertCreated();
     }
 
