@@ -182,9 +182,10 @@ class DesfazerArrendamentoTest extends TestCase
     {
         $contrato = $this->registrar('arr-paga', 2250.00, '2026-01-01', '2026-12-31');
         $formas = $this->formasDe($contrato);
-        // A 7ª e a 3ª pagas: a frase cita a de menor número.
-        DB::table('formas_pagamento')->where('id', $formas[7])->update(['pago_em' => '2026-08-05', 'valor_liquidado_reais' => 2250.00]);
-        DB::table('formas_pagamento')->where('id', $formas[3])->update(['pago_em' => '2026-04-02', 'valor_liquidado_reais' => 2250.00]);
+        // A 7ª e a 3ª pagas: a frase cita a de menor número. Pagas com valores diferentes do da
+        // parcela (desconto e juros): a frase mostra o valor da parcela, não o valor pago (R3).
+        DB::table('formas_pagamento')->where('id', $formas[7])->update(['pago_em' => '2026-08-05', 'valor_liquidado_reais' => 2318.65]);
+        DB::table('formas_pagamento')->where('id', $formas[3])->update(['pago_em' => '2026-04-02', 'valor_liquidado_reais' => 2193.40]);
         $antes = $this->retrato();
 
         $this->desfazer($contrato->id, 'desf-paga')->assertStatus(422)

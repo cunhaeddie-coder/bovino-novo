@@ -98,7 +98,7 @@ class EncerramentoTest extends TestCase
         $formas = $this->formasDe($contrato);
         $this->assertCount(24, $formas);
         // A 5ª (vence em 01/06) já paga: fica como está, com o encerramento no dia 15/06.
-        DB::table('formas_pagamento')->where('id', $formas[5])->update(['pago_em' => '2026-06-01', 'valor_liquidado_reais' => 1234.56]);
+        DB::table('formas_pagamento')->where('id', $formas[5])->update(['pago_em' => '2026-06-01', 'valor_liquidado_reais' => 1198.07]);
         $contratoAntes = (array) DB::table('arrendamentos')->where('id', $contrato->id)->first();
         $parcelasAntes = DB::table('parcelas_arrendamento')->orderBy('id')->get()->all();
 
@@ -136,8 +136,8 @@ class EncerramentoTest extends TestCase
         $contrato = $this->registrar('enc-paga', 1475.30);
         $formas = $this->formasDe($contrato);
         // A 9ª e a 6ª pagas adiantadas: a frase cita a de menor número.
-        DB::table('formas_pagamento')->where('id', $formas[9])->update(['pago_em' => '2026-05-02', 'valor_liquidado_reais' => 1475.30]);
-        DB::table('formas_pagamento')->where('id', $formas[6])->update(['pago_em' => '2026-06-28', 'valor_liquidado_reais' => 1475.30]);
+        DB::table('formas_pagamento')->where('id', $formas[9])->update(['pago_em' => '2026-05-02', 'valor_liquidado_reais' => 1502.85]);
+        DB::table('formas_pagamento')->where('id', $formas[6])->update(['pago_em' => '2026-06-28', 'valor_liquidado_reais' => 1460.10]);
         $antes = $this->retrato();
 
         $this->encerrar($contrato->id, '2026-06-15', 'enc-segura')->assertStatus(422)
