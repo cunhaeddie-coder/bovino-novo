@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Arrendamento;
+use App\Models\EventoDominio;
 use App\Models\FormaPagamento;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\Papel;
@@ -135,6 +136,75 @@ class ArrendamentoService
             }
             throw $e;
         }
+    }
+
+    /**
+     * PA13 e PAc10, só para o comando `arrendamentos:completar-parcelas`: completa o contrato antigo (valor_parcela nulo,
+     * não desfeito) com as parcelas que faltam até `numero_parcelas`, com o valor da divisão antiga (PA3) e o vencimento sem
+     * estouro (PA4). Não mexe nas parcelas já gravadas. Sem `$aplicar`, só devolve o que faria. Rodar de novo não muda nada:
+     * a trava do contrato e o UNIQUE(arrendamento_id, numero_parcela) seguram. O evento vai em nome de quem registrou o contrato.
+     *
+     * @return list<array{arrendamento_id: int, fazenda_id: int, tinha: int, faltam: list<array{numero_parcela: int, valor: float, vencimento: string}>, registrado_por: ?int}>
+     */
+    public function completarParcelas(bool $aplicar): array
+    {
+        $resultado = [];
+        $ids = Arrendamento::query()->whereNull('valor_parcela')->orderBy('id')->pluck('id');
+
+        foreach ($ids as $id) {
+            $feito = DB::transaction(function () use ($id, $aplicar) {
+                $arrendamento = Arrendamento::whereKey($id)->lockForUpdate()->first();
+                if ($arrendamento === null || $arrendamento->valor_parcela !== null || $arrendamento->desfeita()->exists()) {
+                    return null;
+                }
+
+                $existentes = ParcelaArrendamento::where('arrendamento_id', $id)->pluck('numero_parcela')->map(fn ($n) => (int) $n)->all();
+                $total = (int) $arrendamento->numero_parcelas;
+                $faltantes = array_values(array_diff(range(1, $total), $existentes));
+                if ($faltantes === []) {
+                    return null;
+                }
+
+                $inicio = $arrendamento->data_inicio->toDateString();
+                $primeiro = $arrendamento->primeiro_vencimento?->toDateString();
+                $porParcela = round((float) $arrendamento->valor_total / $total, 2);
+                $ultima = round((float) $arrendamento->valor_total - $porParcela * ($total - 1), 2);
+                $evento = EventoDominio::where('fazenda_id', $arrendamento->fazenda_id)
+                    ->where('chave_idempotencia', $arrendamento->chave_idempotencia.':evento')->first();
+                $registradoPor = $evento?->usuario_id;
+
+                $faltam = [];
+                foreach ($faltantes as $k) {
+                    $faltam[] = [
+                        'numero_parcela' => $k,
+                        'valor' => $k === $total ? $ultima : $porParcela,
+                        'vencimento' => PeriodoDoContrato::vencimento($inicio, $arrendamento->periodicidade, $primeiro, $k),
+                    ];
+                }
+
+                if ($aplicar) {
+                    $hoje = HojeDaFazenda::de($arrendamento->fazenda_id);
+                    foreach ($faltam as $linha) {
+                        $criada = $this->criarParcela($arrendamento, $linha['numero_parcela'], $total, $linha['valor'], $linha['vencimento'], $hoje->dia());
+                        $this->registrarEvento('parcela_arrendamento_gerada', $arrendamento->fazenda_id, "arrendamento:{$id}:parcela:{$linha['numero_parcela']}", [
+                            'tipo' => 'parcela_arrendamento_gerada', 'arrendamento_id' => $id,
+                            'numero_parcela' => $linha['numero_parcela'], 'obrigacao_financeira_id' => $criada['obrigacao_financeira_id'],
+                        ], $registradoPor);
+                    }
+                }
+
+                return [
+                    'arrendamento_id' => $id, 'fazenda_id' => $arrendamento->fazenda_id, 'tinha' => count($existentes),
+                    'faltam' => $faltam, 'registrado_por' => $registradoPor,
+                ];
+            });
+
+            if ($feito !== null) {
+                $resultado[] = $feito;
+            }
+        }
+
+        return $resultado;
     }
 
     /**
