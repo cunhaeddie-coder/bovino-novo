@@ -1,11 +1,13 @@
 <?php
 
 use App\Models\Animal;
+use App\Models\Arrendamento;
 use App\Models\Compra;
 use App\Models\CompraInsumo;
 use App\Models\FormaPagamento;
 use App\Models\Fornecedor;
 use App\Models\ObrigacaoFinanceira;
+use App\Services\ArrendamentoService;
 use App\Services\CompraInsumoService;
 use App\Services\CompraService;
 use App\Services\VendaService;
@@ -89,6 +91,11 @@ return [
 
             return (int) Compra::where('fazenda_id', $c->fazendaDaDona)->where('chave_idempotencia', 'elenco-compra-desfazer')->value('id');
         },
+        'din_arrendamento_desfazer' => function (Cenario $c): int {
+            app(ArrendamentoService::class)->registrar($c->donaId, $c->fazendaDaDona, $c->registro('fornecedor'), 1875.40, 'mensal', '2026-10-01', '2026-12-31', 'elenco-arrendamento-desfazer');
+
+            return (int) Arrendamento::where('fazenda_id', $c->fazendaDaDona)->where('chave_idempotencia', 'elenco-arrendamento-desfazer')->value('id');
+        },
     ],
     'a_preencher' => [],
     'linhas' => [
@@ -112,6 +119,9 @@ return [
                 'data_compra' => '2026-10-06',
                 'chave_idempotencia' => $c->chave('compra-insumo-existente'),
             ]],
+        ]),
+        $linha('POST', 'api/arrendamentos/{arrendamento}/desfazer', 'din_arrendamento_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-arrendamento'),
         ]),
         $linha('POST', 'api/compras-insumo/{compra}/desfazer', 'din_compra_insumo', fn (Cenario $c): array => [
             'chave_idempotencia' => $c->chave('desfazer-compra-insumo'),
