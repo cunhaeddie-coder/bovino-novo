@@ -9,6 +9,8 @@
 #   - o mesmo modelo, fixo aqui (não se troca por variável);
 #   - os documentos de domínio da origin/main do repositório bovino;
 #   - as mesmas travas: só leitura (Read, Grep, Glob), --restricted, --safe-mode, sem MCP;
+#   - a mesma versão do Claude Code, lida do revisao.yml da main da API e rodada por npx
+#     (o efeito de --restricted e --safe-mode depende da versão);
 #   - o revisor é um processo novo, sem as variáveis desta sessão: não vê a conversa
 #     de quem escreveu o código.
 # O comentário é posto pela conta de quem roda (na CI, pelo robô do GitHub). Por isso:
@@ -19,7 +21,7 @@
 #     se a anterior foi interrompida ou deu FALHA. Para outra revisão, um commit novo (pode
 #     ser vazio). Assim não dá para rodar até sair "sem achado";
 #   - o rodapé traz o hash do script e das instruções, o modelo que respondeu e a versão do
-#     Claude Code.
+#     Claude Code que rodou.
 # O que sobra (a revisão da CI não tem esse risco): a sessão que escreveu o código é a
 # que roda o script, e a conta que comenta é a mesma dela.
 #
@@ -45,18 +47,6 @@ fi
 REPO="$(cd "$1" && pwd)"
 PR="$2"
 
-# As travas dependem da versão do Claude Code (a CI fixa a dela). Nesta máquina, o --help
-# diz que o --restricted ignora os arquivos de configuração do usuário, do projeto e locais,
-# e que o --safe-mode desliga CLAUDE.md, skills, plugins, ganchos, MCP, comandos e agentes.
-# Sem as duas opções, a revisão não roda. A versão vai no rodapé.
-AJUDA="$(claude --help 2>&1)"
-for OPCAO in --restricted --safe-mode --strict-mcp-config; do
-  if ! printf '%s\n' "$AJUDA" | grep -q -- "$OPCAO "; then
-    echo "Este Claude Code não tem $OPCAO: a revisão local não roda." >&2
-    exit 1
-  fi
-done
-VERSAO_CLAUDE="$(claude --version 2>/dev/null | awk '{print $1}')"
 DOCS_REPO="$(cd "$REPO/../bovino" && pwd)"
 ESTE_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 API="$(git -C "$(dirname "$ESTE_SCRIPT")" rev-parse --show-toplevel)"
@@ -90,9 +80,12 @@ esac
 
 # Este script tem de ser o da main da API. Só o PR que o cria (a main ainda não o tem)
 # usa a versão dele mesmo, e o rodapé diz isso.
+# Os commits vão pelo número, e não por "origin/main:<caminho>": no Git Bash, um argumento
+# assim, com caminho começando por ponto, vira caminho do Windows.
 buscar -C "$API" fetch -q --no-write-fetch-head origin main
-if git -C "$API" cat-file -e "origin/main:.github/revisao/revisao-local.sh" 2>/dev/null; then
-  if ! git -C "$API" show "origin/main:.github/revisao/revisao-local.sh" | cmp -s - "$ESTE_SCRIPT"; then
+MAIN_API="$(git -C "$API" rev-parse origin/main)"
+if git -C "$API" cat-file -e "$MAIN_API:.github/revisao/revisao-local.sh" 2>/dev/null; then
+  if ! git -C "$API" show "$MAIN_API:.github/revisao/revisao-local.sh" | cmp -s - "$ESTE_SCRIPT"; then
     echo "Este script não é o da main da API: rode a versão da main (git pull na pasta da API)." >&2
     exit 1
   fi
@@ -102,8 +95,23 @@ else
 fi
 HASH_SCRIPT="$(sha256sum "$ESTE_SCRIPT" | cut -c1-12)"
 
+# A mesma versão do Claude Code da CI: o efeito de --restricted e --safe-mode depende dela.
+# Ela vem do revisao.yml da main da API e roda por npx, sem mexer no Claude Code da máquina.
+VERSAO_CLAUDE="$(git -C "$API" show "$MAIN_API:.github/workflows/revisao.yml" \
+  | grep -oE '@anthropic-ai/claude-code@[0-9]+\.[0-9]+\.[0-9]+' | head -1 | cut -d@ -f3)"
+if [ -z "$VERSAO_CLAUDE" ]; then
+  echo "Não achei a versão do Claude Code no revisao.yml da main: a revisão local não roda." >&2
+  exit 1
+fi
+CLAUDE_FIXO=(npx -y "@anthropic-ai/claude-code@$VERSAO_CLAUDE")
+if [ "$("${CLAUDE_FIXO[@]}" --version 2>/dev/null | awk '{print $1}')" != "$VERSAO_CLAUDE" ]; then
+  echo "Não deu para rodar o Claude Code $VERSAO_CLAUDE por npx: a revisão local não roda." >&2
+  exit 1
+fi
+
 cd "$REPO"
 buscar -C "$DOCS_REPO" fetch -q --no-write-fetch-head origin
+MAIN_DOCS="$(git -C "$DOCS_REPO" rev-parse origin/main)"
 
 INFO="$(gh pr view "$PR" --json headRefOid,baseRefOid,isCrossRepository,state,headRefName,baseRefName,isDraft \
   --jq '[.headRefOid, .baseRefOid, (.isCrossRepository|tostring), .state, .headRefName, .baseRefName, (.isDraft|tostring)] | join(" ")')"
@@ -162,7 +170,7 @@ rm -f "$INDICE"
 mkdir "$PASTA/.revisao"
 mkdir -p "$PASTA/.documentos-bovino/auditoria-modulos/laboratorio"
 for DOC in INVARIANTES-BOVINO-NOVO.md PRINCIPIOS-BOVINO-NOVO.md; do
-  git -C "$DOCS_REPO" show "origin/main:auditoria-modulos/laboratorio/$DOC" \
+  git -C "$DOCS_REPO" show "$MAIN_DOCS:auditoria-modulos/laboratorio/$DOC" \
     > "$PASTA/.documentos-bovino/auditoria-modulos/laboratorio/$DOC"
 done
 git diff "$BASE...$HEAD" > "$PASTA/.revisao/diff.patch"
@@ -185,7 +193,7 @@ INICIO="$(date +%s)"
   # mensagens etc.) e sem chave de API: entra pela assinatura.
   for VAR in $(env | grep -o '^CLAUDE[A-Z_]*' || true); do unset "$VAR"; done
   for VAR in $(env | grep -o '^ANTHROPIC[A-Z_]*' || true); do unset "$VAR"; done
-  claude -p "$(cat .revisao/instrucoes.md)" \
+  "${CLAUDE_FIXO[@]}" -p "$(cat .revisao/instrucoes.md)" \
     --restricted --safe-mode --strict-mcp-config \
     --model "$MODELO" \
     --output-format json \
@@ -244,6 +252,8 @@ padrao = re.compile(
     r"|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}"
     r"|(?i:authorization:\s*(?:basic|bearer)\s+)[A-Za-z0-9+/=_.-]{16,}"
 )
+# Um "<!--" na resposta esconderia na página o rodapé e a marca que vêm depois.
+corpo = corpo.replace("<!--", "&lt;!--")
 if padrao.search(corpo):
     corpo = padrao.sub("[token removido]", corpo)
     corpo += "\n\n**A resposta do revisor trazia algo com cara de token, que foi removido; tratada como achado grave.**"
