@@ -13,9 +13,11 @@
 #     de quem escreveu o código.
 # O comentário é posto pela conta de quem roda (na CI, pelo robô do GitHub). Por isso:
 #   - o script só roda se for igual ao da main da API (menos no PR que o cria);
-#   - toda revisão vai ao PR, qualquer que seja o resultado, e um commit tem uma revisão só:
-#     com uma revisão dele já no PR (menos a FALHA, sem resultado), o script não roda de novo.
-#     Para outra revisão, um commit novo. Assim não dá para rodar até sair "sem achado";
+#   - toda revisão vai ao PR, qualquer que seja o resultado, antes de o veredito aparecer
+#     na tela, e um commit tem uma revisão só. O script anota no .git da API cada revisão
+#     que começa, e com uma revisão do commit já começada ou já no PR (menos a FALHA, sem
+#     resultado) não roda de novo, nem se a anterior foi interrompida. Para outra revisão,
+#     um commit novo. Assim não dá para rodar até sair "sem achado";
 #   - o rodapé traz o hash do script e das instruções, o modelo que respondeu e a versão do
 #     Claude Code.
 # O que sobra (a revisão da CI não tem esse risco): a sessão que escreveu o código é a
@@ -113,12 +115,21 @@ if [ "$FORK" = "true" ] || [ "$ESTADO" != "OPEN" ] || [ "$RAMO_BASE" != "main" ]
 fi
 echo "PR $PR ($RAMO): revisando $HEAD contra a base $BASE."
 
-# Um commit, uma revisão: se o PR já tem uma revisão local deste commit com resultado,
-# não roda de novo. A FALHA (o revisor não devolveu nada) não conta.
+# Um commit, uma revisão: se o PR já tem uma revisão local deste commit com resultado, ou
+# se uma revisão dele já começou nesta máquina (mesmo interrompida), não roda de novo.
+# A FALHA (o revisor não devolveu nada) não conta.
 JA="$(gh pr view "$PR" --json comments --jq '.comments[].body' \
   | grep -oE "<!-- revisao-local commit=$HEAD veredito=[A-Z_]+ -->" | grep -v "veredito=FALHA" | head -1 || true)"
 if [ -n "$JA" ]; then
   echo "O commit $HEAD já tem revisão local no PR ($JA). Um commit, uma revisão: para outra, um commit novo." >&2
+  exit 1
+fi
+ANOTACOES="$(cd "$API" && cd "$(git rev-parse --git-common-dir)" && pwd)/revisao-local"
+mkdir -p "$ANOTACOES"
+ANOTACAO="$ANOTACOES/$(basename "$(git -C "$REPO" remote get-url origin)" .git)-$HEAD"
+if [ -e "$ANOTACAO" ] && [ "$(tail -n 1 "$ANOTACAO" | awk '{print $1}')" != "FALHA" ]; then
+  echo "Uma revisão do commit $HEAD já começou nesta máquina ($ANOTACAO: $(tail -n 1 "$ANOTACAO"))." >&2
+  echo "Um commit, uma revisão: para outra, um commit novo. Um comentário gerado e não publicado fica na pasta da revisão anotada." >&2
   exit 1
 fi
 
@@ -160,13 +171,14 @@ fi
 HASH_INSTRUCOES="$(sha256sum "$PASTA/.revisao/instrucoes.md" | cut -c1-12)"
 wc -l "$PASTA/.revisao/diff.patch" "$PASTA/.revisao/arquivos.txt"
 
+echo "INICIADA $(date -u +%Y-%m-%dT%H:%M:%SZ) PR $PR pasta $PASTA" >> "$ANOTACAO"
 INICIO="$(date +%s)"
 (
   cd "$PASTA"
   # Processo novo, sem as variáveis da sessão que o chamou (CLAUDECODE, o canal de
   # mensagens etc.) e sem chave de API: entra pela assinatura.
   for VAR in $(env | grep -o '^CLAUDE[A-Z_]*' || true); do unset "$VAR"; done
-  unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_MODEL
+  for VAR in $(env | grep -o '^ANTHROPIC[A-Z_]*' || true); do unset "$VAR"; done
   claude -p "$(cat .revisao/instrucoes.md)" \
     --restricted --safe-mode --strict-mcp-config \
     --model "$MODELO" \
@@ -247,13 +259,28 @@ PY
 )
 
 V="$(cat "$PASTA/.revisao/veredito.txt" 2>/dev/null || echo FALHA)"
+
+# Toda revisão vai ao PR, qualquer que seja o resultado, antes de o veredito aparecer na
+# tela. Se o PR mudou durante a revisão, o comentário vai assim mesmo (ele diz o commit
+# revisado), e o script avisa.
+PUBLICADO=""
+for TENTATIVA in 1 2 3 4 5; do
+  if gh pr comment "$PR" --body-file "$PASTA/.revisao/comentario.md"; then
+    PUBLICADO=sim
+    break
+  fi
+  sleep 10
+done
+if [ -z "$PUBLICADO" ]; then
+  echo "NAO_PUBLICADA $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$ANOTACAO"
+  echo "O comentário não foi ao PR. Publique este arquivo, sem mudar nada, e não rode de novo:" >&2
+  echo "  gh pr comment $PR --body-file $PASTA/.revisao/comentario.md" >&2
+  exit 1
+fi
+echo "$(printf '%s' "$V" | tr ' ' '_') $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$ANOTACAO"
 echo "Pasta da revisão: $PASTA"
 echo "Comentário: $PASTA/.revisao/comentario.md"
 echo "Veredito: $V"
-
-# Toda revisão vai ao PR, qualquer que seja o resultado. Se o PR mudou durante a revisão,
-# o comentário vai assim mesmo (ele diz o commit revisado), e o script avisa.
-gh pr comment "$PR" --body-file "$PASTA/.revisao/comentario.md"
 AGORA="$(gh pr view "$PR" --json headRefOid --jq .headRefOid)"
 if [ "$AGORA" != "$HEAD" ]; then
   echo "O PR recebeu commit novo durante a revisão ($AGORA): esta revisão vale só para $HEAD." >&2

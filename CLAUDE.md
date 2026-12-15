@@ -104,8 +104,8 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
     - **A diferença:** o comentário sai pela conta de quem roda o script, e não pelo robô do GitHub.
     - **As garantias:**
       - o script só roda se for igual ao da `main` da API, e só num PR aberto para a `main`, que não é rascunho;
-      - toda revisão vai ao PR, qualquer que seja o resultado;
-      - um commit tem uma revisão só: para outra, um commit novo (a FALHA, sem resultado, não conta);
+      - toda revisão vai ao PR, qualquer que seja o resultado, antes de o veredito aparecer na tela;
+      - um commit tem uma revisão só, mesmo se ela for interrompida: o script anota no `.git` da API cada revisão que começa. Para outra revisão, um commit novo. A FALHA, sem resultado, não conta;
       - o rodapé traz o commit revisado, o veredito, o modelo que respondeu, a versão do Claude Code e o hash do script e das instruções.
     - **A regra:** a sessão não edita esse comentário, não escreve um à mão e não roda o revisor por outro caminho.
     - **O que sobra:** quem escreveu o código é quem roda o script, e a conta que comenta é a mesma. O script não impede uma sessão de burlar isso: o que segura é a regra acima. A revisão da CI não tem esse risco.
