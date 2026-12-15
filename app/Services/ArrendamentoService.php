@@ -144,7 +144,7 @@ class ArrendamentoService
      * estouro (PA4). Não mexe nas parcelas já gravadas. Sem `$aplicar`, só devolve o que faria. Rodar de novo não muda nada:
      * a trava do contrato e o UNIQUE(arrendamento_id, numero_parcela) seguram. O evento vai em nome de quem registrou o contrato.
      *
-     * @return list<array{arrendamento_id: int, fazenda_id: int, tinha: int, faltam: list<array{numero_parcela: int, valor: float, vencimento: string}>, registrado_por: ?int}>
+     * @return list<array{arrendamento_id: int, fazenda_id: int, tinha: int, faltam: list<array{numero_parcela: int, valor: float, vencimento: string}>, registrado_por: ?int, encerrado_em: ?string}>
      */
     public function completarParcelas(bool $aplicar): array
     {
@@ -173,13 +173,25 @@ class ArrendamentoService
                     ->where('chave_idempotencia', $arrendamento->chave_idempotencia.':evento')->first();
                 $registradoPor = $evento?->usuario_id;
 
+                // PA10: com encerramento ativo (não desfeito), nada nasce a pagar depois do dia do encerramento. A leitura é segura:
+                // o encerrar e o desfazer do encerramento travam o contrato primeiro, e ele está travado aqui.
+                $encerramento = $arrendamento->encerramentos()->whereDoesntHave('desfeita')->orderBy('id')->first();
+                $encerradoEm = $encerramento?->data->format('Y-m-d');
+
                 $faltam = [];
                 foreach ($faltantes as $k) {
+                    $vencimento = PeriodoDoContrato::vencimento($inicio, $arrendamento->periodicidade, $primeiro, $k);
+                    if ($encerradoEm !== null && $vencimento > $encerradoEm) {
+                        continue;
+                    }
                     $faltam[] = [
                         'numero_parcela' => $k,
                         'valor' => $k === $total ? $ultima : $porParcela,
-                        'vencimento' => PeriodoDoContrato::vencimento($inicio, $arrendamento->periodicidade, $primeiro, $k),
+                        'vencimento' => $vencimento,
                     ];
+                }
+                if ($faltam === []) {
+                    return null;
                 }
 
                 if ($aplicar) {
@@ -195,7 +207,7 @@ class ArrendamentoService
 
                 return [
                     'arrendamento_id' => $id, 'fazenda_id' => $arrendamento->fazenda_id, 'tinha' => count($existentes),
-                    'faltam' => $faltam, 'registrado_por' => $registradoPor,
+                    'faltam' => $faltam, 'registrado_por' => $registradoPor, 'encerrado_em' => $encerradoEm,
                 ];
             });
 

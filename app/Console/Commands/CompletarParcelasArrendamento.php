@@ -30,6 +30,9 @@ class CompletarParcelasArrendamento extends Command
             $total += count($numeros);
             $quem = $c['registrado_por'] === null ? 'sem usuário no evento' : "registrado pelo usuário {$c['registrado_por']}";
             $this->line("Contrato {$c['arrendamento_id']} (fazenda {$c['fazenda_id']}, {$quem}): tinha {$c['tinha']}, ".($aplicar ? 'criada(s)' : 'faltam').' as parcelas '.implode(', ', $numeros).'.');
+            if ($c['encerrado_em'] !== null) {
+                $this->line("    encerrado em {$c['encerrado_em']}: só as que vencem até esse dia");
+            }
             foreach ($c['faltam'] as $f) {
                 $this->line(sprintf('    parcela %d: R$ %s, vence em %s', $f['numero_parcela'], number_format($f['valor'], 2, ',', '.'), $f['vencimento']));
             }

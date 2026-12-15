@@ -11,6 +11,8 @@ use App\Models\ObrigacaoFinanceira;
 use App\Models\Papel;
 use App\Models\ParcelaArrendamento;
 use App\Models\Usuario;
+use App\Services\Arrendamento\EncerramentoArrendamentoService;
+use App\Services\Desfazer\DesfazerEncerramentoArrendamentoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -129,5 +131,52 @@ class CompletarParcelasTest extends TestCase
 
         $this->assertSame(1, ParcelaArrendamento::where('arrendamento_id', $desfeito->id)->count());
         $this->assertSame(1, ParcelaArrendamento::where('arrendamento_id', $novo->id)->count());
+    }
+
+    private function encerrar(Arrendamento $arr, string $data, string $chave): int
+    {
+        return app(EncerramentoArrendamentoService::class)
+            ->encerrar($this->registrador, $this->fazenda, $arr->id, $data, 'acordo', null, $chave)['encerramento']->id;
+    }
+
+    public function test_contrato_encerrado_so_ganha_as_parcelas_que_vencem_ate_o_dia_do_encerramento(): void
+    {
+        // 210,07 em 6: 35,01 cada, a última 35,02. Vencimentos: 2 em 31/03, 3 em 30/04, 4 em 31/05...
+        $arr = $this->contratoAntigo('antigo-enc-1', '210.07', 6);
+        $this->encerrar($arr, '2026-04-10', 'enc-completar-1');
+
+        $this->artisan('arrendamentos:completar-parcelas')
+            ->expectsOutputToContain('encerrado em 2026-04-10: só as que vencem até esse dia')
+            ->assertExitCode(0);
+        $this->artisan('arrendamentos:completar-parcelas', ['--aplicar' => true])
+            ->expectsOutputToContain('1 parcela(s) criada(s) em 1 contrato(s)')
+            ->assertExitCode(0);
+
+        $formas = $this->formas($arr);
+        $this->assertSame(['Parcela 1', 'Parcela 2 de 6'], $formas->pluck('nome')->all());
+        $this->assertSame(['2026-03-03', '2026-03-31'], $formas->map(fn ($f) => $f->vencimento->toDateString())->all());
+        $this->assertSame('35.01', $formas[1]->valor);
+        $this->assertNull($formas[1]->cancelada_em);
+        $this->assertSame(2, ParcelaArrendamento::where('arrendamento_id', $arr->id)->count());
+
+        // Rodar de novo: nada a fazer, nenhuma parcela depois do dia.
+        $this->artisan('arrendamentos:completar-parcelas', ['--aplicar' => true])->expectsOutputToContain('Nenhum contrato')->assertExitCode(0);
+    }
+
+    public function test_encerramento_desfeito_volta_a_completar_tudo(): void
+    {
+        $arr = $this->contratoAntigo('antigo-enc-2', '210.07', 6);
+        $encerramento = $this->encerrar($arr, '2026-04-10', 'enc-completar-2');
+        app(DesfazerEncerramentoArrendamentoService::class)->desfazer($this->registrador, $this->fazenda, $encerramento, 'desf-completar-2');
+
+        $this->artisan('arrendamentos:completar-parcelas', ['--aplicar' => true])
+            ->expectsOutputToContain('5 parcela(s) criada(s) em 1 contrato(s)')
+            ->assertExitCode(0);
+
+        $formas = $this->formas($arr);
+        $this->assertCount(6, $formas);
+        $this->assertSame('35.02', $formas[5]->valor);
+        $this->assertSame('2026-07-31', $formas[5]->vencimento->toDateString());
+        $this->assertNull($formas[5]->cancelada_em);
     }
 }
