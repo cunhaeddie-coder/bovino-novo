@@ -30,6 +30,7 @@ final class TabelasDaFazenda
         'compras_insumo' => ['fazenda_id'],
         'compras_insumo_desfeitas' => ['fazenda_id'],
         'desfazeres' => ['fazenda_id'],
+        'encerramentos_arrendamento' => ['fazenda_id'],
         'desmamas' => ['fazenda_id'],
         'confirmacoes_prenhez' => ['fazenda_id'],
         'consumos_insumo' => ['fazenda_id'],

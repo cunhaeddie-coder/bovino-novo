@@ -52,6 +52,14 @@ use Illuminate\Support\Facades\DB;
  *    os mesmos animais primeiro e vê `status` e `data_saida`; a saída que grava depois vê o fato. Os dois se enfileiram na linha do animal;
  *  - o desfazer da compra: a compra primeiro, depois os animais dela em ordem de id (lidos fora da transação para saber quais
  *    são, nota D3), depois as parcelas em ordem de id;
+ *  - o desfazer do arrendamento (PA9): o contrato, os ids das obrigações (lidos já com o contrato travado: o
+ *    `arrendamentos:completar-parcelas` cria parcelas sob a mesma trava), as obrigações em ordem
+ *    de id, as formas delas em ordem de id (lidas sob a trava das obrigações, para pegar a "Diferença" criada pelo `editar`); só então as leituras comuns (`desfazeres`, `encerramentos_arrendamento`);
+ *  - o encerramento do arrendamento (PA10): o contrato, os ids das obrigações das parcelas (lidos já com o contrato travado), as
+ *    obrigações em ordem de id, as formas delas em ordem de id (lidas sob a trava das obrigações); só então as leituras comuns. O
+ *    desfazer do encerramento: o contrato, o encerramento, as obrigações das formas de `forma_pagamento_ids` em ordem de id e essas
+ *    formas em ordem de id. A parcela cancelada que volta (`cancelada_em = null`) só nasce aqui, com as travas do contrato e da
+ *    parcela; o `liquidar` trava a obrigação e a forma e confere o `cancelada_em` sob a trava (DE9);
  *  - a parcela, no `liquidar` e no desfazer do pagamento: a linha da parcela por id, e o estado (paga, cancelada, número do
  *    pagamento) se confere sob a trava, nas linhas que vêm atuais; o anular da venda trava a versão e as parcelas dela.
  * Nenhuma trava nova depois do primeiro `registrarEvento` (DA13). Só este arquivo chama `lockForUpdate`: o teste TravasSoNaAjudaTest garante.

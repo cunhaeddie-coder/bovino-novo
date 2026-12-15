@@ -117,7 +117,11 @@ return [
         )['ordem_frete']->id,
         'arr_fornecedor' => fn (Cenario $c): int => Fornecedor::create(['nome' => 'Dono da Terra do Elenco', 'fazenda_dona_id' => $c->fazendaDaDona])->id,
         'arrendamento' => fn (Cenario $c): int => app(ArrendamentoService::class)->registrar(
-            $c->donaId, $c->fazendaDaDona, $c->registro('arr_fornecedor'), 12000.00, 'mensal', '2026-01-01', '2026-06-01', 'arr-parcela',
+            $c->donaId, $c->fazendaDaDona, $c->registro('arr_fornecedor'), 2400.00, 'mensal', '2026-01-01', '2026-06-01', 'arr-parcela',
+        )['arrendamento']->id,
+        // O contrato de 11 parcelas de R$ 1.730,00 que a rota de encerrar encerra em 10/02/2026.
+        'arr_encerrar' => fn (Cenario $c): int => app(ArrendamentoService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, $c->registro('arr_fornecedor'), 1730.00, 'mensal', '2026-01-01', '2026-12-01', 'arr-encerrar-registro',
         )['arrendamento']->id,
         'func_desligar' => fn (Cenario $c): int => $funcionario($c, 2300.00, 'func-desligar'),
         'func_rescisao' => function (Cenario $c) use ($funcionario): int {
@@ -191,14 +195,22 @@ return [
             'metodo' => 'POST', 'caminho' => 'api/arrendamentos', 'ids_no_corpo' => ['fornecedor_id' => 'arr_fornecedor'], 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null, 'acesso' => 'operar',
             'pedido' => fn (Cenario $c): array => [
                 'fornecedor_id' => $c->registro('arr_fornecedor'),
-                'valor_total' => 18000.00,
+                'valor_parcela' => 3000.00,
                 'periodicidade' => 'mensal',
                 'data_inicio' => '2026-02-01',
                 'data_fim' => '2026-08-01',
                 'chave_idempotencia' => $c->chave('arrendamento'),
             ],
         ],
-        ['metodo' => 'POST', 'caminho' => 'api/arrendamentos/{arrendamento}/gerar-parcela', 'fazenda' => 'corpo', 'tipo' => 'arrendamento', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => []],
+        [
+            'metodo' => 'POST', 'caminho' => 'api/arrendamentos/{arrendamento}/encerrar', 'fazenda' => 'corpo', 'tipo' => 'arr_encerrar', 'pendente' => null, 'acesso' => 'operar',
+            'pedido' => fn (Cenario $c): array => [
+                'data' => '2026-02-10',
+                'como_terminou' => 'retomada',
+                'observacao' => 'O dono pediu a terra de volta',
+                'chave_idempotencia' => $c->chave('arrendamento-encerrar'),
+            ],
+        ],
         [
             'metodo' => 'POST', 'caminho' => 'api/funcionarios', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => false, 'pendente' => null, 'acesso' => 'operar',
             'pedido' => fn (Cenario $c): array => [

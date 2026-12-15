@@ -129,7 +129,7 @@ class FornecedorNasGravacoesTest extends TestCase
             ],
             'arrendamentos' => [
                 'fazenda_id' => $this->fazenda, 'fornecedor_id' => $fornecedorId,
-                'valor_total' => 9650, 'periodicidade' => 'mensal',
+                'valor_parcela' => 9650, 'periodicidade' => 'mensal',
                 'data_inicio' => '2026-12-01 00:00:00', 'data_fim' => '2027-12-01 00:00:00', 'chave_idempotencia' => $chave,
             ],
         };
@@ -247,7 +247,7 @@ class FornecedorNasGravacoesTest extends TestCase
     private function arrendamentoService(int $fornecedorId, string $chave): array
     {
         return app(ArrendamentoService::class)->registrar(
-            $this->usuarioId, $this->fazenda, $fornecedorId, 7340.0, 'anual', '2026-12-01 00:00:00', '2028-12-01 00:00:00', $chave
+            $this->usuarioId, $this->fazenda, $fornecedorId, 3670.0, 'anual', '2026-12-01 00:00:00', '2028-12-01 00:00:00', $chave
         );
     }
 
