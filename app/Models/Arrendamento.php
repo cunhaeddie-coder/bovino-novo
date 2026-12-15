@@ -11,12 +11,16 @@ class Arrendamento extends Model
 {
     protected $table = 'arrendamentos';
 
-    protected $fillable = ['fazenda_id', 'fornecedor_id', 'valor_total', 'periodicidade', 'data_inicio', 'data_fim', 'chave_idempotencia'];
+    protected $fillable = ['fazenda_id', 'fornecedor_id', 'valor_total', 'periodicidade', 'data_inicio', 'data_fim', 'chave_idempotencia', 'valor_parcela', 'numero_parcelas', 'primeiro_vencimento', 'parcelas_antes'];
 
     protected $casts = [
         'valor_total' => 'decimal:2',
         'data_inicio' => 'datetime',
         'data_fim' => 'datetime',
+        'valor_parcela' => 'decimal:2',
+        'numero_parcelas' => 'integer',
+        'primeiro_vencimento' => 'date',
+        'parcelas_antes' => 'integer',
     ];
 
     protected static function booted(): void
