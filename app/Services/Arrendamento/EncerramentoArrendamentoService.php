@@ -25,8 +25,9 @@ use Illuminate\Support\Facades\DB;
  * dele ou depois, o contrato desfeito, o encerramento ativo e a parcela paga que vence depois do dia (a de menor número; a
  * `RecusaPorFato` leva o fato `forma_pagamento`, sem animal, que o site abre).
  *
- * Ordem das travas (a do `DesfazerArrendamentoService`): os ids das obrigações das parcelas, lidos fora da transação (as parcelas
- * são imutáveis e nascem com o contrato, nota D3); o contrato; as obrigações em ordem de id; as formas delas em ordem de id (lidas
+ * Ordem das travas (a do `DesfazerArrendamentoService`): o contrato; os ids das obrigações das parcelas, lidos já com o contrato
+ * travado (o `arrendamentos:completar-parcelas` cria parcelas num contrato antigo sob a mesma trava, então uma lista lida antes
+ * deixaria escapar as dele; R4 de 15/12/2026); as obrigações em ordem de id; as formas delas em ordem de id (lidas
  * já sob a trava das obrigações, que é a que o `liquidar` e o editar pegam antes de criar uma forma nova); só então as leituras
  * comuns (`desfazeres`, `encerramentos_arrendamento`); por último, a trava compartilhada da fazenda, no evento (DA13).
  */
@@ -62,18 +63,19 @@ class EncerramentoArrendamentoService
             throw new DomainException('A data não pode ser depois de hoje.');
         }
 
-        // As obrigações das parcelas, lidas fora da transação para travá-las em ordem de id depois do contrato (nota D3).
-        $obrigacaoIds = DB::table('obrigacoes_financeiras as o')
-            ->join('parcelas_arrendamento as p', 'p.id', '=', 'o.parcela_arrendamento_id')
-            ->where('p.arrendamento_id', $arrendamentoId)->where('p.fazenda_id', $fazendaId)
-            ->orderBy('o.id')->pluck('o.id')->map(fn ($id) => (int) $id)->all();
-
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $arrendamentoId, $dia, $comoTerminou, $observacao, $chave, $hoje, $obrigacaoIds) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $arrendamentoId, $dia, $comoTerminou, $observacao, $chave, $hoje) {
                 $arrendamento = Arrendamento::where('id', $arrendamentoId)->where('fazenda_id', $fazendaId)->lockForUpdate()->first();
                 if (! $arrendamento) {
                     throw new DomainException('Arrendamento não encontrado.');
                 }
+
+                // As obrigações das parcelas, lidas só com o contrato travado: quem cria parcela (o completar-parcelas) trava o
+                // contrato antes, então esta leitura já vê as dele. Depois elas se travam em ordem de id.
+                $obrigacaoIds = DB::table('obrigacoes_financeiras as o')
+                    ->join('parcelas_arrendamento as p', 'p.id', '=', 'o.parcela_arrendamento_id')
+                    ->where('p.arrendamento_id', $arrendamentoId)->where('p.fazenda_id', $fazendaId)
+                    ->orderBy('o.id')->pluck('o.id')->map(fn ($id) => (int) $id)->all();
 
                 $formas = collect();
                 if ($obrigacaoIds !== []) {
