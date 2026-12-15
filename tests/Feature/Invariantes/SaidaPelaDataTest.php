@@ -3,6 +3,7 @@
 namespace Tests\Feature\Invariantes;
 
 use App\Models\Animal;
+use App\Models\Desfazer;
 use App\Models\EtapaProtocolo;
 use App\Models\Fazenda;
 use App\Models\Fornecedor;
@@ -33,6 +34,7 @@ use App\Services\VendaService;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -319,6 +321,57 @@ class SaidaPelaDataTest extends TestCase
         $this->fato($lugar, $vaca, self::FATO);
 
         $this->recusaSaida($porQue, [$vaca], self::SAIDA, sprintf($frase, $vaca->id));
+    }
+
+    /** @return array<string, array{string, string, string}> o fato que se desfaz (pacote 2b, DE21) e tabela dele, com cada saída */
+    public static function osFatosDesfeitosEAsSaidas(): array
+    {
+        $casos = [];
+        foreach ([
+            'cio' => ['cio', 'marcacao_cio', 'marcacoes_cio'], 'prenhez' => ['prenhez', 'confirmacao_prenhez', 'confirmacoes_prenhez'],
+            'leite' => ['leite', 'producao_leiteira', 'producoes_leiteiras'], 'começo do protocolo' => ['protocolo', 'protocolo_reprodutivo', 'protocolos_reprodutivos'],
+            'etapa feita' => ['etapa', 'protocolo_reprodutivo', 'protocolos_reprodutivos'],
+        ] as $nome => $dados) {
+            $casos["{$nome} desfeito / venda"] = [...$dados, 'venda'];
+            $casos["{$nome} desfeito / morte"] = [...$dados, 'morte'];
+        }
+
+        return $casos;
+    }
+
+    /** DE21 (INV-072): o fato desfeito deixa de limitar a data da saída. O controle é o mesmo fato sem o desfazer: recusa. */
+    #[DataProvider('osFatosDesfeitosEAsSaidas')]
+    public function test_o_fato_desfeito_nao_limita_a_data_da_saida(string $lugar, string $tipo, string $tabela, string $porQue): void
+    {
+        $controle = $this->vaca(2810.0 + strlen($lugar));
+        $this->fato($lugar, $controle, self::FATO);
+        try {
+            $this->sair([$controle], $porQue, self::SAIDA);
+            $this->fail('o fato sem desfazer devia limitar a data');
+        } catch (DomainException $e) {
+            $this->assertStringContainsString('A data não pode ser antes disso.', $e->getMessage());
+        }
+
+        $vaca = $this->vaca(3190.0 + strlen($lugar));
+        $this->fato($lugar, $vaca, self::FATO);
+        Desfazer::create([
+            'fazenda_id' => $this->fazenda, 'tipo' => $tipo, 'registro_id' => (int) DB::table($tabela)->max('id'), 'ocorrencia' => 1,
+            'usuario_id' => $this->jose, 'chave_idempotencia' => $this->chave('desfeito'),
+        ]);
+
+        $this->sair([$vaca], $porQue, self::SAIDA);
+
+        $this->assertNotSame('ativo', $vaca->fresh()->status);
+    }
+
+    /** DE21, achado de passagem: o rufião do cio recebe a frase do rufião, e não a da vaca. */
+    public function test_a_saida_do_rufiao_antes_do_cio_diz_que_foi_o_rufiao(): void
+    {
+        $vaca = $this->vaca(3290.0);
+        $rufiao = $this->rufiao();
+        app(MarcacaoCioService::class)->registrar($this->jose, $this->fazenda, $vaca->id, $rufiao->id, self::FATO.' 06:00:00', $this->chave('cio'));
+
+        $this->recusaSaida('venda', [$rufiao], self::SAIDA, "O touro nº {$rufiao->id} foi o rufião de um cio em 08/12/2026. A data não pode ser antes disso.");
     }
 
     #[DataProvider('osFatosEAsSaidas')]

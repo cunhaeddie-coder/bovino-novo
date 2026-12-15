@@ -2,10 +2,13 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Api\Concerns\RecusaCampoDesconhecido;
 use App\Http\Controllers\Controller;
 use App\Models\ProducaoLeiteira;
 use App\Services\Acesso;
+use App\Services\Desfazer\DesfazerProducaoLeiteiraService;
 use App\Services\ProducaoLeiteiraService;
+use App\Support\Rebanho\Desfeitos;
 use Illuminate\Http\Request;
 
 /**
@@ -14,6 +17,8 @@ use Illuminate\Http\Request;
  */
 class ProducaoLeiteiraController extends Controller
 {
+    use RecusaCampoDesconhecido;
+
     public function __construct(private readonly ProducaoLeiteiraService $producoes) {}
 
     public function index(Request $request)
@@ -23,6 +28,9 @@ class ProducaoLeiteiraController extends Controller
         app(Acesso::class)->garantirOperar($request->user()->id, (int) $dados['fazenda_id']);
 
         $producoes = ProducaoLeiteira::where('fazenda_id', $dados['fazenda_id'])->orderByDesc('data_producao')->get();
+
+        $desfeitas = Desfeitos::de((int) $dados['fazenda_id'], 'producao_leiteira', $producoes->pluck('id'));
+        $producoes = $producoes->map(fn (ProducaoLeiteira $p) => array_merge($p->toArray(), ['desfeita' => $desfeitas[$p->id] ?? null]));
 
         return response()->json(['producoes' => $producoes]);
     }
@@ -50,6 +58,24 @@ class ProducaoLeiteiraController extends Controller
 
         return response()->json([
             'reenvio_detectado' => $resultado['reenvio_detectado'],
+            'producao' => $resultado['producao'],
+        ], $resultado['reenvio_detectado'] ? 200 : 201);
+    }
+
+    public function desfazer(Request $request, int $producao, DesfazerProducaoLeiteiraService $desfazedor)
+    {
+        $this->recusarCampoDesconhecido($request, ['fazenda_id', 'chave_idempotencia', 'motivo']);
+        $dados = $request->validate([
+            'fazenda_id' => ['required', 'integer'],
+            'chave_idempotencia' => ['required', 'string'],
+            'motivo' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $resultado = $desfazedor->desfazer($request->user()->id, (int) $dados['fazenda_id'], $producao, $dados['chave_idempotencia'], $dados['motivo'] ?? null);
+
+        return response()->json([
+            'reenvio_detectado' => $resultado['reenvio_detectado'],
+            'desfazer' => $resultado['desfazer'],
             'producao' => $resultado['producao'],
         ], $resultado['reenvio_detectado'] ? 200 : 201);
     }

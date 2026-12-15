@@ -6,10 +6,13 @@ use App\Models\Insumo;
 use App\Models\Lote;
 use App\Models\Papel;
 use App\Services\ConfiguracaoFazendaService;
+use App\Services\ConfirmacaoPrenhezService;
 use App\Services\DesmamaService;
 use App\Services\EventoSaudeService;
+use App\Services\MarcacaoCioService;
 use App\Services\MorteService;
 use App\Services\NascimentoService;
+use App\Services\ProducaoLeiteiraService;
 use App\Services\ProtocoloReprodutivoService;
 use App\Services\ReclassificacaoCategoriaService;
 use App\Services\ReclassificacaoFinalidadeService;
@@ -75,6 +78,23 @@ return [
             $c->donaId, $c->fazendaDaDona, [$c->registro('rb_vaca_protocolo_etapa')], '2026-09-01', 'elenco-protocolo-base',
         )['protocolo']->id,
         'rb_vaca_protocolo_etapa' => fn (Cenario $c): int => $vaca($c)->id,
+        // E4-A2b.01 (DE21): um registro de cada, para o desfazer do cio, do exame, do protocolo e do leite.
+        'rb_vaca_cio_desfazer' => fn (Cenario $c): int => $vaca($c, ['custo_aquisicao' => 4150.00])->id,
+        'rb_cio_desfazer' => fn (Cenario $c): int => app(MarcacaoCioService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, $c->registro('rb_vaca_cio_desfazer'), $c->registro('rb_rufiao_cio'), '2026-09-05', 'elenco-cio-desfazer-base',
+        )['marcacao']->id,
+        'rb_vaca_exame_desfazer' => fn (Cenario $c): int => $vaca($c, ['custo_aquisicao' => 4260.00])->id,
+        'rb_exame_desfazer' => fn (Cenario $c): int => app(ConfirmacaoPrenhezService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, $c->registro('rb_vaca_exame_desfazer'), 'positivo', 'ultrassom', '2026-09-06', 'elenco-exame-desfazer-base',
+        )['confirmacao']->id,
+        'rb_vaca_protocolo_desfazer' => fn (Cenario $c): int => $vaca($c, ['custo_aquisicao' => 4370.00])->id,
+        'rb_protocolo_desfazer' => fn (Cenario $c): int => app(ProtocoloReprodutivoService::class)->iniciar(
+            $c->donaId, $c->fazendaDaDona, [$c->registro('rb_vaca_protocolo_desfazer')], '2026-09-02', 'elenco-protocolo-desfazer-base',
+        )['protocolo']->id,
+        'rb_vaca_leite_desfazer' => fn (Cenario $c): int => $vaca($c, ['custo_aquisicao' => 4480.00])->id,
+        'rb_leite_desfazer' => fn (Cenario $c): int => app(ProducaoLeiteiraService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, $c->registro('rb_vaca_leite_desfazer'), '2026-09-07', 27.5, 9.25, 'elenco-leite-desfazer-base',
+        )['producao']->id,
         'rb_animal_lote_novo_a' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 2100.00])->id,
         'rb_animal_lote_novo_b' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 2200.00])->id,
         'rb_lote_colocar' => fn (Cenario $c): int => Lote::create(['fazenda_id' => $c->fazendaDaDona, 'nome' => 'Lote para colocar'])->id,
@@ -254,6 +274,18 @@ return [
         $linha('api/protocolos-reprodutivos', null, fn (Cenario $c): array => [
             'animal_ids' => [$c->registro('rb_vaca_protocolo')], 'data_inicio' => '2026-09-16', 'chave_idempotencia' => $c->chave('protocolo'),
         ], corpo: true, ids: ['animal_ids.0' => 'rb_vaca_protocolo']),
+        $linha('api/marcacoes-cio/{marcacao}/desfazer', 'rb_cio_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-cio'),
+        ]),
+        $linha('api/confirmacoes-prenhez/{confirmacao}/desfazer', 'rb_exame_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-exame'),
+        ]),
+        $linha('api/protocolos-reprodutivos/{protocolo}/desfazer', 'rb_protocolo_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-protocolo'),
+        ]),
+        $linha('api/producoes-leiteiras/{producao}/desfazer', 'rb_leite_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-leite'),
+        ]),
         $linha('api/protocolos-reprodutivos/{protocolo}/etapas', 'rb_protocolo', fn (Cenario $c): array => [
             'tipo_etapa' => 'prostaglandina', 'data_realizada' => '2026-09-08',
         ]),

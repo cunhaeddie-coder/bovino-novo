@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Animal;
+use App\Models\Desfazer;
 use App\Models\EtapaProtocolo;
 use App\Models\Papel;
 use App\Models\ProtocoloReprodutivo;
@@ -141,6 +142,11 @@ class ProtocoloReprodutivoService
 
             if ($etapa->data_realizada !== null) {
                 return ['reenvio_detectado' => true, 'protocolo' => $protocolo, 'etapa' => $etapa];
+            }
+
+            // DE21: o protocolo desfeito não cumpre etapa que falta (sob a trava do protocolo, depois do reenvio da etapa feita).
+            if ($jaDesfeito = Desfazer::where('tipo', 'protocolo_reprodutivo')->where('registro_id', $protocoloId)->first()) {
+                throw new DomainException('Este protocolo já foi desfeito em '.Carbon::createFromFormat('!Y-m-d', $hoje->diaDe($jaDesfeito->created_at))->format('d/m/Y').'.');
             }
 
             if ($etapa->nao_feita_em !== null) {

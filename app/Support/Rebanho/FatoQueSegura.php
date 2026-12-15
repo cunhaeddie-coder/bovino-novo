@@ -97,6 +97,56 @@ final class FatoQueSegura
         return $linha === null ? null : ['tipo' => 'forma_pagamento', 'id' => (int) $linha->id, 'animal_id' => null, 'data' => substr((string) $linha->pago_em, 0, 10)];
     }
 
+    /**
+     * O exame positivo não desfeito que contou a cobertura (DE21, QD2 = A): o `base_parto` dele é `$base` (`cio` ou `inseminacao`) e a
+     * `data_base_parto` é `$dia`, de uma das vacas. Segura o desfazer do cio ou do protocolo que deu essa cobertura. A vaca que tem
+     * outra cobertura igual no mesmo dia (outro cio, ou outra `retirada_ia` feita de outro protocolo, não desfeitos e fora de
+     * `$exceto`, os registros que se desfazem) não prende: o lançado em dobro sai. Devolve o fato da LC6 (`confirmacao_prenhez`, a
+     * vaca e o dia do exame), o mais antigo. Só lê; quem chama já travou as vacas.
+     *
+     * @param  array<int, int>  $vacaIds
+     * @param  array<int, int>  $exceto  os ids do cio (ou do protocolo) que se desfaz
+     * @return array{tipo: string, id: int, animal_id: ?int, data: string}|null
+     */
+    public static function exameContadoDe(string $base, array $vacaIds, string $dia, array $exceto): ?array
+    {
+        $exceto = array_map('intval', $exceto);
+        $candidatos = [];
+        foreach (array_values(array_unique(array_map('intval', $vacaIds))) as $vaca) {
+            if (self::outraCoberturaNoDia($base, $vaca, $dia, $exceto)) {
+                continue;
+            }
+            $linha = DB::table('confirmacoes_prenhez')->where('vaca_id', $vaca)->where('resultado', 'positivo')
+                ->where('base_parto', $base)->whereDate('data_base_parto', $dia)
+                ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'confirmacoes_prenhez.id')->where('desfazeres.tipo', 'confirmacao_prenhez'))
+                ->orderBy('data_confirmacao')->orderBy('id')->first(['id', 'vaca_id', 'data_confirmacao']);
+            if ($linha !== null) {
+                $candidatos[] = ['tipo' => 'confirmacao_prenhez', 'id' => (int) $linha->id, 'animal_id' => (int) $linha->vaca_id, 'data' => substr((string) $linha->data_confirmacao, 0, 10)];
+            }
+        }
+        usort($candidatos, fn (array $a, array $b) => [$a['data'], $a['id']] <=> [$b['data'], $b['id']]);
+
+        return $candidatos[0] ?? null;
+    }
+
+    /** Outra cobertura não desfeita da vaca no mesmo dia, fora do que se desfaz. */
+    private static function outraCoberturaNoDia(string $base, int $vaca, string $dia, array $exceto): bool
+    {
+        if ($base === 'cio') {
+            return DB::table('marcacoes_cio')->where('vaca_id', $vaca)->whereDate('data_marcacao', $dia)->whereNotIn('id', $exceto)
+                ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'marcacoes_cio.id')->where('desfazeres.tipo', 'marcacao_cio'))
+                ->exists();
+        }
+
+        $protocolos = DB::table('etapas_protocolo')->join('protocolos_reprodutivos', 'protocolos_reprodutivos.id', '=', 'etapas_protocolo.protocolo_reprodutivo_id')
+            ->where('etapas_protocolo.tipo', 'retirada_ia')->whereNotNull('etapas_protocolo.data_realizada')->whereDate('etapas_protocolo.data_realizada', $dia)
+            ->whereNotIn('protocolos_reprodutivos.id', $exceto)
+            ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'protocolos_reprodutivos.id')->where('desfazeres.tipo', 'protocolo_reprodutivo'))
+            ->get(['protocolos_reprodutivos.animal_ids as animal_ids']);
+
+        return $protocolos->contains(fn ($p) => in_array($vaca, array_map('intval', json_decode((string) $p->animal_ids, true) ?: []), true));
+    }
+
     /** @return array{tipo: string, id: int, animal_id: ?int, data: string}|null */
     private function achar(array $ids, string $desde, array $tambem, ?array $tipos = null, array $menos = []): ?array
     {
@@ -107,10 +157,10 @@ final class FatoQueSegura
                 'evento_saude' => fn () => $this->saude($fazendas, $ids, $desde),
                 'pesagem' => fn () => $this->deUmAnimal('pesagem', 'pesagens', 'animal_id', 'data_pesagem', $fazendas, $ids, $desde),
                 'marcacao_cio' => fn () => $this->cio($fazendas, $ids, $desde),
-                'confirmacao_prenhez' => fn () => $this->deUmAnimal('confirmacao_prenhez', 'confirmacoes_prenhez', 'vaca_id', 'data_confirmacao', $fazendas, $ids, $desde),
-                'protocolo_reprodutivo' => fn () => $this->deVarios('protocolo_reprodutivo', 'protocolos_reprodutivos', 'data_inicio', $fazendas, $ids, $desde),
+                'confirmacao_prenhez' => fn () => $this->deUmAnimal('confirmacao_prenhez', 'confirmacoes_prenhez', 'vaca_id', 'data_confirmacao', $fazendas, $ids, $desde, $this->semDesfeito('confirmacoes_prenhez', 'confirmacao_prenhez')),
+                'protocolo_reprodutivo' => fn () => $this->deVarios('protocolo_reprodutivo', 'protocolos_reprodutivos', 'data_inicio', $fazendas, $ids, $desde, $this->semDesfeito('protocolos_reprodutivos', 'protocolo_reprodutivo')),
                 'etapa_protocolo' => fn () => $this->etapaFeita($fazendas, $ids, $desde),
-                'producao_leiteira' => fn () => $this->deUmAnimal('producao_leiteira', 'producoes_leiteiras', 'animal_id', 'data_producao', $fazendas, $ids, $desde),
+                'producao_leiteira' => fn () => $this->deUmAnimal('producao_leiteira', 'producoes_leiteiras', 'animal_id', 'data_producao', $fazendas, $ids, $desde, $this->semDesfeito('producoes_leiteiras', 'producao_leiteira')),
                 'nascimento' => fn () => $this->nascimentoComMae($fazendas, $ids, $desde),
                 'desmama' => fn () => $this->deVarios('desmama', 'desmamas', 'dia', $fazendas, $ids, $desde, fn ($q) => $q->whereNotExists(
                     fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'desmamas.id')->where('desfazeres.tipo', 'desmama')
@@ -164,6 +214,7 @@ final class FatoQueSegura
     {
         $linhas = DB::table('etapas_protocolo')->join('protocolos_reprodutivos', 'protocolos_reprodutivos.id', '=', 'etapas_protocolo.protocolo_reprodutivo_id')
             ->whereIn('etapas_protocolo.fazenda_id', $fazendas)->whereNotNull('etapas_protocolo.data_realizada')->where('etapas_protocolo.data_realizada', '>=', $desde.' 00:00:00')
+            ->where($this->semDesfeito('protocolos_reprodutivos', 'protocolo_reprodutivo'))
             ->orderBy('etapas_protocolo.data_realizada')->orderBy('etapas_protocolo.id')
             ->get(['etapas_protocolo.id as id', 'protocolos_reprodutivos.animal_ids as animal_ids', 'etapas_protocolo.data_realizada as dia']);
 
@@ -242,6 +293,7 @@ final class FatoQueSegura
     private function cio(array $fazendas, array $ids, string $desde): ?array
     {
         $linhas = DB::table('marcacoes_cio')->whereIn('fazenda_id', $fazendas)->where('data_marcacao', '>=', $desde)
+            ->where($this->semDesfeito('marcacoes_cio', 'marcacao_cio'))
             ->where(fn ($q) => $q->whereIn('vaca_id', $ids)->orWhereIn('rufiao_id', $ids))
             ->orderBy('data_marcacao')->orderBy('id')->get(['id', 'vaca_id', 'rufiao_id', 'data_marcacao']);
         $linha = $linhas->first();
@@ -250,9 +302,13 @@ final class FatoQueSegura
     }
 
     /** A tabela com uma coluna de animal (`animal_id`, `vaca_id`). */
-    private function deUmAnimal(string $tipo, string $tabela, string $coluna, string $data, array $fazendas, array $ids, string $desde): ?array
+    private function deUmAnimal(string $tipo, string $tabela, string $coluna, string $data, array $fazendas, array $ids, string $desde, ?callable $filtro = null): ?array
     {
-        $linha = DB::table($tabela)->whereIn('fazenda_id', $fazendas)->whereIn($coluna, $ids)->where($data, '>=', $desde)
+        $consulta = DB::table($tabela)->whereIn('fazenda_id', $fazendas)->whereIn($coluna, $ids)->where($data, '>=', $desde);
+        if ($filtro !== null) {
+            $filtro($consulta);
+        }
+        $linha = $consulta
             ->orderBy($data)->orderBy('id')->first(['id', $coluna.' as animal', $data.' as dia']);
 
         return $linha === null ? null : $this->fato($tipo, (int) $linha->id, (int) $linha->animal, $linha->dia);
@@ -341,6 +397,14 @@ final class FatoQueSegura
     }
 
     // ---- apoio -----------------------------------------------------------------------------------
+
+    /** O filtro do registro que não foi desfeito (DE21): a linha em `desfazeres` do tipo dele tira o registro de quem lê. */
+    private function semDesfeito(string $tabela, string $tipo): \Closure
+    {
+        return fn ($q) => $q->whereNotExists(
+            fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', "{$tabela}.id")->where('desfazeres.tipo', $tipo)
+        );
+    }
 
     /**
      * Do que já vem ordenado por data, o primeiro registro cujo `animal_ids` tem algum dos animais, com o dia lido por `$dia`.

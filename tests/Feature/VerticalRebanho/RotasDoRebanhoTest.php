@@ -223,10 +223,23 @@ class RotasDoRebanhoTest extends TestCase
         $chegada = collect($this->auth()->getJson("/api/animais/{$noDestino}?fazenda_id={$destino}")->assertOk()->json('historico'))->firstWhere('tipo', 'transferencia');
         $this->assertSame(['chegou', 'Fazenda Boa Vista'], [$chegada['sentido'], $chegada['outra_fazenda']]);
 
-        // desfeita a transferência, o item some dos dois lados
+        // DC3: desfeita a transferência, o item fica nos dois lados, riscado, com `desfeita: {em, por}`
         $id = (int) DB::table('transferencias_fazenda')->value('id');
         $this->enviar('POST', "/api/transferencias/{$id}/desfazer", ['chave_idempotencia' => 'tr-d'])->assertStatus(201);
-        $this->assertNull(collect($this->historicoDe($vai->id))->firstWhere('tipo', 'transferencia'));
+        $naOrigem = collect($this->historicoDe($vai->id))->firstWhere('tipo', 'transferencia');
+        $this->assertSame(['saiu', 'Bruno Costa'], [$naOrigem['sentido'], $naOrigem['desfeita']['por']]);
+        $this->assertSame($this->dia(0), $naOrigem['desfeita']['em']);
+        $ficha = $this->auth()->getJson("/api/animais/{$noDestino}?fazenda_id={$destino}")->assertOk();
+        $chegada = collect($ficha->json('historico'))->firstWhere('tipo', 'transferencia');
+        $this->assertSame(['chegou', 'Bruno Costa', $this->dia(0)], [$chegada['sentido'], $chegada['desfeita']['por'], $chegada['desfeita']['em']]);
+        $this->assertNull($ficha->json('animal.veio_da'), 'o desfeito não vira origem');
+
+        // DC3: a troca desfeita fica nos dois lados, riscada
+        $this->enviar('POST', '/api/trocas/'.$troca->json('troca.id').'/desfazer', ['chave_idempotencia' => 't-d'])->assertStatus(201);
+        $saiu = collect($this->historicoDe($sai->id))->firstWhere('tipo', 'troca');
+        $chegou = collect($this->historicoDe($entrou))->firstWhere('tipo', 'troca');
+        $this->assertSame(['saiu', 'Bruno Costa', $this->dia(0)], [$saiu['sentido'], $saiu['desfeita']['por'], $saiu['desfeita']['em']]);
+        $this->assertSame(['entrou', 'Bruno Costa'], [$chegou['sentido'], $chegou['desfeita']['por']]);
     }
 
     public function test_o_animal_que_entrou_pela_troca_aparece_na_venda_com_a_origem_troca_e_a_contraparte(): void

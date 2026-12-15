@@ -8,12 +8,14 @@ use App\Models\MarcacaoCio;
 use App\Models\Venda;
 use App\Services\ConfirmacaoPrenhezService;
 use App\Services\IntelligenciaMercadoService;
+use App\Services\NascimentoService;
 use App\Services\ProtocoloReprodutivoService;
 use App\Services\VendaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Laravel\Pennant\Feature;
+use Tests\Feature\VerticalDesfazer\Concerns\LancaReproducao;
 use Tests\Feature\VerticalDesfazer\Concerns\PreparaCompraDesfazivel;
 use Tests\Feature\VerticalFormaPagamento\Concerns\PreparaTroca;
 use Tests\TestCase;
@@ -29,6 +31,7 @@ use Tests\TestCase;
  */
 class LeitoresDoDesfazerTest extends TestCase
 {
+    use LancaReproducao;
     use PreparaCompraDesfazivel;
     use PreparaTroca;
     use RefreshDatabase;
@@ -281,6 +284,56 @@ class LeitoresDoDesfazerTest extends TestCase
 
         $semNada = $this->animal(800.10);
         $this->assertSame([], $this->auth()->getJson("/api/animais/{$semNada->id}?fazenda_id={$this->fazenda}")->json('historico'));
+    }
+
+    // ---------------------------------------------------------------- reprodução e leite desfeitos (pacote 2b, DE21)
+
+    /** DE21 (DC1 = B): as quatro listas mantêm o registro desfeito com `desfeita {em, por}` e o outro com nulo. */
+    public function test_as_quatro_listas_trazem_desfeita_com_o_dia_e_quem_desfez(): void
+    {
+        Carbon::setTestNow('2026-12-08 15:00:00');
+        $vaca = $this->vaca(4123.0);
+        $rufiao = $this->rufiao(8123.0);
+        $cioFeito = $this->cio($vaca->id, $rufiao->id, '2026-11-10', 'lista-cio-1');
+        $cioMantido = $this->cio($vaca->id, $rufiao->id, '2026-11-12', 'lista-cio-2');
+        $exameFeito = $this->exame($vaca->id, '2026-12-01', 'lista-exame-1');
+        $exameMantido = $this->exame($vaca->id, '2026-12-02', 'lista-exame-2', 'negativo');
+        $protocoloFeito = $this->protocolo([$vaca->id], '2026-11-01', 'lista-protocolo-1');
+        $protocoloMantido = $this->protocolo([$vaca->id], '2026-11-02', 'lista-protocolo-2');
+        $leiteFeito = $this->leite($vaca->id, '2026-12-03', 18.4, 6.7, 'lista-leite-1');
+        $leiteMantido = $this->leite(null, '2026-12-04', 91.3, 30.2, 'lista-leite-2');
+        $this->desfazerPelaRota('marcacoes-cio', $cioFeito->id, 'des-lista-1')->assertStatus(201);
+        $this->desfazerPelaRota('confirmacoes-prenhez', $exameFeito->id, 'des-lista-2')->assertStatus(201);
+        $this->desfazerPelaRota('protocolos-reprodutivos', $protocoloFeito->id, 'des-lista-3')->assertStatus(201);
+        $this->desfazerPelaRota('producoes-leiteiras', $leiteFeito->id, 'des-lista-4')->assertStatus(201);
+        $esperada = ['em' => '2026-12-08', 'por' => 'Bruno Costa'];
+
+        foreach ([
+            ['marcacoes-cio', 'marcacoes', $cioFeito->id, $cioMantido->id],
+            ['confirmacoes-prenhez', 'confirmacoes', $exameFeito->id, $exameMantido->id],
+            ['protocolos-reprodutivos', 'protocolos', $protocoloFeito->id, $protocoloMantido->id],
+            ['producoes-leiteiras', 'producoes', $leiteFeito->id, $leiteMantido->id],
+        ] as [$rota, $chave, $desfeito, $mantido]) {
+            $lista = collect($this->auth()->getJson("/api/{$rota}?fazenda_id={$this->fazenda}")->assertOk()->json($chave))->keyBy('id');
+            $this->assertSame($esperada, $lista[$desfeito]['desfeita'], $rota);
+            $this->assertNull($lista[$mantido]['desfeita'], $rota);
+        }
+    }
+
+    /** DE21 (LC2.7): o exame desfeito não é contado pelo parto; o parto marca o exame positivo anterior não desfeito. */
+    public function test_o_parto_marca_o_exame_anterior_nao_desfeito(): void
+    {
+        Carbon::setTestNow('2026-12-08 15:00:00');
+        $vaca = $this->vaca(4234.0);
+        $antigo = $this->exame($vaca->id, '2026-04-01', 'parto-exame-1');
+        $recente = $this->exame($vaca->id, '2026-04-20', 'parto-exame-2');
+        app(NascimentoService::class)->registrar($this->usuarioId, $this->fazenda, [['mae_id' => $vaca->id, 'sexo' => 'femea', 'raca' => 'Nelore']], '2026-12-02', 'parto-da-vaca');
+        $partos = fn () => collect($this->auth()->getJson("/api/confirmacoes-prenhez?fazenda_id={$this->fazenda}")->assertOk()->json('confirmacoes'))->pluck('parto_registrado_em', 'id')->sortKeys();
+        $this->assertSame([$antigo->id => null, $recente->id => '2026-12-02'], $partos()->all());
+
+        $this->desfazerPelaRota('confirmacoes-prenhez', $recente->id, 'parto-desfaz')->assertStatus(201);
+
+        $this->assertSame([$antigo->id => '2026-12-02', $recente->id => null], $partos()->all());
     }
 
     // ---------------------------------------------------------------- etapa fechada pela saída (E4-A1.10, ponto 3)

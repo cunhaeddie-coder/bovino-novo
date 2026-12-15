@@ -249,14 +249,14 @@ class CorrecaoCadastroService
     {
         $fatos = [];
 
-        foreach (DB::table('confirmacoes_prenhez')->where('fazenda_id', $fazendaId)->where('vaca_id', $id)->orderBy('data_confirmacao')->orderBy('id')->get(['id', 'resultado', 'data_confirmacao']) as $c) {
+        foreach (DB::table('confirmacoes_prenhez')->where('fazenda_id', $fazendaId)->where('vaca_id', $id)->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'confirmacoes_prenhez.id')->where('desfazeres.tipo', 'confirmacao_prenhez'))->orderBy('data_confirmacao')->orderBy('id')->get(['id', 'resultado', 'data_confirmacao']) as $c) {
             $dia = $this->br($c->data_confirmacao);
             $fatos[] = [substr((string) $c->data_confirmacao, 0, 10), 0, (int) $c->id, $c->resultado === 'positivo' ? "tem uma prenhez confirmada{$naFazenda} em {$dia}" : "teve a prenhez conferida{$naFazenda} em {$dia}"];
         }
-        foreach (DB::table('marcacoes_cio')->where('fazenda_id', $fazendaId)->where('vaca_id', $id)->orderBy('data_marcacao')->orderBy('id')->get(['id', 'data_marcacao']) as $m) {
+        foreach (DB::table('marcacoes_cio')->where('fazenda_id', $fazendaId)->where('vaca_id', $id)->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'marcacoes_cio.id')->where('desfazeres.tipo', 'marcacao_cio'))->orderBy('data_marcacao')->orderBy('id')->get(['id', 'data_marcacao']) as $m) {
             $fatos[] = [substr((string) $m->data_marcacao, 0, 10), 1, (int) $m->id, "teve cio marcado{$naFazenda} em ".$this->br($m->data_marcacao)];
         }
-        foreach (DB::table('marcacoes_cio')->where('fazenda_id', $fazendaId)->where('rufiao_id', $id)->orderBy('data_marcacao')->orderBy('id')->get(['id', 'data_marcacao']) as $m) {
+        foreach (DB::table('marcacoes_cio')->where('fazenda_id', $fazendaId)->where('rufiao_id', $id)->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'marcacoes_cio.id')->where('desfazeres.tipo', 'marcacao_cio'))->orderBy('data_marcacao')->orderBy('id')->get(['id', 'data_marcacao']) as $m) {
             $fatos[] = [substr((string) $m->data_marcacao, 0, 10), 2, (int) $m->id, "foi o rufião de um cio{$naFazenda} em ".$this->br($m->data_marcacao)];
         }
         // O parto: a cria (de qualquer origem) não desfeita e o nascimento com ela (o nascido morto não tem animal).
@@ -273,8 +273,8 @@ class CorrecaoCadastroService
         foreach ($nascimentos as $n) {
             $fatos[] = [substr((string) $n->data_nascimento, 0, 10), 3, (int) $n->id, "teve um parto{$naFazenda} em ".$this->br($n->data_nascimento)];
         }
-        // O protocolo reprodutivo (E4-A2.10, LC2.37): o animal que tem ou teve protocolo (nenhum tem desfazer; o interrompido por uma saída também conta).
-        foreach (DB::table('protocolos_reprodutivos')->where('fazenda_id', $fazendaId)->orderBy('data_inicio')->orderBy('id')->get(['id', 'animal_ids', 'data_inicio']) as $p) {
+        // O protocolo reprodutivo (E4-A2.10, LC2.37): o animal que tem ou teve protocolo (o desfeito não conta; o interrompido por uma saída conta).
+        foreach (DB::table('protocolos_reprodutivos')->where('fazenda_id', $fazendaId)->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'protocolos_reprodutivos.id')->where('desfazeres.tipo', 'protocolo_reprodutivo'))->orderBy('data_inicio')->orderBy('id')->get(['id', 'animal_ids', 'data_inicio']) as $p) {
             if (in_array($id, array_map('intval', json_decode((string) $p->animal_ids, true) ?: []), true)) {
                 $fatos[] = [substr((string) $p->data_inicio, 0, 10), 4, (int) $p->id, "entrou num protocolo{$naFazenda} em ".$this->br($p->data_inicio)];
             }

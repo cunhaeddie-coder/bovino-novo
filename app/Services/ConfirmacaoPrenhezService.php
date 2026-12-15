@@ -126,12 +126,16 @@ class ConfirmacaoPrenhezService
     {
         $limite = Carbon::parse($dataConfirmacao)->toDateString();
 
+        // DE21: o cio e o protocolo desfeitos não são base do parto previsto.
         $cio = MarcacaoCio::where('fazenda_id', $fazendaId)->where('vaca_id', $vacaId)
-            ->whereDate('data_marcacao', '<=', $limite)->max('data_marcacao');
+            ->whereDate('data_marcacao', '<=', $limite)
+            ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'marcacoes_cio.id')->where('desfazeres.tipo', 'marcacao_cio'))
+            ->max('data_marcacao');
         $base = $cio ? ['tipo' => 'cio', 'data' => Carbon::parse($cio)->toDateString()] : null;
 
         $etapas = EtapaProtocolo::where('fazenda_id', $fazendaId)->where('tipo', 'retirada_ia')
             ->whereNotNull('data_realizada')->whereDate('data_realizada', '<=', $limite)
+            ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'etapas_protocolo.protocolo_reprodutivo_id')->where('desfazeres.tipo', 'protocolo_reprodutivo'))
             ->with('protocoloReprodutivo')->get();
         foreach ($etapas as $etapa) {
             if (! in_array($vacaId, array_map('intval', $etapa->protocoloReprodutivo->animal_ids ?? []), true)) {

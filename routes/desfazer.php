@@ -2,9 +2,13 @@
 
 // Rotas dos desfazeres da etapa 4 (DE3). Incluído dentro do grupo auth:sanctum de routes/api.php.
 
+use App\Http\Controllers\Api\ConfirmacaoPrenhezController;
 use App\Http\Controllers\Api\Desfazer\DesfazerCompraController;
 use App\Http\Controllers\Api\Desfazer\DesfazerEventoSaudeController;
 use App\Http\Controllers\Api\Desfazer\DesfazerPagamentoController;
+use App\Http\Controllers\Api\MarcacaoCioController;
+use App\Http\Controllers\Api\ProducaoLeiteiraController;
+use App\Http\Controllers\Api\ProtocoloReprodutivoController;
 use App\Http\Controllers\Api\VendaController;
 use Illuminate\Support\Facades\Route;
 
@@ -12,3 +16,9 @@ Route::post('/compras/{compra}/desfazer', [DesfazerCompraController::class, 'des
 Route::post('/formas-pagamento/{forma}/desfazer-pagamento', [DesfazerPagamentoController::class, 'desfazer'])->whereNumber('forma');
 Route::post('/vendas/{venda}/anular', [VendaController::class, 'anular'])->whereNumber('venda');
 Route::post('/eventos-saude/{evento}/desfazer', [DesfazerEventoSaudeController::class, 'desfazer'])->whereNumber('evento');
+
+// Pacote 2b (DE21): o cio, o exame, o protocolo e o lançamento do leite.
+Route::post('/marcacoes-cio/{marcacao}/desfazer', [MarcacaoCioController::class, 'desfazer'])->whereNumber('marcacao');
+Route::post('/confirmacoes-prenhez/{confirmacao}/desfazer', [ConfirmacaoPrenhezController::class, 'desfazer'])->whereNumber('confirmacao');
+Route::post('/protocolos-reprodutivos/{protocolo}/desfazer', [ProtocoloReprodutivoController::class, 'desfazer'])->whereNumber('protocolo');
+Route::post('/producoes-leiteiras/{producao}/desfazer', [ProducaoLeiteiraController::class, 'desfazer'])->whereNumber('producao');

@@ -15,6 +15,12 @@ use Illuminate\Support\Facades\DB;
 final class FraseDoFato
 {
     /**
+     * QD1 = A (recomendada, DE21): o desfazer do exame se chama "exame", e a frase aprovada "Desfaça a confirmação antes." passou a
+     * "Desfaça o exame antes.". Se o produtor escolher a B, é só trocar aqui por 'a confirmação' (e o artigo da frase vem junto).
+     */
+    public const DESFACA_O_EXAME = 'Desfaça o exame antes.';
+
+    /**
      * @param  array{tipo: string, id: int, animal_id: ?int, data: string}  $fato
      * @param  string  $negocio  o negócio que se desfaz, para a frase da parcela ("da compra")
      */
@@ -39,7 +45,7 @@ final class FraseDoFato
         $o_que = match ($fato['tipo']) {
             'evento_saude' => 'tomou '.DB::table('eventos_saude')->where('id', $fato['id'])->value('descricao')." em {$dia}",
             'pesagem' => "foi pesad{$o} em {$dia}",
-            'marcacao_cio' => "teve cio marcado em {$dia}",
+            'marcacao_cio' => self::foiORufiao($fato) ? "foi o rufião de um cio em {$dia}" : "teve cio marcado em {$dia}",
             'confirmacao_prenhez' => "teve a prenhez conferida em {$dia}",
             'protocolo_reprodutivo' => "entrou num protocolo em {$dia}",
             'etapa_protocolo' => "teve uma etapa do protocolo feita em {$dia}",
@@ -87,8 +93,8 @@ final class FraseDoFato
         return match ($fato['tipo']) {
             'evento_saude' => "{$r} tomou ".DB::table('eventos_saude')->where('id', $fato['id'])->value('descricao')." em {$dia}. Desfaça a vacina antes.",
             'pesagem' => "{$r} foi pesad{$o} em {$dia}. Desfaça a pesagem antes.",
-            'marcacao_cio' => "{$r} teve cio marcado em {$dia}. Desfaça a marcação do cio antes.",
-            'confirmacao_prenhez' => "{$r} teve a prenhez conferida em {$dia}. Desfaça a confirmação antes.",
+            'marcacao_cio' => $r.(self::foiORufiao($fato) ? " foi o rufião de um cio em {$dia}" : " teve cio marcado em {$dia}").'. Desfaça a marcação do cio antes.',
+            'confirmacao_prenhez' => "{$r} teve a prenhez conferida em {$dia}. ".self::DESFACA_O_EXAME,
             'protocolo_reprodutivo' => "{$r} entrou num protocolo em {$dia}. Desfaça o protocolo antes.",
             'producao_leiteira' => "{$r} teve leite lançado em {$dia}. Desfaça o lançamento do leite antes.",
             'desmama' => "{$r} foi desmamad{$o} em {$dia}. Desfaça a desmama antes.",
@@ -104,6 +110,14 @@ final class FraseDoFato
             'troca' => "{$r} foi trocad{$o} em {$dia}. Desfaça a troca antes.",
             'forma_pagamento' => "{$r} foi entregue em pagamento de '".DB::table('formas_pagamento')->where('id', $fato['id'])->value('nome')."' em {$dia}. Desfaça o pagamento antes.",
         };
+    }
+
+    /** O animal do fato é o rufião do cio, e não a vaca (DE21, FR1): "foi o rufião de um cio em …". */
+    private static function foiORufiao(array $fato): bool
+    {
+        $cio = DB::table('marcacoes_cio')->where('id', $fato['id'])->first(['vaca_id', 'rufiao_id']);
+
+        return $cio !== null && (int) $cio->rufiao_id === (int) $fato['animal_id'] && (int) $cio->vaca_id !== (int) $fato['animal_id'];
     }
 
     /** A posição da parcela na conta dela (por vencimento, depois id), nunca o nome (LC4, desenho 3). */
