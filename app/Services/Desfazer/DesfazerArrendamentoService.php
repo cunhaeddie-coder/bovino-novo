@@ -22,8 +22,9 @@ use Illuminate\Support\Facades\DB;
  * Recusa, sem efeito nenhum, com as frases da FA1: o contrato já desfeito, o encerramento ativo (desfaça-o antes) e a parcela paga
  * (a de menor número; a `RecusaPorFato` leva o fato `forma_pagamento`, sem animal, que o site abre).
  *
- * Ordem das travas (PA9, a do `DesfazerCompraService`): os ids das obrigações e das formas das parcelas, lidos fora da transação (as
- * parcelas são imutáveis e nascem com o contrato, nota D3); o contrato; as obrigações em ordem de id; as formas em ordem de id; só então
+ * Ordem das travas (PA9): os ids das obrigações, lidos fora da transação (nascem com o contrato e não mudam, nota D3); o contrato; as
+ * obrigações em ordem de id; as formas delas em ordem de id, lidas já sob a trava das obrigações (a do `editar` e do `liquidar`, que
+ * criam forma nova, como a "Diferença"; INV-028(2): a escrita segue o estado real da linha); só então
  * as leituras comuns (`desfazeres` e `encerramentos_arrendamento`); por último, a trava compartilhada da fazenda, no evento. O "hoje" da
  * fazenda nasce antes da transação (DAr13).
  */
@@ -46,25 +47,24 @@ class DesfazerArrendamentoService
 
         $hoje = HojeDaFazenda::de($fazendaId);
 
-        // As obrigações e as formas das parcelas, lidas fora da transação para travá-las em ordem de id depois do contrato (nota D3).
+        // Só as obrigações, lidas fora da transação para travá-las em ordem de id depois do contrato (nota D3): as formas nascem e mudam, e se leem sob a trava.
         $obrigacaoIds = DB::table('obrigacoes_financeiras as o')
             ->join('parcelas_arrendamento as p', 'p.id', '=', 'o.parcela_arrendamento_id')
             ->where('p.arrendamento_id', $arrendamentoId)->where('p.fazenda_id', $fazendaId)
             ->orderBy('o.id')->pluck('o.id')->map(fn ($id) => (int) $id)->all();
-        $formaIds = $obrigacaoIds === [] ? [] : DB::table('formas_pagamento')->whereIn('obrigacao_financeira_id', $obrigacaoIds)
-            ->orderBy('id')->pluck('id')->map(fn ($id) => (int) $id)->all();
 
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $arrendamentoId, $chave, $motivo, $hoje, $obrigacaoIds, $formaIds) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $arrendamentoId, $chave, $motivo, $hoje, $obrigacaoIds) {
                 $arrendamento = Arrendamento::where('id', $arrendamentoId)->where('fazenda_id', $fazendaId)->lockForUpdate()->first();
                 if (! $arrendamento) {
                     throw new DomainException('Arrendamento não encontrado.');
                 }
 
+                $formas = collect();
                 if ($obrigacaoIds !== []) {
                     DB::table('obrigacoes_financeiras')->whereIn('id', $obrigacaoIds)->orderBy('id')->lockForUpdate()->get(['id']);
+                    $formas = DB::table('formas_pagamento')->whereIn('obrigacao_financeira_id', $obrigacaoIds)->orderBy('id')->lockForUpdate()->get();
                 }
-                $formas = $formaIds === [] ? collect() : DB::table('formas_pagamento')->whereIn('id', $formaIds)->orderBy('id')->lockForUpdate()->get();
 
                 // Com o contrato travado, ninguém mais o desfaz nem o encerra: as leituras comuns daqui em diante já veem o último commit.
                 if ($jaDesfeito = Desfazer::where('tipo', 'arrendamento')->where('registro_id', $arrendamento->id)->first()) {

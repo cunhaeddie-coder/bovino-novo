@@ -11,6 +11,7 @@ use App\Models\ObrigacaoFinanceira;
 use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\AuthService;
+use App\Services\Desfazer\DesfazerCompraService;
 use App\Services\FormaPagamentoService;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -112,6 +113,32 @@ class EdicaoParcelaTest extends TestCase
 
         $this->assertThrows(fn () => $forma->update(['valor' => 0]), LogicException::class);
         $this->assertEqualsWithDelta(1000.00, (float) $forma->fresh()->valor, 0.001);
+    }
+
+    public function test_editar_parcela_cancelada_por_compra_desfeita_e_recusado_e_nada_se_grava(): void
+    {
+        $o = $this->obrigacao(3210.55);
+        $parcela = $this->parcela($o, 3210.55);
+        app(DesfazerCompraService::class)->desfazer($this->usuario, $this->fazenda, $o->compra_id, 'desf-compra-edicao');
+        $cancelada = $parcela->fresh();
+        $this->assertNotNull($cancelada->cancelada_em);
+        $dia = $cancelada->cancelada_em->format('d/m/Y');
+        $historicos = FormaPagamentoHistorico::count();
+        $total = FormaPagamento::count();
+
+        $this->assertThrows(
+            fn () => app(FormaPagamentoService::class)->editar($this->usuario, $parcela->id, ['valor' => 1234.56]),
+            DomainException::class,
+            "Esta parcela foi cancelada em {$dia} e não se edita."
+        );
+        $this->withHeader('Authorization', "Bearer {$this->token}")
+            ->putJson("/api/formas-pagamento/{$parcela->id}", ['valor' => 1234.56, 'nome' => 'outro'])
+            ->assertStatus(422)->assertJsonFragment(["Esta parcela foi cancelada em {$dia} e não se edita."]);
+
+        $this->assertEqualsWithDelta(3210.55, (float) $parcela->fresh()->valor, 0.001);
+        $this->assertSame('parcela', $parcela->fresh()->nome);
+        $this->assertSame($historicos, FormaPagamentoHistorico::count());
+        $this->assertSame($total, FormaPagamento::count());
     }
 
     public function test_a_soma_conta_a_arroba_liquidada_em_reais(): void

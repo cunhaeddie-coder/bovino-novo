@@ -52,8 +52,8 @@ use Illuminate\Support\Facades\DB;
  *    os mesmos animais primeiro e vê `status` e `data_saida`; a saída que grava depois vê o fato. Os dois se enfileiram na linha do animal;
  *  - o desfazer da compra: a compra primeiro, depois os animais dela em ordem de id (lidos fora da transação para saber quais
  *    são, nota D3), depois as parcelas em ordem de id;
- *  - o desfazer do arrendamento (PA9): os ids das obrigações e das formas das parcelas lidos fora da transação (nota D3), o contrato,
- *    as obrigações em ordem de id, as formas em ordem de id; só então as leituras comuns (`desfazeres`, `encerramentos_arrendamento`);
+ *  - o desfazer do arrendamento (PA9): os ids das obrigações lidos fora da transação (nota D3), o contrato, as obrigações em ordem
+ *    de id, as formas delas em ordem de id (lidas sob a trava das obrigações, para pegar a "Diferença" criada pelo `editar`); só então as leituras comuns (`desfazeres`, `encerramentos_arrendamento`);
  *  - o encerramento do arrendamento (PA10): os ids das obrigações das parcelas lidos fora da transação (nota D3), o contrato, as
  *    obrigações em ordem de id, as formas delas em ordem de id (lidas sob a trava das obrigações); só então as leituras comuns. O
  *    desfazer do encerramento: o contrato, o encerramento, as obrigações das formas de `forma_pagamento_ids` em ordem de id e essas

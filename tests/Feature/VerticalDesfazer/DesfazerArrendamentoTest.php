@@ -123,6 +123,46 @@ class DesfazerArrendamentoTest extends TestCase
         $this->assertEquals(4938.24, $evento->payload['valor_cancelado']);
     }
 
+    public function test_a_diferenca_criada_pela_edicao_antes_do_desfazer_tambem_e_cancelada(): void
+    {
+        // 3 parcelas de R$ 2.345,67; a 2ª cai para R$ 1.111,11 pela rota, e a "Diferença" de R$ 1.234,56 nasce a pagar.
+        $contrato = $this->registrar('arr-dif', 2345.67, '2026-09-01', '2026-11-30');
+        $formas = $this->formasDe($contrato);
+        $this->assertCount(3, $formas);
+
+        $this->withHeader('Authorization', 'Bearer '.$this->token)
+            ->putJson("/api/formas-pagamento/{$formas[2]}", ['valor' => 1111.11])->assertOk();
+        $diferenca = DB::table('formas_pagamento')->whereNotIn('id', array_values($formas))->sole();
+        $this->assertEquals(1234.56, (float) $diferenca->valor);
+        $this->assertNull($diferenca->cancelada_em);
+
+        $this->desfazer($contrato->id, 'desf-dif')->assertCreated();
+
+        $this->assertNotNull(DB::table('formas_pagamento')->where('id', $diferenca->id)->value('cancelada_em'));
+        $ids = array_merge(array_values($formas), [(int) $diferenca->id]);
+        sort($ids);
+        $evento = EventoDominio::where('tipo', 'arrendamento_desfeito')->sole();
+        $this->assertSame($ids, $evento->payload['forma_pagamento_ids']);
+        $this->assertSame($ids, Desfazer::where('tipo', 'arrendamento')->sole()->detalhe['forma_pagamento_ids']);
+        // 2.345,67 + 1.111,11 + 2.345,67 + 1.234,56
+        $this->assertEquals(7037.01, $evento->payload['valor_cancelado']);
+        $this->assertSame(0, DB::table('formas_pagamento')->where('id', '>', 0)->whereNull('cancelada_em')->count());
+    }
+
+    public function test_a_edicao_de_parcela_do_contrato_desfeito_e_recusada_e_nada_se_grava(): void
+    {
+        $contrato = $this->registrar('arr-edi', 2345.67, '2026-09-01', '2026-11-30');
+        $formas = $this->formasDe($contrato);
+        $this->desfazer($contrato->id, 'desf-edi')->assertCreated();
+        $antes = $this->retrato() + ['historico' => DB::table('formas_pagamento_historico')->count()];
+
+        $this->withHeader('Authorization', 'Bearer '.$this->token)
+            ->putJson("/api/formas-pagamento/{$formas[1]}", ['valor' => 1111.11])
+            ->assertStatus(422)->assertJsonFragment(['Esta parcela foi cancelada em 08/12/2026 e não se edita.']);
+
+        $this->assertEquals($antes, $this->retrato() + ['historico' => DB::table('formas_pagamento_historico')->count()]);
+    }
+
     public function test_a_leitura_do_contrato_desfeito_traz_quem_quando_e_saiu_com_o_desfazer(): void
     {
         $contrato = $this->registrar('arr-leitura', 2250.75, '2026-01-01', '2026-03-31');

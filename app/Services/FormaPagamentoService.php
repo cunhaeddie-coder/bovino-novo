@@ -233,10 +233,10 @@ class FormaPagamentoService
     }
 
     /** DE9: a parcela cancelada (compra desfeita, venda anulada, diferença da troca desfeita) não se paga. */
-    private function recusarSeCancelada(FormaPagamento $forma, HojeDaFazenda $horario): void
+    private function recusarSeCancelada(FormaPagamento $forma, HojeDaFazenda $horario, string $acao = 'se paga'): void
     {
         if ($forma->cancelada_em !== null) {
-            throw new DomainException('Esta parcela foi cancelada em '.CarbonImmutable::createFromFormat('!Y-m-d', $horario->diaDe($forma->cancelada_em))->format('d/m/Y').' e não se paga.');
+            throw new DomainException('Esta parcela foi cancelada em '.CarbonImmutable::createFromFormat('!Y-m-d', $horario->diaDe($forma->cancelada_em))->format('d/m/Y').' e não '.$acao.'.');
         }
     }
 
@@ -415,6 +415,7 @@ class FormaPagamentoService
             if ($forma->pago_em !== null) {
                 throw new DomainException('Forma de Pagamento já liquidada não pode ser editada — o histórico real da liquidação é definitivo.');
             }
+            $this->recusarSeCancelada($forma, $horario, 'se edita');
 
             $dadosEditaveis = array_intersect_key($novosDados, array_flip(['nome', 'valor', 'unidade', 'vencimento']));
 
