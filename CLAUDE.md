@@ -89,6 +89,12 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
   - acesso a dado de outra fazenda;
   - migração sem volta.
 - O resultado vai no PR como comentário. Achado grave bloqueia o merge.
+- **Plano B, quando falta crédito da API** (produtor, 15/12/2026: "não dá pra ficar 12 dias esperando").
+  - **Quando vale:** a revisão da CI usa o crédito mensal da API que vem com o plano: US$ 100, que entram todo dia 27. Quando ele acaba, ela para no 1º turno, com US$ 0,00. Até o crédito voltar, a mesma revisão roda neste computador, pela assinatura do Claude Code.
+  - **Como rodar:** `bash .github/revisao/revisao-local.sh <repositório principal> <PR> --comentar`, por exemplo `../bovino-novo 125` ou `../bovino-novo-web 62`.
+  - **O que não muda:** as instruções (as da base do PR), o modelo e as travas: só leitura, `--restricted`, `--safe-mode`, sem MCP. O revisor roda num processo novo, sem as variáveis da sessão que o chamou, e não vê a conversa de quem escreveu o código.
+  - **O resultado:** vai no PR como comentário, com o commit revisado no rodapé. Para a R1, vale como o comentário da CI.
+  - A revisão da CI continua ligada e volta a valer quando o crédito volta.
 
 ### R5. Mapa e documentos
 - O estado (commits, número de testes, versão na homologação) sai de comando (git, suíte, servidor), nunca copiado à mão de outro documento.
