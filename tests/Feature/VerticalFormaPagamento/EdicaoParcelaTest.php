@@ -13,6 +13,8 @@ use App\Models\Usuario;
 use App\Services\AuthService;
 use App\Services\Desfazer\DesfazerCompraService;
 use App\Services\FormaPagamentoService;
+use App\Support\HojeDaFazenda;
+use Carbon\CarbonImmutable;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use LogicException;
@@ -122,7 +124,8 @@ class EdicaoParcelaTest extends TestCase
         app(DesfazerCompraService::class)->desfazer($this->usuario, $this->fazenda, $o->compra_id, 'desf-compra-edicao');
         $cancelada = $parcela->fresh();
         $this->assertNotNull($cancelada->cancelada_em);
-        $dia = $cancelada->cancelada_em->format('d/m/Y');
+        // O dia no horário da fazenda, como a frase (a CI roda também com o relógio às 23h30 de Brasília).
+        $dia = CarbonImmutable::createFromFormat('!Y-m-d', HojeDaFazenda::de($this->fazenda)->diaDe($cancelada->cancelada_em))->format('d/m/Y');
         $historicos = FormaPagamentoHistorico::count();
         $total = FormaPagamento::count();
 
