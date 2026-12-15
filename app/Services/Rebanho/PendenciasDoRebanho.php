@@ -3,10 +3,13 @@
 namespace App\Services\Rebanho;
 
 use App\Models\Animal;
+use App\Models\ConfiguracaoFazenda;
 use App\Services\Acesso;
 use App\Support\Rebanho\PartosDoRebanho;
 use App\Support\RotuloDoAnimal;
+use DomainException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -28,6 +31,32 @@ class PendenciasDoRebanho
     {
         return $consulta->where('tipo_origem', 'nascido_na_fazenda')->whereNotNull('categoria')->where('categoria', '!=', 'bezerro')
             ->where('custo_aquisicao', 0)->where('custo_e_estimativa', false);
+    }
+
+    /** A mesma conta do `valorPendente`, para uma linha lida do banco (o `Travas::animais`, o `getAttributes()` de um animal). */
+    public static function linhaPendente(object $linha): bool
+    {
+        return $linha->tipo_origem === 'nascido_na_fazenda' && $linha->categoria !== null && $linha->categoria !== 'bezerro'
+            && (float) $linha->custo_aquisicao == 0 && ! $linha->custo_e_estimativa;
+    }
+
+    /**
+     * A recusa do custo pendente (CV1 = A, DCV1; VP3 = A, DCV12): cita o primeiro pendente na ordem de id, com a frase de quem
+     * chama (a venda, o anúncio). As Configurações são lidas sem trava, só para escolher entre `$semValor` (o valor de desmama
+     * do sexo não está lá) e `$comValor` (já está, e ninguém o aplicou ao animal). Cada frase leva um `%s`, o rótulo sem o nome.
+     *
+     * @param  Collection<int, object>  $linhas  as linhas do banco dos animais (as travadas, ou as lidas por quem não vende)
+     */
+    public static function recusarCustoPendente(int $fazendaId, Collection $linhas, string $semValor, string $comValor): void
+    {
+        $pendente = $linhas->sortBy('id')->first(fn (object $a) => self::linhaPendente($a));
+        if ($pendente === null) {
+            return;
+        }
+
+        $valor = ConfiguracaoFazenda::where('fazenda_id', $fazendaId)->first()?->valorDeDesmama($pendente->sexo);
+
+        throw new DomainException(sprintf($valor === null ? $semValor : $comValor, RotuloDoAnimal::de($pendente->sexo, $pendente->categoria, (int) $pendente->id, true)));
     }
 
     /** @return array{a_sexar: int, sem_categoria: int, valor_de_desmama: list<int>, sugestoes: list<array{animal_id: int, frase: string}>} */

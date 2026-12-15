@@ -133,7 +133,7 @@ class FichaDoAnimalTest extends TestCase
             'fazenda_id' => $this->fazenda, 'usuario_id' => $this->usuarioId, 'chave_idempotencia' => 'nome-2',
             'alteracoes' => [['animal_id' => $outraVaca->id, 'antes' => ['nome' => null], 'depois' => ['nome' => 'Jóia']]],
         ]);
-        $this->travelBack();
+        $this->voltarAoRelogioDoTeste();
 
         // 2026-09-20: protocolo (implante cumprido na data de início)
         app(ProtocoloReprodutivoService::class)->iniciar($this->usuarioId, $this->fazenda, [$vaca->id], '2026-09-20', 'prot-1');
@@ -194,7 +194,7 @@ class FichaDoAnimalTest extends TestCase
             'fazenda_id' => $this->fazenda, 'usuario_id' => $this->usuarioId, 'chave_idempotencia' => 'marca-1',
             'alteracoes' => [['animal_id' => $faisca->id, 'antes' => ['funcao_reprodutiva' => null], 'depois' => ['funcao_reprodutiva' => 'rufiao']]],
         ]);
-        $this->travelBack();
+        $this->voltarAoRelogioDoTeste();
         $cio = MarcacaoCio::create(['fazenda_id' => $this->fazenda, 'vaca_id' => $vaca->id, 'rufiao_id' => $faisca->id, 'data_marcacao' => '2026-09-01 06:00:00', 'chave_idempotencia' => 'cio-9']);
 
         $h = $this->ficha($faisca->id)->assertOk()->json('historico');
@@ -216,7 +216,7 @@ class FichaDoAnimalTest extends TestCase
             'fazenda_id' => $this->fazenda, 'usuario_id' => $this->usuarioId, 'chave_idempotencia' => 'marca-2',
             'alteracoes' => [['animal_id' => $garrote->id, 'antes' => ['funcao_reprodutiva' => 'rufiao'], 'depois' => ['funcao_reprodutiva' => 'touro']]],
         ]);
-        $this->travelBack();
+        $this->voltarAoRelogioDoTeste();
 
         $r = $this->ficha($garrote->id)->assertOk();
 

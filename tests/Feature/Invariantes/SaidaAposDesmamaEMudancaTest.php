@@ -5,6 +5,7 @@ namespace Tests\Feature\Invariantes;
 use App\Models\Fazenda;
 use App\Models\Papel;
 use App\Models\Titular;
+use App\Services\ConfiguracaoFazendaService;
 use App\Services\Desfazer\DesfazerDesmamaService;
 use App\Services\DesmamaService;
 use App\Services\MorteService;
@@ -33,6 +34,12 @@ class SaidaAposDesmamaEMudancaTest extends TestCase
         $this->prepararFazenda();
     }
 
+    /** CV1: o bezerro desmamado sem o valor das Configurações ficaria pendente e a venda o recusaria antes da data; com o valor, o custo é próprio. */
+    private function valorDeDesmama(): void
+    {
+        app(ConfiguracaoFazendaService::class)->gravarDesmama($this->bruno, $this->fazenda, ['valor_desmama_macho' => 1740.0, 'valor_desmama_femea' => 1610.0], 'cfg-cv1');
+    }
+
     private function vender(int $id, string $dia, string $chave): array
     {
         return app(VendaService::class)->registrar($this->bruno, $this->fazenda, [$id], 2650.0, $dia, $chave);
@@ -40,6 +47,7 @@ class SaidaAposDesmamaEMudancaTest extends TestCase
 
     public function test_vender_o_garrote_com_o_dia_antes_da_desmama_e_recusado_e_o_dia_da_desmama_passa(): void
     {
+        $this->valorDeDesmama();
         $bezerro = $this->animal(['sexo' => 'macho', 'categoria' => 'bezerro', 'custo_aquisicao' => 0, 'tipo_origem' => 'nascido_na_fazenda', 'data_entrada' => $this->dia(-60)]);
         $r = app(DesmamaService::class)->registrar($this->bruno, $this->fazenda, [$bezerro->id], $this->dia(-3), 'desm-1');
         $antes = $this->retrato();
@@ -55,6 +63,7 @@ class SaidaAposDesmamaEMudancaTest extends TestCase
 
     public function test_a_desmama_desfeita_nao_segura_a_saida(): void
     {
+        $this->valorDeDesmama();
         $bezerro = $this->animal(['sexo' => 'femea', 'categoria' => 'bezerro', 'custo_aquisicao' => 0, 'tipo_origem' => 'nascido_na_fazenda', 'data_entrada' => $this->dia(-60)]);
         $r = app(DesmamaService::class)->registrar($this->bruno, $this->fazenda, [$bezerro->id], $this->dia(-3), 'desm-2');
         $this->recusado(fn () => $this->vender($bezerro->id, $this->dia(-5), 'v-1'));
