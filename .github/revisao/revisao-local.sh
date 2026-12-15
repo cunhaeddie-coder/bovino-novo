@@ -15,9 +15,9 @@
 #   - o script só roda se for igual ao da main da API (menos no PR que o cria);
 #   - toda revisão vai ao PR, qualquer que seja o resultado, antes de o veredito aparecer
 #     na tela, e um commit tem uma revisão só. O script anota no .git da API cada revisão
-#     que começa, e com uma revisão do commit já começada ou já no PR (menos a FALHA, sem
-#     resultado) não roda de novo, nem se a anterior foi interrompida. Para outra revisão,
-#     um commit novo. Assim não dá para rodar até sair "sem achado";
+#     que começa, e com uma revisão do commit já começada ou já no PR não roda de novo, nem
+#     se a anterior foi interrompida ou deu FALHA. Para outra revisão, um commit novo (pode
+#     ser vazio). Assim não dá para rodar até sair "sem achado";
 #   - o rodapé traz o hash do script e das instruções, o modelo que respondeu e a versão do
 #     Claude Code.
 # O que sobra (a revisão da CI não tem esse risco): a sessão que escreveu o código é a
@@ -115,11 +115,17 @@ if [ "$FORK" = "true" ] || [ "$ESTADO" != "OPEN" ] || [ "$RAMO_BASE" != "main" ]
 fi
 echo "PR $PR ($RAMO): revisando $HEAD contra a base $BASE."
 
-# Um commit, uma revisão: se o PR já tem uma revisão local deste commit com resultado, ou
-# se uma revisão dele já começou nesta máquina (mesmo interrompida), não roda de novo.
-# A FALHA (o revisor não devolveu nada) não conta.
-JA="$(gh pr view "$PR" --json comments --jq '.comments[].body' \
-  | grep -oE "<!-- revisao-local commit=$HEAD veredito=[A-Z_]+ -->" | grep -v "veredito=FALHA" | head -1 || true)"
+# Um commit, uma revisão: se o PR já tem uma revisão local deste commit, posta por esta
+# conta, ou se uma revisão dele já começou nesta máquina, não roda de novo. Vale também
+# para a interrompida e para a FALHA (o revisor não devolveu nada): para outra revisão,
+# um commit novo, que pode ser vazio.
+EU="$(gh api user --jq .login)"
+if ! printf '%s\n' "$EU" | grep -Eq '^[A-Za-z0-9-]+$'; then
+  echo "Não deu para saber a conta do gh ($EU)." >&2
+  exit 1
+fi
+JA="$(gh pr view "$PR" --json comments --jq ".comments[] | select(.author.login == \"$EU\") | .body" \
+  | grep -oE "<!-- revisao-local commit=$HEAD veredito=[A-Z_]+ -->" | head -1 || true)"
 if [ -n "$JA" ]; then
   echo "O commit $HEAD já tem revisão local no PR ($JA). Um commit, uma revisão: para outra, um commit novo." >&2
   exit 1
@@ -127,7 +133,7 @@ fi
 ANOTACOES="$(cd "$API" && cd "$(git rev-parse --git-common-dir)" && pwd)/revisao-local"
 mkdir -p "$ANOTACOES"
 ANOTACAO="$ANOTACOES/$(basename "$(git -C "$REPO" remote get-url origin)" .git)-$HEAD"
-if [ -e "$ANOTACAO" ] && [ "$(tail -n 1 "$ANOTACAO" | awk '{print $1}')" != "FALHA" ]; then
+if [ -e "$ANOTACAO" ]; then
   echo "Uma revisão do commit $HEAD já começou nesta máquina ($ANOTACAO: $(tail -n 1 "$ANOTACAO"))." >&2
   echo "Um commit, uma revisão: para outra, um commit novo. Um comentário gerado e não publicado fica na pasta da revisão anotada." >&2
   exit 1
