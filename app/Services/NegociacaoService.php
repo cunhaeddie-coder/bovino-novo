@@ -306,7 +306,10 @@ class NegociacaoService
             $horarioDoVendedor->agora(),
             $negociacao->chave_idempotencia.':venda',
             null,
-            $animais
+            $animais,
+            // DCV2: o Marketplace fica fora da recusa do custo pendente até a resposta da CV1-M (a segunda confirmação
+            // pode ser do comprador, que não vê o custo de outra fazenda).
+            recusaCustoPendente: false
         )['venda'];
 
         $compra = app(CompraService::class)->registrarSemAcesso(

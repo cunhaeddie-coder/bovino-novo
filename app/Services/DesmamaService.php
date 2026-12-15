@@ -7,6 +7,7 @@ use App\Models\AnimalCadastroHistorico;
 use App\Models\ConfiguracaoFazenda;
 use App\Models\Desmama;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Services\Rebanho\PendenciasDoRebanho;
 use App\Support\HojeDaFazenda;
 use App\Support\Rebanho\PresencaNoRebanho;
 use App\Support\RotuloDoAnimal;
@@ -80,7 +81,7 @@ class DesmamaService
                     $antes = ['categoria' => $linha->categoria, 'custo' => (float) $linha->custo_aquisicao, 'estimado' => (bool) $linha->custo_e_estimativa];
                     $depois = ['categoria' => 'jovem', 'custo' => $antes['custo'], 'estimado' => $antes['estimado']];
                     if ($linha->tipo_origem === 'nascido_na_fazenda') {
-                        $valor = $this->valorDoSexo($config, $linha->sexo);
+                        $valor = $config?->valorDeDesmama($linha->sexo);
                         if ($valor !== null) {
                             $depois['custo'] = $valor;
                             $depois['estimado'] = true;
@@ -143,9 +144,7 @@ class DesmamaService
                     if ($linha === null || (int) $linha->fazenda_id !== $fazendaId || $linha->status !== 'ativo') {
                         throw new DomainException('Um ou mais animais pedidos não estão no rebanho desta Fazenda — nenhum efeito foi aplicado.');
                     }
-                    $pendente = $linha->tipo_origem === 'nascido_na_fazenda' && $linha->categoria !== null && $linha->categoria !== 'bezerro'
-                        && (float) $linha->custo_aquisicao == 0 && ! $linha->custo_e_estimativa;
-                    if (! $pendente) {
+                    if (! PendenciasDoRebanho::linhaPendente($linha)) {
                         throw new DomainException(RotuloDoAnimal::de($linha->sexo, $linha->categoria, $id, true).' não está com o valor pendente.');
                     }
                 }
@@ -154,7 +153,7 @@ class DesmamaService
                 $alteracoes = [];
                 foreach ($ids as $id) {
                     $linha = $linhas->get($id);
-                    $valor = $this->valorDoSexo($config, $linha->sexo);
+                    $valor = $config?->valorDeDesmama($linha->sexo);
                     if ($valor === null) {
                         throw new DomainException('O valor de desmama '.($linha->sexo === Animal::SEXO_FEMEA ? 'da fêmea' : 'do macho').' não está nas Configurações. Informe o valor lá antes.');
                     }
@@ -183,17 +182,6 @@ class DesmamaService
         }
 
         return ['reenvio_detectado' => false, 'historico' => $historico];
-    }
-
-    private function valorDoSexo(?ConfiguracaoFazenda $config, ?string $sexo): ?float
-    {
-        $valor = match ($sexo) {
-            Animal::SEXO_MACHO => $config?->valor_desmama_macho,
-            Animal::SEXO_FEMEA => $config?->valor_desmama_femea,
-            default => null,
-        };
-
-        return $valor === null ? null : (float) $valor;
     }
 
     /** @return list<int> */

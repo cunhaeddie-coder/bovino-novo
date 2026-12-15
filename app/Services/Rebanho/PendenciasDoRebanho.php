@@ -30,6 +30,13 @@ class PendenciasDoRebanho
             ->where('custo_aquisicao', 0)->where('custo_e_estimativa', false);
     }
 
+    /** A mesma conta do `valorPendente`, para uma linha lida do banco (o `Travas::animais`, o `getAttributes()` de um animal). */
+    public static function linhaPendente(object $linha): bool
+    {
+        return $linha->tipo_origem === 'nascido_na_fazenda' && $linha->categoria !== null && $linha->categoria !== 'bezerro'
+            && (float) $linha->custo_aquisicao == 0 && ! $linha->custo_e_estimativa;
+    }
+
     /** @return array{a_sexar: int, sem_categoria: int, valor_de_desmama: list<int>, sugestoes: list<array{animal_id: int, frase: string}>} */
     public function de(int $usuarioId, int $fazendaId): array
     {

@@ -114,6 +114,18 @@ class ConfiguracaoFazenda extends Model
         }
     }
 
+    /** O valor de desmama do sexo nas Configurações (`null`: não informado, ou sexo sem valor). */
+    public function valorDeDesmama(?string $sexo): ?float
+    {
+        $valor = match ($sexo) {
+            Animal::SEXO_MACHO => $this->valor_desmama_macho,
+            Animal::SEXO_FEMEA => $this->valor_desmama_femea,
+            default => null,
+        };
+
+        return $valor === null ? null : (float) $valor;
+    }
+
     public function fazenda(): BelongsTo
     {
         return $this->belongsTo(Fazenda::class);

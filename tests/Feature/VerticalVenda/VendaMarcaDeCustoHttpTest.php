@@ -12,11 +12,15 @@ use App\Models\Venda;
 use App\Services\AuthService;
 use App\Services\VendaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
  * CV2 = A (14/12/2026): a venda guarda a marca do custo pelo cadastro do animal:
  * `custo_e_estimativa` por item, `custo_estimados` e `custo_pendentes` na venda.
+ *
+ * Desde o CV1 (14/12/2026) a venda recusa o pendente: aqui o pendente é a venda de antes do CV1 (DCV6). O animal nasce
+ * estimado, é vendido e a marca volta a falso direto no banco, como ficou nas vendas gravadas antes do item.
  */
 class VendaMarcaDeCustoHttpTest extends TestCase
 {
@@ -79,12 +83,23 @@ class VendaMarcaDeCustoHttpTest extends TestCase
         return $this->animal($this->fazendaA, $custo, ['tipo_origem' => 'nascido_na_fazenda', 'categoria' => $categoria, 'custo_e_estimativa' => $estimativa]);
     }
 
+    /** Simula a venda gravada antes do CV1: o animal pendente já vendido (a venda não aceita mais vendê-lo pendente). */
+    private function vendidoComCustoPendente(string $categoria, float $custo, array $outros, float $valor, string $data, string $chave): Venda
+    {
+        $pendente = $this->nascido($custo, $categoria, true);
+        $venda = $this->vender([...$outros, $pendente], $valor, $data, $chave);
+        DB::table('animais')->where('id', $pendente->id)->update(['custo_e_estimativa' => false, 'custo_aquisicao' => 0]);
+        DB::table('venda_animal')->where('venda_id', $venda->id)->where('animal_id', $pendente->id)->update(['custo' => 0]);
+
+        return $venda;
+    }
+
     public function test_venda_com_comprado_estimado_e_pendente_conta_cada_marca_no_detalhe_e_na_lista(): void
     {
         $comprado = $this->animal($this->fazendaA, 2730.00, ['tipo_origem' => 'comprado', 'categoria' => 'boi']);
-        $estimado = $this->nascido(1950.00, 'garrote', true);
-        $pendente = $this->nascido(0.00, 'novilha');
-        $venda = $this->vender([$comprado, $estimado, $pendente], 9000.00, '2026-12-10', 'cv2-tres');
+        $estimado = $this->nascido(1950.00, 'jovem', true);
+        $venda = $this->vendidoComCustoPendente('jovem', 1640.00, [$comprado, $estimado], 9000.00, '2026-12-10', 'cv2-tres');
+        $pendente = Animal::where('categoria', 'jovem')->where('custo_aquisicao', 0)->firstOrFail();
 
         $r = $this->como($this->tokenA)->getJson("/api/vendas/{$venda->id}?fazenda_id={$this->fazendaA}")->assertOk();
         $r->assertJsonPath('venda.custo_estimados', 1)->assertJsonPath('venda.custo_pendentes', 1);
@@ -116,8 +131,7 @@ class VendaMarcaDeCustoHttpTest extends TestCase
     public function test_bezerro_de_custo_zero_nao_conta_como_pendente(): void
     {
         $bezerro = $this->nascido(0.00, 'bezerro');
-        $pendente = $this->nascido(0.00, 'garrote');
-        $venda = $this->vender([$bezerro, $pendente], 2500.00, '2026-12-12', 'cv2-bezerro');
+        $venda = $this->vendidoComCustoPendente('jovem', 1470.00, [$bezerro], 2500.00, '2026-12-12', 'cv2-bezerro');
 
         $this->como($this->tokenA)->getJson("/api/vendas/{$venda->id}?fazenda_id={$this->fazendaA}")->assertOk()
             ->assertJsonPath('venda.custo_pendentes', 1)->assertJsonPath('venda.custo_estimados', 0);
