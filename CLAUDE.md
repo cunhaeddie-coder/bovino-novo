@@ -91,7 +91,7 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
 - O resultado vai no PR como comentário. Achado grave bloqueia o merge.
 - **Plano B, quando falta crédito da API** (produtor, 15/12/2026: "não dá pra ficar 12 dias esperando").
   - **Quando vale:** a revisão da CI usa o crédito mensal da API que vem com o plano: US$ 100, que entram todo dia 27. Quando ele acaba, ela para no 1º turno, com US$ 0,00. Até o crédito voltar, a mesma revisão roda neste computador, pela assinatura do Claude Code.
-  - **Como rodar:** da pasta da API, com a `main` em dia (`git pull`): `bash .github/revisao/revisao-local.sh <pasta do repositório> <PR> --comentar`, por exemplo `. 125` ou `../bovino-novo-web 62`. Mais de uma revisão pode rodar ao mesmo tempo.
+  - **Como rodar:** da pasta da API, com a `main` em dia (`git pull`): `bash .github/revisao/revisao-local.sh <pasta do repositório> <PR>`, por exemplo `. 125` ou `../bovino-novo-web 62`. Mais de uma revisão pode rodar ao mesmo tempo.
   - **O que não muda:**
     - as instruções, que vêm da base do PR;
     - o modelo, fixo no script;
@@ -102,8 +102,13 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
     O revisor roda num processo novo, sem as variáveis da sessão que o chamou, e não vê a conversa de quem escreveu o código.
   - **O resultado:** vai no PR como comentário. Para a R1, ele vale no lugar do comentário da CI enquanto falta crédito.
     - **A diferença:** o comentário sai pela conta de quem roda o script, e não pelo robô do GitHub.
-    - **As garantias:** o script só roda se for igual ao da `main` da API, e o rodapé traz o commit revisado, o modelo que respondeu e o hash do script e das instruções.
-    - **A regra:** a sessão não edita esse comentário nem escreve um à mão.
+    - **As garantias:**
+      - o script só roda se for igual ao da `main` da API, e só num PR aberto para a `main`, que não é rascunho;
+      - toda revisão vai ao PR, qualquer que seja o resultado;
+      - um commit tem uma revisão só: para outra, um commit novo (a FALHA, sem resultado, não conta);
+      - o rodapé traz o commit revisado, o veredito, o modelo que respondeu, a versão do Claude Code e o hash do script e das instruções.
+    - **A regra:** a sessão não edita esse comentário, não escreve um à mão e não roda o revisor por outro caminho.
+    - **O que sobra:** quem escreveu o código é quem roda o script, e a conta que comenta é a mesma. O script não impede uma sessão de burlar isso: o que segura é a regra acima. A revisão da CI não tem esse risco.
   - A revisão da CI continua ligada e volta a valer quando o crédito volta.
 
 ### R5. Mapa e documentos

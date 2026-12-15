@@ -13,30 +13,48 @@
 #     de quem escreveu o código.
 # O comentário é posto pela conta de quem roda (na CI, pelo robô do GitHub). Por isso:
 #   - o script só roda se for igual ao da main da API (menos no PR que o cria);
-#   - o rodapé traz o hash do script e das instruções, e o modelo que respondeu.
+#   - toda revisão vai ao PR, qualquer que seja o resultado, e um commit tem uma revisão só:
+#     com uma revisão dele já no PR (menos a FALHA, sem resultado), o script não roda de novo.
+#     Para outra revisão, um commit novo. Assim não dá para rodar até sair "sem achado";
+#   - o rodapé traz o hash do script e das instruções, o modelo que respondeu e a versão do
+#     Claude Code.
+# O que sobra (a revisão da CI não tem esse risco): a sessão que escreveu o código é a
+# que roda o script, e a conta que comenta é a mesma dela.
 #
 # Uso, de dentro de uma cópia da API (a pasta principal ou um worktree), com a pasta do
 # repositório revisado e o número do PR:
-#   bash .github/revisao/revisao-local.sh <pasta do repositório> <número do PR> [--comentar]
+#   bash .github/revisao/revisao-local.sh <pasta do repositório> <número do PR>
 # Exemplos, da pasta laragon/www/bovino-novo:
-#   bash .github/revisao/revisao-local.sh . 125 --comentar
-#   bash .github/revisao/revisao-local.sh ../bovino-novo-web 62 --comentar
+#   bash .github/revisao/revisao-local.sh . 125
+#   bash .github/revisao/revisao-local.sh ../bovino-novo-web 62
 # O repositório bovino (os documentos) fica ao lado: <pasta do repositório>/../bovino.
 # Mais de uma revisão pode rodar ao mesmo tempo, inclusive no mesmo repositório.
 #
-# Sai com 0 só com "VEREDITO: SEM ACHADO GRAVE". --comentar põe o resultado no PR como
+# Sai com 0 só com "VEREDITO: SEM ACHADO GRAVE". O resultado vai sempre ao PR, como
 # comentário novo. O comentário é lido inteiro antes do merge (R1), não só o veredito.
 set -euo pipefail
 
 MODELO=claude-opus-5-5
 
-if [ $# -lt 2 ]; then
-  echo "Uso: bash revisao-local.sh <pasta do repositório> <número do PR> [--comentar]" >&2
+if [ $# -ne 2 ]; then
+  echo "Uso: bash revisao-local.sh <pasta do repositório> <número do PR>" >&2
   exit 2
 fi
 REPO="$(cd "$1" && pwd)"
 PR="$2"
-COMENTAR="${3:-}"
+
+# As travas dependem da versão do Claude Code (a CI fixa a dela). Nesta máquina, o --help
+# diz que o --restricted ignora os arquivos de configuração do usuário, do projeto e locais,
+# e que o --safe-mode desliga CLAUDE.md, skills, plugins, ganchos, MCP, comandos e agentes.
+# Sem as duas opções, a revisão não roda. A versão vai no rodapé.
+AJUDA="$(claude --help 2>&1)"
+for OPCAO in --restricted --safe-mode --strict-mcp-config; do
+  if ! printf '%s\n' "$AJUDA" | grep -q -- "$OPCAO "; then
+    echo "Este Claude Code não tem $OPCAO: a revisão local não roda." >&2
+    exit 1
+  fi
+done
+VERSAO_CLAUDE="$(claude --version 2>/dev/null | awk '{print $1}')"
 DOCS_REPO="$(cd "$REPO/../bovino" && pwd)"
 ESTE_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 API="$(git -C "$(dirname "$ESTE_SCRIPT")" rev-parse --show-toplevel)"
@@ -85,14 +103,24 @@ HASH_SCRIPT="$(sha256sum "$ESTE_SCRIPT" | cut -c1-12)"
 cd "$REPO"
 buscar -C "$DOCS_REPO" fetch -q --no-write-fetch-head origin
 
-INFO="$(gh pr view "$PR" --json headRefOid,baseRefOid,isCrossRepository,state,headRefName \
-  --jq '[.headRefOid, .baseRefOid, (.isCrossRepository|tostring), .state, .headRefName] | join(" ")')"
-read -r HEAD BASE FORK ESTADO RAMO <<< "$INFO"
-if [ "$FORK" = "true" ]; then
-  echo "O PR $PR vem de fork: a revisão local não o revisa." >&2
+INFO="$(gh pr view "$PR" --json headRefOid,baseRefOid,isCrossRepository,state,headRefName,baseRefName,isDraft \
+  --jq '[.headRefOid, .baseRefOid, (.isCrossRepository|tostring), .state, .headRefName, .baseRefName, (.isDraft|tostring)] | join(" ")')"
+read -r HEAD BASE FORK ESTADO RAMO RAMO_BASE RASCUNHO <<< "$INFO"
+# Como na CI: só PR aberto, para a main, que não é rascunho nem vem de fork.
+if [ "$FORK" = "true" ] || [ "$ESTADO" != "OPEN" ] || [ "$RAMO_BASE" != "main" ] || [ "$RASCUNHO" = "true" ]; then
+  echo "O PR $PR não é revisado aqui (fork: $FORK, estado: $ESTADO, base: $RAMO_BASE, rascunho: $RASCUNHO)." >&2
   exit 1
 fi
-echo "PR $PR ($RAMO, $ESTADO): revisando $HEAD contra a base $BASE."
+echo "PR $PR ($RAMO): revisando $HEAD contra a base $BASE."
+
+# Um commit, uma revisão: se o PR já tem uma revisão local deste commit com resultado,
+# não roda de novo. A FALHA (o revisor não devolveu nada) não conta.
+JA="$(gh pr view "$PR" --json comments --jq '.comments[].body' \
+  | grep -oE "<!-- revisao-local commit=$HEAD veredito=[A-Z_]+ -->" | grep -v "veredito=FALHA" | head -1 || true)"
+if [ -n "$JA" ]; then
+  echo "O commit $HEAD já tem revisão local no PR ($JA). Um commit, uma revisão: para outra, um commit novo." >&2
+  exit 1
+fi
 
 buscar fetch -q --no-write-fetch-head origin "+pull/$PR/head:refs/revisao-local/pr-$PR"
 if [ "$(git rev-parse "refs/revisao-local/pr-$PR")" != "$HEAD" ]; then
@@ -154,7 +182,7 @@ MINUTOS=$(( ($(date +%s) - INICIO + 59) / 60 ))
 (
   cd "$TRABALHO"
   MODELO="$MODELO" HEAD="$HEAD" MINUTOS="$MINUTOS" ORIGEM_SCRIPT="$ORIGEM_SCRIPT" \
-  HASH_SCRIPT="$HASH_SCRIPT" HASH_INSTRUCOES="$HASH_INSTRUCOES" \
+  HASH_SCRIPT="$HASH_SCRIPT" HASH_INSTRUCOES="$HASH_INSTRUCOES" VERSAO_CLAUDE="$VERSAO_CLAUDE" \
     python -I -B - "$PASTA/.revisao" <<'PY'
 import io, json, os, re, sys
 
@@ -204,13 +232,15 @@ if padrao.search(corpo):
     veredito = "TOKEN NA RESPOSTA"
 
 rodape = (
-    "Revisão local (R4, plano B: sem crédito da API) · commit %s · modelo %s · %s turnos · %s min · "
-    "pela assinatura do Claude Code · script %s, %s · instruções %s (da base)"
-    % (os.environ["HEAD"][:7], respondeu, turnos, os.environ["MINUTOS"],
-       os.environ["HASH_SCRIPT"], os.environ["ORIGEM_SCRIPT"], os.environ["HASH_INSTRUCOES"])
+    "Revisão local (R4, plano B: sem crédito da API) · commit %s · veredito %s · modelo %s · %s turnos · "
+    "%s min · pela assinatura do Claude Code %s · script %s, %s · instruções %s (da base)"
+    % (os.environ["HEAD"][:7], veredito, respondeu, turnos, os.environ["MINUTOS"],
+       os.environ["VERSAO_CLAUDE"], os.environ["HASH_SCRIPT"], os.environ["ORIGEM_SCRIPT"],
+       os.environ["HASH_INSTRUCOES"])
 )
+marca = "<!-- revisao-local commit=%s veredito=%s -->" % (os.environ["HEAD"], re.sub(r"[^A-Z]+", "_", veredito))
 with io.open(os.path.join(pasta, "comentario.md"), "w", encoding="utf-8", newline="") as f:
-    f.write(corpo + "\n\n---\n" + rodape + "\n")
+    f.write(corpo + "\n\n---\n" + rodape + "\n" + marca + "\n")
 with io.open(os.path.join(pasta, "veredito.txt"), "w", encoding="utf-8", newline="") as f:
     f.write(veredito + "\n")
 PY
@@ -221,14 +251,13 @@ echo "Pasta da revisão: $PASTA"
 echo "Comentário: $PASTA/.revisao/comentario.md"
 echo "Veredito: $V"
 
-if [ "$COMENTAR" = "--comentar" ] && [ "$V" != "FALHA" ]; then
-  # O PR pode ter mudado durante a revisão: o comentário só vale para o commit revisado.
-  AGORA="$(gh pr view "$PR" --json headRefOid --jq .headRefOid)"
-  if [ "$AGORA" != "$HEAD" ]; then
-    echo "O PR recebeu commit novo durante a revisão ($AGORA): o comentário não foi posto." >&2
-    exit 1
-  fi
-  gh pr comment "$PR" --body-file "$PASTA/.revisao/comentario.md"
+# Toda revisão vai ao PR, qualquer que seja o resultado. Se o PR mudou durante a revisão,
+# o comentário vai assim mesmo (ele diz o commit revisado), e o script avisa.
+gh pr comment "$PR" --body-file "$PASTA/.revisao/comentario.md"
+AGORA="$(gh pr view "$PR" --json headRefOid --jq .headRefOid)"
+if [ "$AGORA" != "$HEAD" ]; then
+  echo "O PR recebeu commit novo durante a revisão ($AGORA): esta revisão vale só para $HEAD." >&2
+  exit 1
 fi
 
 [ "$V" = "SEM ACHADO GRAVE" ]
