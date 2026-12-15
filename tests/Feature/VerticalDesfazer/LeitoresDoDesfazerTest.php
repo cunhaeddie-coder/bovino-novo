@@ -258,7 +258,7 @@ class LeitoresDoDesfazerTest extends TestCase
         $voltou = $itens->firstWhere('direcao', 'recebido');
         $this->assertSame('6000.00', $voltou['valor']);
         $this->assertSame('2026-12-03', $voltou['data'], 'volta na data da compra');
-        $this->assertEquals(['tipo' => 'compra_desfeita', 'id' => $c['compra'], 'outra_parte' => 'Agropecuária Boa Vista', 'corrigida' => false, 'desfeita' => false, 'animais' => 5], $voltou['origem']);
+        $this->assertEquals(['tipo' => 'compra_desfeita', 'id' => $c['compra'], 'outra_parte' => 'Agropecuária Boa Vista', 'corrigida' => false, 'desfeita' => false, 'animais' => 5, 'animal_ids' => $c['animais']], $voltou['origem']);
     }
 
     // ---------------------------------------------------------------- ficha do animal

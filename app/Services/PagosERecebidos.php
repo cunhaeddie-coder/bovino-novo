@@ -12,7 +12,7 @@ use App\Models\FormaPagamento;
  */
 class PagosERecebidos
 {
-    /** @return array{itens: array<int, array<string, mixed>>, total_pago: string, total_recebido: string} */
+    /** @return array{itens: array<int, array<string, mixed>>, total_pago: string, total_recebido: string, desfeitos: list<array<string, mixed>>} */
     public function ler(int $fazendaId): array
     {
         $formas = FormaPagamento::query()
@@ -36,6 +36,8 @@ class PagosERecebidos
             'itens' => $itens->all(),
             'total_pago' => $soma('pago'),
             'total_recebido' => $soma('recebido'),
+            // E4-A2c.03 (DE22, FG5 = A): o que foi pago ou recebido e depois desfeito; `itens` e os totais não mudam.
+            'desfeitos' => app(DesfeitosDosPagos::class)->ler($fazendaId),
         ];
     }
 
