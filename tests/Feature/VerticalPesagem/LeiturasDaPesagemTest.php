@@ -17,7 +17,8 @@ use Tests\TestCase;
  * Contrato escolhido (a E4-A4.04 segue):
  *  - `GET /api/pesagens?fazenda_id=` -> `{sessoes: [...]}`, mais novas primeiro (dia, depois id). Cada sessão:
  *    `{id, data, modo, lote: {id, nome}|null, compra: {id, fornecedor}|null, animais (quantos), media_dos_pesos,
- *    media_dos_ganhos (nulo sem ganho), registrado_por (o nome), desfeita: {em, por}|null}`.
+ *    media_dos_ganhos (nulo sem ganho), media_dos_ganhos_media (algum ganho dela saiu de peso pela média, INV-021),
+ *    registrado_por (o nome), desfeita: {em, por}|null}`.
  *  - `GET /api/pesagens/{sessao}?fazenda_id=` -> `{sessao: {o mesmo da lista}, animais: [{animal_id, peso, media, anterior: {peso, dia}|null,
  *    ganho, ganho_media}]}`.
  *  - `GET /api/pesagens/animais?fazenda_id=` -> `{animais: [{id, identificacao, nome, sexo, categoria, raca, lote: {id, nome}|null,
@@ -103,6 +104,7 @@ class LeiturasDaPesagemTest extends TestCase
         $this->assertSame(2, $nova['animais']);
         $this->assertEquals(361.5, $nova['media_dos_pesos']);
         $this->assertEquals(3.65, $nova['media_dos_ganhos'], '(3,05 + 4,25) / 2');
+        $this->assertFalse($nova['media_dos_ganhos_media'], 'os dois ganhos saem de pesos exatos');
         $this->assertSame('Bruno Costa', $nova['registrado_por']);
         $this->assertNull($nova['desfeita']);
 
@@ -124,6 +126,31 @@ class LeiturasDaPesagemTest extends TestCase
         $this->assertSame(3, $sessao['animais']);
         $this->assertEquals(334.33, round($sessao['media_dos_pesos'], 2));
         $this->assertEquals(3.05, $sessao['media_dos_ganhos'], 'só o A tem anterior');
+    }
+
+    public function test_a_media_dos_ganhos_leva_a_marca_quando_um_ganho_sai_de_peso_pela_media(): void
+    {
+        [$a, $b, $c] = $this->bovinos(3);
+        $this->pesar([$c => 280], $this->diaAtras(25), null, 'mm-25')->assertStatus(201);
+        $lote = $this->lote('Garrotes da Várzea', [$a, $b]);
+        $this->pesarPelaMedia($lote, 701.5, 2, $this->diaAtras(20), 'mm-20')->assertStatus(201);
+        $this->pesar([$a => 370, $b => 380.5], $this->diaAtras(10), $lote, 'mm-10')->assertStatus(201);
+        $this->pesar([$c => 301.6], $this->diaAtras(13), null, 'mm-13')->assertStatus(201);
+        $this->pesar([$a => 391.2, $c => 318.4], $this->diaAtras(4), null, 'mm-4')->assertStatus(201);
+
+        $porChave = collect($this->lista()->assertStatus(200)->json('sessoes'))->keyBy('id');
+
+        $curralDepoisDaMedia = $porChave[$this->sessaoDe('mm-10')];
+        $this->assertEquals(2.46, $curralDepoisDaMedia['media_dos_ganhos'], '(1,93 + 2,98) / 2: o ganho de cada um, arredondado, (370 - 350,75) / 10 e (380,5 - 350,75) / 10');
+        $this->assertTrue($curralDepoisDaMedia['media_dos_ganhos_media'], 'o anterior dos dois é o peso pela média: o curral não tira a marca');
+
+        $this->assertNull($porChave[$this->sessaoDe('mm-20')]['media_dos_ganhos'], 'a média sem anterior não tem ganho');
+        $this->assertFalse($porChave[$this->sessaoDe('mm-20')]['media_dos_ganhos_media'], 'sem ganho, sem marca');
+        $this->assertFalse($porChave[$this->sessaoDe('mm-13')]['media_dos_ganhos_media'], '280 -> 301,6, exatos');
+
+        $depois = $porChave[$this->sessaoDe('mm-4')];
+        $this->assertEquals(2.7, $depois['media_dos_ganhos'], '(3,53 + 1,87) / 2: (391,2 - 370) / 6 e (318,4 - 301,6) / 9');
+        $this->assertFalse($depois['media_dos_ganhos_media'], 'os anteriores dos dois já são exatos');
     }
 
     public function test_a_sessao_desfeita_fica_na_lista_marcada(): void

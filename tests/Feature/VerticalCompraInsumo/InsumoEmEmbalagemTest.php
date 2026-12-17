@@ -134,6 +134,10 @@ class InsumoEmEmbalagemTest extends TestCase
         $semQuanto['insumo_novo']['quantidade_por_embalagem'] = 0;
         $this->comprar([$semQuanto], '2026-12-06', 'emb-r6')->assertStatus(422)
             ->assertJsonPath('mensagem', 'Quanto vem em cada frasco tem de ser maior que zero.');
+        $quaseZero = $this->frasco();
+        $quaseZero['insumo_novo']['quantidade_por_embalagem'] = 0.004;
+        $this->comprar([$quaseZero], '2026-12-06', 'emb-r6b')->assertStatus(422)
+            ->assertJsonPath('mensagem', 'Quanto vem em cada frasco tem de ser maior que zero.');
         $negativo = $this->frasco();
         $negativo['insumo_novo']['quantidade_por_embalagem'] = -3;
         $this->comprar([$negativo], '2026-12-06', 'emb-r7')->assertStatus(422);

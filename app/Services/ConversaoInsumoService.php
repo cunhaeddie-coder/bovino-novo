@@ -50,7 +50,8 @@ class ConversaoInsumoService
         if (! in_array($unidadeNova, self::PARA, true)) {
             throw new DomainException('Escolha a unidade nova: '.$this->listaPara().'.');
         }
-        if (! is_numeric($quantidadePorEmbalagem) || (float) $quantidadePorEmbalagem <= 0) {
+        // Arredonda antes de conferir: 0,004 vira 0, e o fator zero dividiria o valor de referência (como no Editar).
+        if (! is_numeric($quantidadePorEmbalagem) || round((float) $quantidadePorEmbalagem, 2) <= 0) {
             throw new DomainException('Quanto vem em cada '.($embalagem === '' ? 'embalagem' : $embalagem).' tem de ser maior que zero.');
         }
         if ($embalagem === '' || $embalagemPlural === '') {

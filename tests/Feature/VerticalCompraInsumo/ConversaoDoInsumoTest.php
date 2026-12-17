@@ -199,6 +199,8 @@ class ConversaoDoInsumoTest extends TestCase
         }
         $this->converter($verm, ['quantidade_por_embalagem' => 0], 'r-3')->assertStatus(422);
         $this->converter($verm, ['quantidade_por_embalagem' => -3], 'r-4')->assertStatus(422);
+        $this->converter($verm, ['quantidade_por_embalagem' => 0.004], 'r-4b')->assertStatus(422)
+            ->assertJsonPath('mensagem', 'Quanto vem em cada frasco tem de ser maior que zero.');
         $this->converter($verm, ['embalagem' => null, 'embalagem_plural' => null], 'r-5')->assertStatus(422);
         $this->converter($verm, [], 'r-6', $vizinha)->assertStatus(422);
         $this->converter(999999, [], 'r-7')->assertStatus(422);

@@ -156,7 +156,8 @@ class LeiturasDaPesagem
         return $sessoes->map(function (SessaoPesagem $s) use ($porSessao, $ganhos, $lotes, $compras, $usuarios, $desfeitas) {
             $linhas = $porSessao->get($s->id, collect());
             $pesos = $linhas->map(fn ($p) => (float) $p->peso);
-            $ganhosDaSessao = $linhas->map(fn ($p) => $ganhos[(int) $p->id]['ganho'] ?? null)->filter(fn ($g) => $g !== null);
+            $comGanho = $linhas->filter(fn ($p) => ($ganhos[(int) $p->id]['ganho'] ?? null) !== null);
+            $ganhosDaSessao = $comGanho->map(fn ($p) => $ganhos[(int) $p->id]['ganho']);
 
             return [
                 'id' => $s->id,
@@ -167,6 +168,8 @@ class LeiturasDaPesagem
                 'animais' => $linhas->count(),
                 'media_dos_pesos' => $pesos->isEmpty() ? null : round($pesos->avg(), 2),
                 'media_dos_ganhos' => $ganhosDaSessao->isEmpty() ? null : round($ganhosDaSessao->avg(), 2),
+                // INV-021: a média dos ganhos leva a marca quando algum ganho dela saiu de um peso pela média (desta sessão ou do anterior).
+                'media_dos_ganhos_media' => $comGanho->contains(fn ($p) => $ganhos[(int) $p->id]['ganho_media']),
                 'registrado_por' => $usuarios[$s->usuario_id] ?? null,
                 'desfeita' => $desfeitas[$s->id] ?? null,
             ];

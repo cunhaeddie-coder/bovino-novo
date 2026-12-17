@@ -367,7 +367,8 @@ class CompraInsumoService
         if (mb_strlen($nome) > 30 || mb_strlen($plural) > 30) {
             throw new DomainException('O nome da embalagem pode ter no máximo 30 letras.');
         }
-        if ((float) $quanto <= 0) {
+        // Arredonda antes de conferir: 0,004 vira 0, e o zero dividiria o preço da embalagem (como no Editar).
+        if (round((float) $quanto, 2) <= 0) {
             throw new DomainException("Quanto vem em cada {$nome} tem de ser maior que zero.");
         }
 
