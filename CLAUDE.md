@@ -89,6 +89,30 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
   - acesso a dado de outra fazenda;
   - migração sem volta.
 - O resultado vai no PR como comentário. Achado grave bloqueia o merge.
+- **Plano B, quando falta crédito da API** (produtor, 15/12/2026: "não dá pra ficar 12 dias esperando").
+  - **Quando vale:** a revisão da CI usa o crédito mensal da API que vem com o plano: US$ 100, que entram todo dia 27. Quando ele acaba, ela para no 1º turno, com US$ 0,00. Até o crédito voltar, a mesma revisão roda neste computador, pela assinatura do Claude Code. O script só roda num commit cuja revisão da CI terminou com FALHA, sem resposta do revisor (ele lê o veredito no artefato da execução); um veredito da CI, grave ou não, não se troca pela revisão local.
+  - **Como rodar:** da pasta da API, com a `main` em dia (`git pull`): `bash .github/revisao/revisao-local.sh <pasta do repositório> <PR>`, por exemplo `. 125` ou `../bovino-novo-web 62`. Mais de uma revisão pode rodar ao mesmo tempo.
+  - **O que não muda:**
+    - as instruções, que vêm da base do PR;
+    - o modelo, fixo no script;
+    - a versão do Claude Code: a do `revisao.yml` da `main`, rodada por `npx`, sem mexer no Claude Code da máquina;
+    - os documentos de domínio, que vêm da `origin/main` do `bovino`;
+    - as travas: só as ferramentas de leitura (`--tools "Read,Grep,Glob"`), `--restricted`, `--safe-mode`, sem MCP;
+    - o código do PR inteiro na pasta do revisor, como no checkout da CI, sem o `.git` e sem a `.claude/` do PR.
+
+    O revisor roda num processo novo, sem as variáveis da sessão que o chamou, e não vê a conversa de quem escreveu o código.
+  - **O resultado:** vai no PR como comentário. Para a R1, ele vale no lugar do comentário da CI enquanto falta crédito.
+    - **A diferença:** o comentário sai pela conta de quem roda o script, e não pelo robô do GitHub.
+    - **As garantias:**
+      - o script só roda se for igual ao da `main` da API, e só num PR aberto para a `main`, que não é rascunho;
+      - antes de o revisor rodar, o PR recebe um aviso de que a revisão começou: a tentativa interrompida fica à vista e segura outra revisão do mesmo commit;
+      - antes de receber o PR, o revisor passa por uma conferência: o script lê as ferramentas, os servidores MCP, o modo de permissão e os plugins que ele recebeu. Com algo além de Read, Grep e Glob, com algum servidor MCP, fora do modo `default` ou com plugin que não seja de fábrica, ele não recebe o PR, e a revisão fica como FALHA. As instruções vão pelo stdin: no Windows, um argumento com quebra de linha fazia as travas se perderem (17/12/2026);
+      - toda revisão vai ao PR, qualquer que seja o resultado, antes de o veredito aparecer na tela;
+      - um commit tem uma revisão só, mesmo se ela for interrompida ou der FALHA: o script anota no `.git` da API cada revisão que começa. Para outra revisão, um commit novo (pode ser vazio);
+      - o rodapé traz o commit revisado, o veredito, o modelo que respondeu, a versão do Claude Code e o hash do script e das instruções.
+    - **A regra:** a sessão não edita esse comentário, não escreve um à mão e não roda o revisor por outro caminho.
+    - **O que sobra:** quem escreveu o código é quem roda o script, e a conta que comenta é a mesma. O script não impede uma sessão de burlar isso: o que segura é a regra acima. A revisão da CI não tem esse risco.
+  - A revisão da CI continua ligada e volta a valer quando o crédito volta.
 
 ### R5. Mapa e documentos
 - O estado (commits, número de testes, versão na homologação) sai de comando (git, suíte, servidor), nunca copiado à mão de outro documento.

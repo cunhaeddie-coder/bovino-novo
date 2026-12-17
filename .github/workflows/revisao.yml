@@ -192,11 +192,14 @@ jobs:
           # identidade, em runner.temp, fica fora), sem ferramentas que rodam comandos e sem
           # as configurações que o PR traga (.claude/). --safe-mode: sem CLAUDE.md, ganchos,
           # plugins nem servidores MCP do PR; o revisor ainda pode ler esses arquivos como texto.
+          # --tools: só Read, Grep e Glob existem para o revisor. O --allowedTools só dispensa a
+          # pergunta: sem o --tools, ele ainda tinha escrita, edição, subagentes e busca na web.
           claude -p "$(cat .revisao/instrucoes.md)" \
             --restricted --safe-mode --strict-mcp-config \
             --model "$MODELO" \
             --output-format json \
             --max-turns 40 \
+            --tools "Read,Grep,Glob" \
             --allowedTools "Read,Grep,Glob" \
             > .revisao/saida.json 2> .revisao/erro.txt || echo "O CLI saiu com erro (código $?)." >> .revisao/erro.txt
           kill "$RENOVA" 2>/dev/null || true
