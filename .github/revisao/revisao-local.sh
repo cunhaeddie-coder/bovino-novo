@@ -19,7 +19,7 @@
 #     na tela, e um commit tem uma revisão só. O script anota no .git da API cada revisão
 #     que começa, e com uma revisão do commit já começada ou já no PR não roda de novo, nem
 #     se a anterior foi interrompida ou deu FALHA. Para outra revisão, um commit novo (pode
-#     ser vazio). Assim não dá para rodar até sair "sem achado";
+#     ser vazio). Assim cada tentativa fica registrada no PR, e quem lê vê quantas houve;
 #   - o rodapé traz o hash do script e das instruções, o modelo que respondeu e a versão do
 #     Claude Code que rodou.
 # O que sobra (a revisão da CI não tem esse risco): a sessão que escreveu o código é a
@@ -190,7 +190,8 @@ INICIO="$(date +%s)"
 (
   cd "$PASTA"
   # Processo novo, sem as variáveis da sessão que o chamou (CLAUDECODE, o canal de
-  # mensagens etc.) e sem chave de API: entra pela assinatura.
+  # mensagens etc.) e sem chave de API: entra pela assinatura. O --tools deixa só Read, Grep
+  # e Glob; o --allowedTools só dispensa a pergunta (achado GRAVE da revisão do 595675d).
   for VAR in $(env | grep -o '^CLAUDE[A-Z_]*' || true); do unset "$VAR"; done
   for VAR in $(env | grep -o '^ANTHROPIC[A-Z_]*' || true); do unset "$VAR"; done
   "${CLAUDE_FIXO[@]}" -p "$(cat .revisao/instrucoes.md)" \
@@ -198,6 +199,7 @@ INICIO="$(date +%s)"
     --model "$MODELO" \
     --output-format json \
     --max-turns 40 \
+    --tools "Read,Grep,Glob" \
     --allowedTools "Read,Grep,Glob" \
     > .revisao/saida.json 2> .revisao/erro.txt || echo "O CLI saiu com erro (código $?)." >> .revisao/erro.txt
 )

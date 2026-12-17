@@ -97,7 +97,7 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
     - o modelo, fixo no script;
     - a versão do Claude Code: a do `revisao.yml` da `main`, rodada por `npx`, sem mexer no Claude Code da máquina;
     - os documentos de domínio, que vêm da `origin/main` do `bovino`;
-    - as travas: só leitura, `--restricted`, `--safe-mode`, sem MCP;
+    - as travas: só as ferramentas de leitura (`--tools "Read,Grep,Glob"`), `--restricted`, `--safe-mode`, sem MCP;
     - o código do PR inteiro na pasta do revisor, como no checkout da CI, sem o `.git` e sem a `.claude/` do PR.
 
     O revisor roda num processo novo, sem as variáveis da sessão que o chamou, e não vê a conversa de quem escreveu o código.
