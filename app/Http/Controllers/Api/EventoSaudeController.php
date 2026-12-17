@@ -66,6 +66,8 @@ class EventoSaudeController extends Controller
             'animal_ids.*' => ['integer'],
             'insumo_id' => ['required', 'integer'],
             'quantidade' => ['required', 'numeric'],
+            // LP24: a unidade que a tela mostrou; opcional, o site velho não a manda.
+            'unidade' => ['nullable', 'string'],
             'descricao' => ['required', 'string'],
             'data_aplicacao' => ['required', 'string'],
             'chave_idempotencia' => ['required', 'string'],
@@ -85,7 +87,8 @@ class EventoSaudeController extends Controller
             $dados['chave_idempotencia'],
             $dados['certificado'] ?? null,
             $dados['tipo_vacina'] ?? null,
-            $dados['epoca'] ?? null
+            $dados['epoca'] ?? null,
+            $dados['unidade'] ?? null
         );
 
         return response()->json([

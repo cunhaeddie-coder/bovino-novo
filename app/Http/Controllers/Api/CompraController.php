@@ -79,6 +79,9 @@ class CompraController extends Controller
             'valores_por_animal' => ['required_without:grupos', 'prohibits:grupos', 'array', 'min:1'],
             'valores_por_animal.*' => ['numeric'],
             'grupos' => ['required_without:valores_por_animal', 'array', 'min:1'],
+            // LP5, LP37: o peso na chegada pede o jeito de pesar; a tela sempre manda os dois. A faixa tem a frase do grupo (`GruposDeAnimais`).
+            'grupos.*.peso_chegada' => ['nullable', 'numeric'],
+            'grupos.*.peso_chegada_por' => ['required_with:grupos.*.peso_chegada', 'nullable', 'in:total,cabeca'],
             'data_compra' => ['required', 'string'],
             'chave_idempotencia' => ['required', 'string'],
         ]);
@@ -89,8 +92,9 @@ class CompraController extends Controller
             $request->user()->id,
             $dados['fazenda_id'],
             $dados['fornecedor_id'],
-            isset($dados['grupos'])
-                ? GruposDeAnimais::paraCompra($dados['grupos'])
+            // Os grupos vêm do pedido inteiro: as regras de `grupos.*.peso_chegada` fariam o `validated()` guardar só as chaves que têm regra.
+            $request->has('grupos')
+                ? GruposDeAnimais::paraCompra($request->input('grupos'))
                 : array_map(fn ($v) => (float) $v, $dados['valores_por_animal']),
             $dados['data_compra'],
             $dados['chave_idempotencia']

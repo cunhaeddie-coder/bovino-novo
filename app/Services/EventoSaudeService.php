@@ -59,7 +59,7 @@ class EventoSaudeService
         return $evento;
     }
 
-    public function registrar(int $usuarioId, int $fazendaId, array $animalIds, int $insumoId, float $quantidade, string $descricao, string $dataAplicacao, string $chaveIdempotencia, ?string $certificado = null, ?string $tipoVacina = null, ?string $epoca = null): array
+    public function registrar(int $usuarioId, int $fazendaId, array $animalIds, int $insumoId, float $quantidade, string $descricao, string $dataAplicacao, string $chaveIdempotencia, ?string $certificado = null, ?string $tipoVacina = null, ?string $epoca = null, ?string $unidade = null): array
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
@@ -102,11 +102,11 @@ class EventoSaudeService
         $dia = PresencaNoRebanho::diaDoFato($dataAplicacao);
 
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $insumoId, $quantidade, $descricao, $dataAplicacao, $chaveIdempotencia, $certificado, $tipoVacina, $epoca, $dia) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $insumoId, $quantidade, $descricao, $dataAplicacao, $chaveIdempotencia, $certificado, $tipoVacina, $epoca, $dia, $unidade) {
                 PresencaNoRebanho::conferir(app(Travas::class)->animais($animalIds), $dia);
 
                 $resultadoConsumo = app(ConsumoInsumoService::class)->registrar(
-                    $usuarioId, $fazendaId, $insumoId, $quantidade, $dataAplicacao, $chaveIdempotencia.':consumo'
+                    $usuarioId, $fazendaId, $insumoId, $quantidade, $dataAplicacao, $chaveIdempotencia.':consumo', $unidade
                 );
 
                 $evento = EventoSaude::create([

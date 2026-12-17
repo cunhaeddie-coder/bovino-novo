@@ -10,7 +10,7 @@ class ConsumoInsumo extends Model
 {
     protected $table = 'consumos_insumo';
 
-    protected $fillable = ['fazenda_id', 'insumo_id', 'quantidade', 'data_consumo', 'chave_idempotencia'];
+    protected $fillable = ['fazenda_id', 'insumo_id', 'quantidade', 'data_consumo', 'finalidade', 'chave_idempotencia'];
 
     protected $casts = [
         'quantidade' => 'decimal:2',

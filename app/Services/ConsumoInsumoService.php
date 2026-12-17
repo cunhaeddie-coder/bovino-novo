@@ -6,9 +6,11 @@ use App\Models\ConsumoInsumo;
 use App\Models\Insumo;
 use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\HojeDaFazenda;
 use App\Support\UnidadeDoInsumo;
 use DomainException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -37,7 +39,43 @@ class ConsumoInsumoService
         return $consumo;
     }
 
-    public function registrar(int $usuarioId, int $fazendaId, int $insumoId, float $quantidade, string $dataConsumo, string $chaveIdempotencia): array
+    /** O "Para quê" do uso direto: no máximo 120 letras (LP29). */
+    public const FINALIDADE_MAXIMA = 120;
+
+    /**
+     * LP29: usar do estoque sem passar pela Saúde (o arame da cerca, o sal): a data (AAAA-MM-DD, não depois de hoje, DE8), a unidade que a tela
+     * mostrou (opcional, LP24) e o "Para quê" (opcional, até 120 letras). A mesma baixa do `registrar`, uma transação só.
+     *
+     * @return array{reenvio_detectado: bool, consumo: ConsumoInsumo, insumo?: Insumo}
+     */
+    public function usar(int $usuarioId, int $fazendaId, int $insumoId, float $quantidade, string $data, ?string $unidade, ?string $finalidade, string $chaveIdempotencia): array
+    {
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
+
+        // O "hoje" da fazenda nasce antes da transação (DAr13).
+        $hoje = HojeDaFazenda::de($fazendaId);
+
+        try {
+            $dia = Carbon::createFromFormat('!Y-m-d', trim($data));
+        } catch (\Throwable) {
+            $dia = false;
+        }
+        if (! $dia || $dia->format('Y-m-d') !== trim($data)) {
+            throw new DomainException('Escolha a data do uso.');
+        }
+        if ($dia->format('Y-m-d') > $hoje->data()) {
+            throw new DomainException('A data não pode ser depois de hoje.');
+        }
+
+        $finalidade = $finalidade === null || trim($finalidade) === '' ? null : trim($finalidade);
+        if ($finalidade !== null && mb_strlen($finalidade) > self::FINALIDADE_MAXIMA) {
+            throw new DomainException('O "Para quê" pode ter no máximo '.self::FINALIDADE_MAXIMA.' letras.');
+        }
+
+        return $this->registrar($usuarioId, $fazendaId, $insumoId, $quantidade, $dia->format('Y-m-d'), $chaveIdempotencia, $unidade, $finalidade);
+    }
+
+    public function registrar(int $usuarioId, int $fazendaId, int $insumoId, float $quantidade, string $dataConsumo, string $chaveIdempotencia, ?string $unidade = null, ?string $finalidade = null): array
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
@@ -52,7 +90,7 @@ class ConsumoInsumoService
         }
 
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $insumoId, $quantidade, $dataConsumo, $chaveIdempotencia) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $insumoId, $quantidade, $dataConsumo, $chaveIdempotencia, $unidade, $finalidade) {
                 $insumo = Insumo::where('id', $insumoId)
                     ->where('fazenda_id', $fazendaId)
                     ->lockForUpdate()
@@ -71,6 +109,11 @@ class ConsumoInsumoService
                     return ['reenvio_detectado' => true, 'consumo' => $existente];
                 }
 
+                // LP24: a unidade que a tela mostrou tem de ser a do insumo travado (opcional: o site velho não a manda).
+                if ($unidade !== null && $insumo->unidade !== null && $unidade !== $insumo->unidade) {
+                    throw new DomainException("A unidade de {$insumo->nome} mudou para ".UnidadeDoInsumo::nome($insumo->unidade, false).'. Confira a quantidade.');
+                }
+
                 // INV-035 — recheck dentro da transação, sob lockForUpdate:
                 // consumo nunca deixa o estoque negativo.
                 if ((float) $insumo->quantidade < $quantidade) {
@@ -87,6 +130,7 @@ class ConsumoInsumoService
                     'insumo_id' => $insumoId,
                     'quantidade' => $quantidade,
                     'data_consumo' => $dataConsumo,
+                    'finalidade' => $finalidade,
                     'chave_idempotencia' => $chaveIdempotencia,
                 ]);
 

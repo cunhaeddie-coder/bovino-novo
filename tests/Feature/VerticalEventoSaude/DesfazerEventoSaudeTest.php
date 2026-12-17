@@ -250,4 +250,48 @@ class DesfazerEventoSaudeTest extends TestCase
 
         $this->assertSame($gerente->id, (int) DB::table('desfazeres')->where('tipo', 'evento_saude')->value('usuario_id'));
     }
+
+    // ---- E4-A4.02 (LP24, LP27): a unidade conferida na Saúde e o desfazer de antes da conversão ----------
+
+    private function aplicar(int $insumo, float $quantidade, ?string $unidade, string $chave)
+    {
+        return $this->auth()->postJson('/api/eventos-saude', array_filter([
+            'fazenda_id' => $this->fazenda, 'animal_ids' => $this->animais(2), 'insumo_id' => $insumo, 'quantidade' => $quantidade, 'unidade' => $unidade,
+            'descricao' => 'Vacina aftosa', 'data_aplicacao' => '2026-12-03 08:00:00', 'chave_idempotencia' => $chave,
+        ], fn ($v) => $v !== null));
+    }
+
+    public function test_a_saude_confere_a_unidade_que_a_tela_mostrou_e_sem_ela_vale_a_do_insumo(): void
+    {
+        $dose = Insumo::create(['fazenda_id' => $this->fazenda, 'nome' => 'Vacina contra aftosa', 'quantidade' => 83, 'unidade' => 'dose'])->id;
+
+        $this->aplicar($dose, 4, 'frasco', 'unid-1')->assertStatus(422)
+            ->assertJsonPath('mensagem', 'A unidade de Vacina contra aftosa mudou para dose. Confira a quantidade.');
+        $this->assertEqualsWithDelta(83.0, (float) Insumo::find($dose)->quantidade, 0.001);
+        $this->assertSame(0, EventoSaude::count());
+
+        $this->aplicar($dose, 4, 'dose', 'unid-2')->assertStatus(201);
+        $this->aplicar($dose, 6.5, null, 'unid-3')->assertStatus(201);
+
+        $this->assertEqualsWithDelta(72.5, (float) Insumo::find($dose)->quantidade, 0.001);
+    }
+
+    public function test_desfazer_a_vacina_de_antes_da_conversao_devolve_a_quantidade_vezes_o_fator(): void
+    {
+        $frasco = Insumo::create(['fazenda_id' => $this->fazenda, 'nome' => 'Vermífugo Ivermax', 'quantidade' => 40, 'unidade' => 'frasco', 'valor_referencia' => 100])->id;
+        $evento = $this->aplicar($frasco, 5, 'frasco', 'fator-1')->assertStatus(201)->json('evento.id');
+        $outro = $this->aplicar($frasco, 3, 'frasco', 'fator-2')->assertStatus(201)->json('evento.id');
+        $this->auth()->postJson("/api/insumos/{$frasco}/conversao", [
+            'fazenda_id' => $this->fazenda, 'unidade_nova' => 'dose', 'quantidade_por_embalagem' => 30,
+            'embalagem' => 'frasco', 'embalagem_plural' => 'frascos', 'chave_idempotencia' => 'fator-conv',
+        ])->assertStatus(201);
+        $this->assertEqualsWithDelta(960.0, (float) Insumo::find($frasco)->quantidade, 0.001, '(40 - 5 - 3) frascos x 30 doses');
+
+        $this->desfazer($evento, 'fator-desfaz-1')->assertStatus(201);
+
+        $this->assertEqualsWithDelta(1110.0, (float) Insumo::find($frasco)->quantidade, 0.001, '5 frascos x 30 doses voltam');
+        $this->aplicar($frasco, 12.5, 'dose', 'fator-3')->assertStatus(201);
+        $this->assertEqualsWithDelta(1097.5, (float) Insumo::find($frasco)->quantidade, 0.001);
+        $this->assertNotSame($evento, $outro);
+    }
 }

@@ -50,6 +50,8 @@ class CompraInsumoController extends Controller
                     'insumo' => ['id' => $item->insumo->id, 'nome' => $item->insumo->nome, 'unidade' => $item->insumo->unidade],
                     'quantidade' => $item->quantidade,
                     'valor_unitario' => $item->valor_unitario,
+                    'quantidade_embalagens' => $item->quantidade_embalagens,
+                    'preco_embalagem' => $item->preco_embalagem,
                 ])->values(),
                 'desfeita' => $compra->desfeita
                     ? ['em' => $hoje->diaDe($compra->desfeita->created_at), 'por' => $compra->desfeita->usuario?->nome]
@@ -68,8 +70,17 @@ class CompraInsumoController extends Controller
             'itens.*.insumo_id' => ['nullable', 'integer'],
             'itens.*.insumo_novo.nome' => ['nullable', 'string'],
             'itens.*.insumo_novo.unidade' => ['nullable', 'string'],
-            'itens.*.quantidade' => ['required', 'numeric'],
-            'itens.*.valor_unitario' => ['required', 'numeric'],
+            'itens.*.insumo_novo.embalagem' => ['nullable', 'string'],
+            'itens.*.insumo_novo.embalagem_plural' => ['nullable', 'string'],
+            'itens.*.insumo_novo.quantidade_por_embalagem' => ['nullable', 'numeric'],
+            // LP22: o item em embalagens manda `quantidade_embalagens` e `preco_embalagem`, sem a quantidade e o valor por unidade.
+            'itens.*.quantidade' => ['required_without:itens.*.quantidade_embalagens', 'nullable', 'numeric'],
+            'itens.*.valor_unitario' => ['required_without:itens.*.quantidade_embalagens', 'nullable', 'numeric'],
+            'itens.*.quantidade_embalagens' => ['nullable', 'numeric'],
+            'itens.*.preco_embalagem' => ['nullable', 'numeric'],
+            // LP24: o que a tela mostrou; opcional, o site velho não o manda.
+            'itens.*.unidade' => ['nullable', 'string'],
+            'itens.*.quantidade_por_embalagem' => ['nullable', 'numeric'],
             'data_compra' => ['required', 'string'],
             'chave_idempotencia' => ['required', 'string'],
         ]);

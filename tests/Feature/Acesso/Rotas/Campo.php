@@ -4,6 +4,8 @@ use App\Models\Animal;
 use App\Models\Insumo;
 use App\Models\Lote;
 use App\Services\ConfiguracaoFazendaService;
+use App\Services\ConsumoInsumoService;
+use App\Services\ConversaoInsumoService;
 use App\Services\Pastagem\MovimentoPastagemService;
 use App\Services\PiqueteService;
 use Tests\Feature\Acesso\Cenario;
@@ -40,6 +42,11 @@ $loteComAnimais = fn (string $nome, float $custo): Closure => function (Cenario 
 
     return $lote;
 };
+
+/** Insumo da dona contado em frasco, com saldo e valor de referência próprios. */
+$insumoEmFrasco = fn (string $nome, int $saldo): Closure => fn (Cenario $c): int => Insumo::create([
+    'fazenda_id' => $c->fazendaDaDona, 'nome' => $nome, 'quantidade' => $saldo, 'valor_referencia' => 40 + $saldo, 'unidade' => 'frasco',
+])->id;
 
 $linha = fn (string $metodo, string $caminho, string|array|null $tipo, Closure $pedido, ?bool $corpo = null, array $ids = []): array => [
     'ids_no_corpo' => $ids,
@@ -118,6 +125,18 @@ return [
 
             return (int) $resultado['movimento']['id'];
         },
+        // E4-A4.07: o Editar, o uso, a conversão e os desfazeres. Cada rota tem o seu insumo (o desfazer confere que ninguém mexeu nele depois).
+        'campo_insumo_editar' => $insumoEmFrasco('Vacina para editar', 7),
+        'campo_insumo_uso' => $insumoEmFrasco('Arame para usar', 11),
+        'campo_insumo_uso_desfazer' => $insumoEmFrasco('Sal para desfazer o uso', 13),
+        'campo_uso_desfazer' => fn (Cenario $c): int => app(ConsumoInsumoService::class)->usar(
+            $c->donaId, $c->fazendaDaDona, $c->registro('campo_insumo_uso_desfazer'), 2, '2026-09-10', null, 'Cerca do elenco', 'elenco-uso-base',
+        )['consumo']->id,
+        'campo_insumo_converter' => $insumoEmFrasco('Vermífugo para converter', 17),
+        'campo_insumo_conversao_desfazer' => $insumoEmFrasco('Vermífugo da conversão a desfazer', 19),
+        'campo_conversao_desfazer' => fn (Cenario $c): int => app(ConversaoInsumoService::class)->converter(
+            $c->donaId, $c->fazendaDaDona, $c->registro('campo_insumo_conversao_desfazer'), 'dose', 10, 'frasco', 'frascos', 'elenco-conversao-base',
+        )['conversao']->id,
         'campo_insumo_sem_unidade' => fn (Cenario $c): int => Insumo::create([
             'fazenda_id' => $c->fazendaDaDona, 'nome' => 'Ração sem unidade do elenco', 'quantidade' => 0, 'valor_referencia' => 0, 'unidade' => null,
         ])->id,
@@ -149,6 +168,13 @@ return [
             'piquete_id' => $c->registro('campo_piquete_incendio'), 'data_incendio' => '2026-08-20', 'chave_idempotencia' => $c->chave('campo'),
         ], ids: ['piquete_id' => 'campo_piquete_incendio']),
         $linha('POST', 'api/insumos/{insumo}/unidade', 'campo_insumo_sem_unidade', fn (Cenario $c): array => ['unidade' => 'saco']),
+        $acao('PATCH', 'api/insumos/{insumo}', 'campo_insumo_editar', ['unidade' => 'saco']),
+        $acao('POST', 'api/insumos/{insumo}/usos', 'campo_insumo_uso', ['data' => '2026-09-05', 'quantidade' => 3, 'finalidade' => 'Cerca do pasto']),
+        $acao('POST', 'api/insumos/usos/{consumo}/desfazer', 'campo_uso_desfazer'),
+        $acao('POST', 'api/insumos/{insumo}/conversao', 'campo_insumo_converter', [
+            'unidade_nova' => 'dose', 'quantidade_por_embalagem' => 25, 'embalagem' => 'frasco', 'embalagem_plural' => 'frascos',
+        ]),
+        $acao('POST', 'api/insumos/conversoes/{conversao}/desfazer', 'campo_conversao_desfazer'),
         $linha('POST', 'api/pastagem/movimentos', 'campo_lote_mover', fn (Cenario $c): array => [
             'data' => '2026-09-03', 'chave_idempotencia' => $c->chave('campo'),
             'selecao' => ['tipo' => 'lote', 'lote_id' => $c->registro('campo_lote_mover'), 'de_piquete_id' => null, 'de_sem_piquete' => false],

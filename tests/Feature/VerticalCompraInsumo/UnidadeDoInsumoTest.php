@@ -6,6 +6,7 @@ use App\Models\EventoDominio;
 use App\Models\Fazenda;
 use App\Models\Insumo;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
@@ -110,7 +111,7 @@ class UnidadeDoInsumoTest extends TestCase
         $this->assertSame(1, EventoDominio::where('tipo', 'insumo_unidade_informada')->count());
     }
 
-    public function test_informar_outra_unidade_e_recusado_e_manda_para_a_etapa_4(): void
+    public function test_informar_outra_unidade_e_recusado_e_manda_para_o_editar(): void
     {
         $antigo = Insumo::create(['fazenda_id' => $this->fazenda, 'nome' => 'Vacina contra aftosa', 'quantidade' => 17]);
         $this->auth()->postJson("/api/insumos/{$antigo->id}/unidade", ['fazenda_id' => $this->fazenda, 'unidade' => 'dose'])->assertStatus(200);
@@ -118,9 +119,65 @@ class UnidadeDoInsumoTest extends TestCase
         $resposta = $this->auth()->postJson("/api/insumos/{$antigo->id}/unidade", ['fazenda_id' => $this->fazenda, 'unidade' => 'frasco']);
 
         $resposta->assertStatus(422);
-        $resposta->assertJsonPath('mensagem', 'A unidade do insumo Vacina contra aftosa já é dose; corrigir fica para a etapa 4.');
+        $resposta->assertJsonPath('mensagem', 'A unidade do insumo Vacina contra aftosa já é dose. Para corrigir, use o Editar.');
         $this->assertSame('dose', $antigo->fresh()->unidade);
         $this->assertSame(1, EventoDominio::where('tipo', 'insumo_unidade_informada')->count());
+    }
+
+    // ---- o Editar corrige a unidade (LP21, QP5 = B) ----------------------------------------------
+
+    public function test_o_editar_troca_so_o_nome_da_unidade_e_o_numero_do_estoque_fica(): void
+    {
+        $this->comprarOk([['insumo_novo' => ['nome' => 'Ivermectina', 'unidade' => 'dose'], 'quantidade' => 500, 'valor_unitario' => 1.35]], '2026-12-02', 'edit-unid-1');
+        $ivermectina = $this->insumoDe('Ivermectina')->id;
+        $this->usarNaSaude($ivermectina, 37.5, 'edit-unid-saude', 2)->assertStatus(201);
+
+        $r = $this->auth()->patchJson("/api/insumos/{$ivermectina}", ['fazenda_id' => $this->fazenda, 'unidade' => 'ml', 'chave_idempotencia' => 'edit-unid-2']);
+
+        $r->assertStatus(200);
+        $r->assertJsonPath('insumo.unidade', 'ml');
+        $insumo = $this->insumoDe('Ivermectina');
+        $this->assertSame('ml', $insumo->unidade);
+        $this->assertEquals(462.5, $insumo->quantidade, 'o número não muda');
+        $this->assertEquals(1.35, $insumo->valor_referencia);
+        $evento = EventoDominio::where('tipo', 'insumo_cadastro_corrigido')->sole();
+        $this->assertSame('dose', $evento->payload['antes']['unidade']);
+        $this->assertSame('ml', $evento->payload['depois']['unidade']);
+        $this->assertSame(0, DB::table('conversoes_insumo')->count(), 'corrigir a unidade não é converter');
+
+        $leitura = $this->auth()->getJson("/api/insumos/{$ivermectina}?fazenda_id={$this->fazenda}")->assertOk();
+        $leitura->assertJsonPath('insumo.unidade', 'ml');
+        $this->assertSame(['ml', 'ml'], collect($leitura->json('movimentos'))->pluck('unidade')->all(), 'as compras e os usos de antes passam a mostrar mL');
+        $this->assertEquals(462.5, $leitura->json('soma_dos_movimentos'));
+    }
+
+    public function test_o_editar_nao_aceita_unidade_fora_da_lista_e_a_mesma_unidade_nao_faz_nada(): void
+    {
+        $insumo = Insumo::create(['fazenda_id' => $this->fazenda, 'nome' => 'Ivermectina', 'quantidade' => 500, 'unidade' => 'dose']);
+
+        $this->auth()->patchJson("/api/insumos/{$insumo->id}", ['fazenda_id' => $this->fazenda, 'unidade' => 'galão', 'chave_idempotencia' => 'edit-unid-3'])->assertStatus(422);
+        $this->auth()->patchJson("/api/insumos/{$insumo->id}", ['fazenda_id' => $this->fazenda, 'unidade' => 'dose', 'chave_idempotencia' => 'edit-unid-4'])->assertStatus(200);
+
+        $this->assertSame('dose', $insumo->fresh()->unidade);
+        $this->assertSame(0, EventoDominio::where('tipo', 'insumo_cadastro_corrigido')->count());
+    }
+
+    // ---- a unidade conferida na compra de insumo (LP24) -------------------------------------------
+
+    public function test_o_item_de_um_insumo_que_ja_existe_confere_a_unidade_que_a_tela_mostrou(): void
+    {
+        $insumo = Insumo::create(['fazenda_id' => $this->fazenda, 'nome' => 'Vacina contra aftosa', 'quantidade' => 17, 'unidade' => 'dose']);
+        $antes = $this->contagens();
+
+        $this->comprar([['insumo_id' => $insumo->id, 'quantidade' => 4, 'valor_unitario' => 3.9, 'unidade' => 'frasco']], '2026-12-03', 'confere-1')
+            ->assertStatus(422)->assertJsonPath('mensagem', 'A unidade de Vacina contra aftosa mudou para dose. Confira a quantidade.');
+        $this->assertSame($antes, $this->contagens());
+        $this->assertEquals(17, $insumo->fresh()->quantidade);
+
+        $this->comprarOk([['insumo_id' => $insumo->id, 'quantidade' => 4, 'valor_unitario' => 3.9, 'unidade' => 'dose']], '2026-12-03', 'confere-2');
+        $this->comprarOk([['insumo_id' => $insumo->id, 'quantidade' => 6, 'valor_unitario' => 4.1]], '2026-12-04', 'confere-3');
+
+        $this->assertEquals(27, $insumo->fresh()->quantidade, 'sem a unidade também vale: o site velho não a manda');
     }
 
     public function test_unidade_fora_da_lista_na_informacao_e_recusada(): void

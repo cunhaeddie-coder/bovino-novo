@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\LoteOperacao;
+use App\Services\Desfazer\DesfazerOperacaoLoteService;
 use App\Services\LoteService;
 use Illuminate\Http\Request;
 
@@ -76,6 +78,48 @@ class LoteController extends Controller
         $r = $this->lotes->desfazer($request->user()->id, (int) $dados['fazenda_id'], $lote, $dados['chave_idempotencia']);
 
         return response()->json($this->resposta($r));
+    }
+
+    public function dividir(Request $request, int $lote)
+    {
+        $dados = $request->validate([
+            'fazenda_id' => ['required', 'integer'],
+            'nome' => ['required', 'string', 'max:80'],
+            'animal_ids' => ['required', 'array', 'min:1'],
+            'animal_ids.*' => ['integer'],
+            'chave_idempotencia' => ['required', 'string'],
+        ]);
+        $r = $this->lotes->dividir($request->user()->id, (int) $dados['fazenda_id'], $lote, $dados['nome'], $dados['animal_ids'], $dados['chave_idempotencia']);
+
+        return $this->respostaDaOperacao($r);
+    }
+
+    public function juntar(Request $request, int $lote)
+    {
+        $dados = $request->validate([
+            'fazenda_id' => ['required', 'integer'],
+            'outro_lote_id' => ['required', 'integer'],
+            'chave_idempotencia' => ['required', 'string'],
+        ]);
+        $r = $this->lotes->juntar($request->user()->id, (int) $dados['fazenda_id'], $lote, (int) $dados['outro_lote_id'], $dados['chave_idempotencia']);
+
+        return $this->respostaDaOperacao($r);
+    }
+
+    public function desfazerOperacao(Request $request, int $operacao, DesfazerOperacaoLoteService $desfazedor)
+    {
+        $dados = $request->validate([
+            'fazenda_id' => ['required', 'integer'],
+            'chave_idempotencia' => ['required', 'string'],
+        ]);
+
+        return $this->respostaDaOperacao($desfazedor->desfazer($request->user()->id, (int) $dados['fazenda_id'], $operacao, $dados['chave_idempotencia']));
+    }
+
+    /** @param  array{reenvio_detectado: bool, operacao: LoteOperacao}  $r */
+    private function respostaDaOperacao(array $r)
+    {
+        return response()->json($this->lotes->respostaDaOperacao($r['operacao'], $r['reenvio_detectado']), $r['reenvio_detectado'] ? 200 : 201);
     }
 
     private function validarAcao(Request $request): array

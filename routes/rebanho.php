@@ -4,6 +4,8 @@
 // Incluído dentro do grupo auth:sanctum de routes/api.php.
 
 use App\Http\Controllers\Api\AnimalController;
+use App\Http\Controllers\Api\LoteController;
+use App\Http\Controllers\Api\PesagemController;
 use App\Http\Controllers\Api\Rebanho\CorrecaoCadastroController;
 use App\Http\Controllers\Api\Rebanho\DesmamaController;
 use App\Http\Controllers\Api\Rebanho\MorteController;
@@ -36,3 +38,15 @@ Route::post('/reclassificacoes/categoria', [ReclassificacaoController::class, 'c
 Route::post('/reclassificacoes/finalidade', [ReclassificacaoController::class, 'finalidade']);
 Route::post('/reclassificacoes/categoria/{reclassificacao}/desfazer', [ReclassificacaoController::class, 'desfazerCategoria'])->whereNumber('reclassificacao');
 Route::post('/reclassificacoes/finalidade/{reclassificacao}/desfazer', [ReclassificacaoController::class, 'desfazerFinalidade'])->whereNumber('reclassificacao');
+
+// E4-A4.05 (LP13): dividir e juntar lotes, com o desfazer da operação.
+Route::post('/lotes/{lote}/dividir', [LoteController::class, 'dividir'])->whereNumber('lote');
+Route::post('/lotes/{lote}/juntar', [LoteController::class, 'juntar'])->whereNumber('lote');
+Route::post('/lotes/operacoes/{operacao}/desfazer', [LoteController::class, 'desfazerOperacao'])->whereNumber('operacao');
+
+// E4-A4.04 (LP2, LP3, LP6, LP10): a pesagem em sessões (curral e média), o desfazer e as três leituras. `animais` vem antes de `{sessao}`.
+Route::post('/pesagens', [PesagemController::class, 'store']);
+Route::get('/pesagens', [PesagemController::class, 'index']);
+Route::get('/pesagens/animais', [PesagemController::class, 'animais']);
+Route::get('/pesagens/{sessao}', [PesagemController::class, 'show'])->whereNumber('sessao');
+Route::post('/pesagens/{sessao}/desfazer', [PesagemController::class, 'desfazer'])->whereNumber('sessao');

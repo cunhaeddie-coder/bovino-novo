@@ -10,6 +10,7 @@ use App\Models\Insumo;
 use App\Models\ObrigacaoFinanceira;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
+use App\Support\Insumo\ConversoesDoInsumo;
 use App\Support\UnidadeDoInsumo;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -76,21 +77,35 @@ class DesfazerCompraInsumoService
 
                 $itens = $compra->itens()->orderBy('insumo_id')->get();
 
+                // LP27: o item de antes de uma conversão tira vezes o fator, na unidade de agora (as conversões lidas sob a trava dos insumos).
+                $conversoes = [];
+                $tira = [];
+                foreach ($itens as $item) {
+                    $conversoes[$item->insumo_id] ??= ConversoesDoInsumo::de($item->insumo_id);
+                    $fator = $conversoes[$item->insumo_id]->fator('item', $item->id);
+                    $tira[$item->id] = [round((float) $item->quantidade * $fator, 2), $fator];
+                }
+
                 // INV-035: o que já foi usado não volta ao estoque.
                 foreach ($itens as $item) {
                     $insumo = $insumos[$item->insumo_id];
-                    if ((float) $insumo->quantidade < (float) $item->quantidade) {
+                    [$quantidade, $fator] = $tira[$item->id];
+                    if ((float) $insumo->quantidade < $quantidade) {
+                        // Com conversão no meio, o número já sai na unidade de agora (LP27).
+                        $trouxe = $fator == 1.0 ? UnidadeDoInsumo::numero($quantidade) : UnidadeDoInsumo::quantidade($quantidade, $insumo->unidade);
                         throw new DomainException(
                             "Não dá para desfazer: o insumo {$insumo->nome} tem ".UnidadeDoInsumo::quantidade($insumo->quantidade, $insumo->unidade)
-                            .' no estoque e esta compra trouxe '.UnidadeDoInsumo::numero($item->quantidade).'. O que já foi usado não volta ao estoque.'
+                            ." no estoque e esta compra trouxe {$trouxe}. O que já foi usado não volta ao estoque."
                         );
                     }
                 }
 
                 foreach ($itens as $item) {
                     $insumo = $insumos[$item->insumo_id];
-                    $insumo->quantidade = (float) $insumo->quantidade - (float) $item->quantidade;
-                    $insumo->valor_referencia = $this->valorDaCompraMaisRecente($insumo->id, $compra->id);
+                    $insumo->quantidade = round((float) $insumo->quantidade - $tira[$item->id][0], 2);
+                    $referencias = $this->referenciasDaCompraMaisRecente($insumo, $compra->id, $conversoes[$item->insumo_id]);
+                    $insumo->valor_referencia = $referencias['valor'];
+                    $insumo->preco_embalagem_referencia = $referencias['preco_embalagem'];
                     $insumo->save();
                 }
 
@@ -133,20 +148,45 @@ class DesfazerCompraInsumoService
         return CompraInsumoDesfeita::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chave)->first();
     }
 
-    /** O valor unitário da compra mais recente do insumo que não esteja desfeita (nem seja esta), ou 0. */
-    private function valorDaCompraMaisRecente(int $insumoId, int $compraDesfeitaId): float
+    /**
+     * As duas referências da compra mais recente do insumo que não esteja desfeita (nem seja esta), na unidade de agora (LP22, LP38):
+     *  - o valor por unidade: o valor unitário dela dividido pelo fator; 0 sem nenhuma compra;
+     *  - o preço da embalagem, se o insumo vem em embalagem: o da compra, se ela veio em embalagens do tamanho de agora; numa compra de antes
+     *    da conversão, `round(valor_unitario × quantidade_por_embalagem / fator, 2)`; nulo se ela foi solta ou a embalagem tinha outro tamanho.
+     *
+     * @return array{valor: float, preco_embalagem: ?float}
+     */
+    private function referenciasDaCompraMaisRecente(Insumo $insumo, int $compraDesfeitaId, ConversoesDoInsumo $conversoes): array
     {
-        $valor = DB::table('compra_insumo_itens as i')
+        $item = DB::table('compra_insumo_itens as i')
             ->join('compras_insumo as c', 'c.id', '=', 'i.compra_insumo_id')
             ->leftJoin('compras_insumo_desfeitas as d', 'd.compra_insumo_id', '=', 'c.id')
-            ->where('i.insumo_id', $insumoId)
+            ->where('i.insumo_id', $insumo->id)
             ->where('c.id', '!=', $compraDesfeitaId)
             ->whereNull('d.id')
             ->orderByDesc('c.data_compra')
             ->orderByDesc('c.id')
-            ->value('i.valor_unitario');
+            ->first(['i.id', 'i.quantidade', 'i.valor_unitario', 'i.quantidade_embalagens', 'i.preco_embalagem']);
 
-        return $valor === null ? 0.0 : (float) $valor;
+        if ($item === null) {
+            return ['valor' => 0.0, 'preco_embalagem' => null];
+        }
+
+        $fator = $conversoes->fator('item', (int) $item->id);
+        $valor = round((float) $item->valor_unitario / $fator, 2);
+        $porEmbalagem = $insumo->quantidade_por_embalagem === null ? null : (float) $insumo->quantidade_por_embalagem;
+
+        $preco = null;
+        if ($porEmbalagem !== null) {
+            if ($item->preco_embalagem !== null && $item->quantidade_embalagens) {
+                $tamanho = (float) $item->quantidade / (float) $item->quantidade_embalagens;
+                $preco = abs($tamanho - $porEmbalagem) < 0.005 ? (float) $item->preco_embalagem : null;
+            } elseif ($fator != 1.0) {
+                $preco = round((float) $item->valor_unitario * $porEmbalagem / $fator, 2);
+            }
+        }
+
+        return ['valor' => $valor, 'preco_embalagem' => $preco];
     }
 
     // Mesmo caminho da compra: à vista nasce já paga e emite forma_pagamento_liquidada.

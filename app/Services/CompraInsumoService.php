@@ -72,15 +72,20 @@ class CompraInsumoService
         // MAPA-DOMINIO.md), fora do corte mínimo deste vertical
         // (PRINCIPIOS-BOVINO-NOVO.md item 12).
         foreach ($itens as $item) {
-            $quantidade = $item['quantidade'] ?? null;
-            $valorUnitario = $item['valor_unitario'] ?? null;
-            if ($quantidade === null || $quantidade <= 0) {
-                throw new DomainException("Compra de Insumo exige quantidade positiva por item (recebido: {$quantidade}).");
-            }
-            if ($valorUnitario === null || $valorUnitario <= 0) {
-                throw new DomainException(
-                    "Compra de Insumo exige valor unitário positivo por item (recebido: {$valorUnitario}). Insumo recebido sem pagamento é um fato diferente (Amostra Grátis), fora do corte mínimo deste vertical."
-                );
+            if ($this->emEmbalagens($item)) {
+                // LP22: o item em embalagens manda só `quantidade_embalagens` e `preco_embalagem`; a quantidade e o valor por unidade saem do cadastro.
+                $this->conferirItemEmEmbalagens($item, $fazendaId);
+            } else {
+                $quantidade = $item['quantidade'] ?? null;
+                $valorUnitario = $item['valor_unitario'] ?? null;
+                if ($quantidade === null || $quantidade <= 0) {
+                    throw new DomainException("Compra de Insumo exige quantidade positiva por item (recebido: {$quantidade}).");
+                }
+                if ($valorUnitario === null || $valorUnitario <= 0) {
+                    throw new DomainException(
+                        "Compra de Insumo exige valor unitário positivo por item (recebido: {$valorUnitario}). Insumo recebido sem pagamento é um fato diferente (Amostra Grátis), fora do corte mínimo deste vertical."
+                    );
+                }
             }
             if (! isset($item['insumo_id']) && ! isset($item['insumo_novo'])) {
                 throw new DomainException('Todo item precisa referenciar um Insumo existente (insumo_id) ou declarar um novo (insumo_novo).');
@@ -96,6 +101,10 @@ class CompraInsumoService
                 }
                 if (! UnidadeDoInsumo::valida((string) $unidade)) {
                     throw new DomainException('Unidade inválida: use '.UnidadeDoInsumo::listaParaMensagem().'.');
+                }
+                // LP20: o nome, o plural e quanto vem em cada embalagem andam juntos, os três ou nenhum.
+                if ($this->embalagemDoInsumoNovo($item['insumo_novo']) === null && $this->emEmbalagens($item)) {
+                    throw new DomainException('Informe o nome da embalagem, o plural e quanto vem em cada uma.');
                 }
             }
         }
@@ -169,8 +178,20 @@ class CompraInsumoService
                     ? collect()
                     : Insumo::where('fazenda_id', $fazendaId)->whereIn('id', $idsExistentes)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
 
+                // LP24: a unidade e o cadastro da embalagem que a tela mostrou, conferidos sob a trava do insumo.
+                foreach ($itens as $item) {
+                    if (isset($item['insumo_id'])) {
+                        $insumoTravado = $travados[(int) $item['insumo_id']]
+                            ?? throw (new ModelNotFoundException)->setModel(Insumo::class, [$item['insumo_id']]);
+                        $this->conferirOQueATelaMostrou($insumoTravado, $item);
+                    }
+                }
+
+                // LP22: o total é `embalagens × preço` (exato) no item em embalagens; o valor por unidade é só informativo.
                 $valorTotal = round(array_sum(array_map(
-                    fn (array $item) => $item['quantidade'] * $item['valor_unitario'],
+                    fn (array $item) => $this->emEmbalagens($item)
+                        ? (int) $item['quantidade_embalagens'] * (float) $item['preco_embalagem']
+                        : $item['quantidade'] * $item['valor_unitario'],
                     $itens
                 )), 2);
 
@@ -190,12 +211,16 @@ class CompraInsumoService
                 $insumosAfetados = [];
                 foreach ($itens as $item) {
                     if (isset($item['insumo_novo'])) {
+                        $embalagem = $this->embalagemDoInsumoNovo($item['insumo_novo']);
                         $insumo = Insumo::create([
                             'fazenda_id' => $fazendaId,
                             'nome' => $item['insumo_novo']['nome'],
                             'unidade' => $item['insumo_novo']['unidade'],
                             'quantidade' => 0,
                             'valor_referencia' => 0,
+                            'embalagem' => $embalagem['nome'] ?? null,
+                            'embalagem_plural' => $embalagem['plural'] ?? null,
+                            'quantidade_por_embalagem' => $embalagem['quanto'] ?? null,
                         ]);
                     } else {
                         // Achado real (Spike 007, extensão, Ataque K, MySQL real): sem a trava, duas
@@ -208,15 +233,32 @@ class CompraInsumoService
                     // SCHEMA-CONTRATO-COMPRA-INSUMO.md §5 — núcleo obrigatório:
                     // quantidade soma, valor_referencia é o preço mais
                     // recente pago (nunca média, nunca acumulado).
-                    $insumo->quantidade += $item['quantidade'];
-                    $insumo->valor_referencia = $item['valor_unitario'];
+                    $embalagens = null;
+                    $precoEmbalagem = null;
+                    if ($this->emEmbalagens($item)) {
+                        $embalagens = (int) $item['quantidade_embalagens'];
+                        $precoEmbalagem = round((float) $item['preco_embalagem'], 2);
+                        $porEmbalagem = (float) $insumo->quantidade_por_embalagem;
+                        $quantidade = round($embalagens * $porEmbalagem, 2);
+                        $valorUnitario = round($precoEmbalagem / $porEmbalagem, 2);
+                    } else {
+                        $quantidade = $item['quantidade'];
+                        $valorUnitario = $item['valor_unitario'];
+                    }
+
+                    $insumo->quantidade += $quantidade;
+                    $insumo->valor_referencia = $valorUnitario;
+                    // LP22: o item comprado solto apaga o preço da embalagem de referência.
+                    $insumo->preco_embalagem_referencia = $precoEmbalagem;
                     $insumo->save();
 
                     CompraInsumoItem::create([
                         'compra_insumo_id' => $compra->id,
                         'insumo_id' => $insumo->id,
-                        'quantidade' => $item['quantidade'],
-                        'valor_unitario' => $item['valor_unitario'],
+                        'quantidade' => $quantidade,
+                        'valor_unitario' => $valorUnitario,
+                        'quantidade_embalagens' => $embalagens,
+                        'preco_embalagem' => $precoEmbalagem,
                     ]);
 
                     $insumosAfetados[] = $insumo;
@@ -271,6 +313,82 @@ class CompraInsumoService
                 );
             }
             throw $e;
+        }
+    }
+
+    /** O item que manda `quantidade_embalagens` (LP22). */
+    private function emEmbalagens(array $item): bool
+    {
+        return isset($item['quantidade_embalagens']);
+    }
+
+    /** O formato do item em embalagens (LP22, FES1), antes de qualquer trava: inteiro de 1 em diante e preço maior que zero. */
+    private function conferirItemEmEmbalagens(array $item, int $fazendaId): void
+    {
+        $plural = isset($item['insumo_novo'])
+            ? trim((string) ($item['insumo_novo']['embalagem_plural'] ?? ''))
+            : (string) Insumo::where('id', $item['insumo_id'] ?? 0)->where('fazenda_id', $fazendaId)->value('embalagem_plural');
+        $plural = $plural === '' ? 'embalagens' : $plural;
+        $nome = isset($item['insumo_novo'])
+            ? trim((string) ($item['insumo_novo']['embalagem'] ?? ''))
+            : (string) Insumo::where('id', $item['insumo_id'] ?? 0)->where('fazenda_id', $fazendaId)->value('embalagem');
+        $nome = $nome === '' ? 'embalagem' : $nome;
+
+        $quantidade = $item['quantidade_embalagens'];
+        if (! is_numeric($quantidade) || (float) $quantidade != floor((float) $quantidade)) {
+            throw new DomainException("A quantidade de {$plural} tem de ser um número inteiro.");
+        }
+        if ((int) $quantidade < 1) {
+            throw new DomainException("A quantidade de {$plural} tem de ser maior que zero.");
+        }
+        $preco = $item['preco_embalagem'] ?? null;
+        if ($preco === null || ! is_numeric($preco) || $preco <= 0) {
+            throw new DomainException('O preço de cada '.$nome.' tem de ser maior que zero.');
+        }
+    }
+
+    /**
+     * O cadastro da embalagem do insumo novo (LP20, LP38): o nome, o plural e quanto vem andam juntos, os três ou nenhum.
+     *
+     * @return array{nome: string, plural: string, quanto: float}|null
+     */
+    private function embalagemDoInsumoNovo(array $novo): ?array
+    {
+        $nome = trim((string) ($novo['embalagem'] ?? ''));
+        $plural = trim((string) ($novo['embalagem_plural'] ?? ''));
+        $quanto = $novo['quantidade_por_embalagem'] ?? null;
+
+        if ($nome === '' && $plural === '' && $quanto === null) {
+            return null;
+        }
+        if ($nome === '' || $plural === '' || $quanto === null || ! is_numeric($quanto)) {
+            throw new DomainException('Informe o nome da embalagem, o plural e quanto vem em cada uma.');
+        }
+        if (mb_strlen($nome) > 30 || mb_strlen($plural) > 30) {
+            throw new DomainException('O nome da embalagem pode ter no máximo 30 letras.');
+        }
+        if ((float) $quanto <= 0) {
+            throw new DomainException("Quanto vem em cada {$nome} tem de ser maior que zero.");
+        }
+
+        return ['nome' => $nome, 'plural' => $plural, 'quanto' => round((float) $quanto, 2)];
+    }
+
+    /** LP24: o item de um insumo que já existe confere, sob a trava, a unidade e o quanto vem que a tela mostrou. */
+    private function conferirOQueATelaMostrou(Insumo $insumo, array $item): void
+    {
+        $unidade = $item['unidade'] ?? null;
+        if ($unidade !== null && $insumo->unidade !== null && $unidade !== $insumo->unidade) {
+            throw new DomainException("A unidade de {$insumo->nome} mudou para ".UnidadeDoInsumo::nome($insumo->unidade, false).'. Confira a quantidade.');
+        }
+
+        $mostrado = $item['quantidade_por_embalagem'] ?? null;
+        $mudou = $this->emEmbalagens($item) && $insumo->quantidade_por_embalagem === null;
+        if ($mostrado !== null && ($insumo->quantidade_por_embalagem === null || abs((float) $mostrado - (float) $insumo->quantidade_por_embalagem) > 0.001)) {
+            $mudou = true;
+        }
+        if ($mudou) {
+            throw new DomainException("O cadastro de {$insumo->nome} mudou. Confira a quantidade.");
         }
     }
 
