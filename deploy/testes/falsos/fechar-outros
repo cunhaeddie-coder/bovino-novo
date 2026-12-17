@@ -1,0 +1,6 @@
+#!/bin/bash
+# fechar-outros falso: anota o umask, os argumentos e para onde o current aponta na hora da chamada.
+# FECHAR_RC (padrão 0) é o código de saída.
+echo "fechar-outros umask=$(umask) $*" >> "${LOG_FALSOS:-/dev/null}"
+echo "current-na-chamada=$(readlink "$1/current" 2>/dev/null || true)" >> "${LOG_FALSOS:-/dev/null}"
+exit "${FECHAR_RC:-0}"

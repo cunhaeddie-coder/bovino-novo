@@ -18,7 +18,7 @@ class Desfazer extends Model
     public const UPDATED_AT = null;
 
     /** Cada pacote seguinte acrescenta os seus. @var list<string> */
-    public const TIPOS = ['compra', 'pagamento', 'venda', 'evento_saude', 'consumo_insumo', 'nascimento', 'desmama', 'morte', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'transferencia', 'troca', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'producao_leiteira'];
+    public const TIPOS = ['compra', 'pagamento', 'venda', 'evento_saude', 'consumo_insumo', 'nascimento', 'desmama', 'morte', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'transferencia', 'troca', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'producao_leiteira', 'arrendamento', 'arrendamento_encerramento'];
 
     protected $table = 'desfazeres';
 
@@ -68,6 +68,8 @@ class Desfazer extends Model
             'confirmacao_prenhez' => DB::table('confirmacoes_prenhez')->where('id', $registroId)->value('fazenda_id'),
             'protocolo_reprodutivo' => DB::table('protocolos_reprodutivos')->where('id', $registroId)->value('fazenda_id'),
             'producao_leiteira' => DB::table('producoes_leiteiras')->where('id', $registroId)->value('fazenda_id'),
+            'arrendamento' => DB::table('arrendamentos')->where('id', $registroId)->value('fazenda_id'),
+            'arrendamento_encerramento' => DB::table('encerramentos_arrendamento')->where('id', $registroId)->value('fazenda_id'),
         };
 
         return $fazenda === null ? null : (int) $fazenda;

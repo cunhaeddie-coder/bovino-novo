@@ -101,7 +101,7 @@ class FatoEEventoJuntosTest extends TestCase
                 function () use ($dono, $fazenda) {
                     $fornecedor = Fornecedor::create(['nome' => 'Arrendador Santa Luzia', 'fazenda_dona_id' => $fazenda]);
 
-                    return app(ArrendamentoService::class)->registrar($dono, $fazenda, $fornecedor->id, 12480.00, 'mensal', '2026-01-01', '2026-12-31', 'arrendamento-1');
+                    return app(ArrendamentoService::class)->registrar($dono, $fazenda, $fornecedor->id, 1040.00, 'mensal', '2026-01-01', '2026-12-31', 'arrendamento-1');
                 },
                 fn () => Arrendamento::where('chave_idempotencia', 'arrendamento-1')->exists()],
             'leite' => ['leite-1:evento',

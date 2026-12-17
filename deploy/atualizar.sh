@@ -23,8 +23,15 @@
 # por alguns segundos, entre a migração e a troca do current, e não pode quebrar nesse intervalo.
 #
 # Variáveis (todas sobrescrevíveis pelo ambiente, para o script poder ser testado):
-#   BASE, REPO, URL_SAUDE, RESOLVE_SAUDE, COPIAS, CHAVE_AGE, LOCK, HOME
+#   BASE, REPO, URL_SAUDE, RESOLVE_SAUDE, COPIAS, CHAVE_AGE, LOCK, HOME, FECHAR_OUTROS
+#
+# Dependência: o kvm4-sites (achados 24 e 26) instala /usr/local/lib/kvm4-sites/fechar-outros.sh.
+# Sem ele o deploy nem começa. Antes da troca do current ele fecha o que é de "outros" em $BASE e
+# deixa abertas só as pastas public de cada versão (o nginx lê por $realpath_root).
 set -euo pipefail
+umask 027
+FECHAR_OUTROS="${FECHAR_OUTROS:-/usr/local/lib/kvm4-sites/fechar-outros.sh}"
+[ -x "$FECHAR_OUTROS" ] || { echo "falta $FECHAR_OUTROS: o kvm4-sites tem de estar instalado (achados 24 e 26). Nada foi mudado." >&2; exit 1; }
 
 BASE="${BASE:-/var/www/bovino-lab/api}"
 REPO="${REPO:-https://github.com/cunhaeddie-coder/bovino-novo.git}"
@@ -115,6 +122,14 @@ php artisan route:cache
 
 # A versão nova precisa subir com a config e as rotas em cache antes da troca.
 php artisan about --only=environment >/dev/null
+
+# Fecha o que é de "outros" e abre só o public de cada versão: a nova abre antes de entrar no ar,
+# as anteriores continuam abertas para o current poder voltar.
+ABERTOS=()
+for pub in "$BASE"/releases/*/public; do
+    [ -d "$pub" ] && [ ! -L "$pub" ] && ABERTOS+=("${pub#"$BASE"/}")
+done
+"$FECHAR_OUTROS" "$BASE" ${ABERTOS[@]+"${ABERTOS[@]}"}
 
 echo "== trocando a API pra $SHA"
 ln -sfn "$REL" "$BASE/current"

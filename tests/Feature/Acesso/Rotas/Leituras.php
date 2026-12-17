@@ -79,6 +79,10 @@ return [
         ]),
         $linha('api/anuncios'),
         $linha('api/arrendamentos'),
+        // PA11: a prévia só lê; o pedido é válido e de valores próprios (R$ 1.875,40 por mês).
+        ['pedido' => fn (Cenario $c): array => [
+            'periodicidade' => 'mensal', 'valor_parcela' => 1875.40, 'inicio' => '2026-03-01', 'fim' => '2026-11-30', 'parcelas_antes' => 1,
+        ]] + $linha('api/arrendamentos/previa'),
         $linha('api/compras'),
         $linha('api/compras-insumo'),
         $linha('api/configuracoes'),
@@ -110,6 +114,7 @@ return [
         $linha('api/protocolos-reprodutivos'),
         $linha('api/vendas'),
         $linha('api/animais/{animal}', 'animal'),
+        $linha('api/arrendamentos/{arrendamento}', 'arrendamento'),
         $linha('api/compras/{compra}', 'compra'),
         $linha('api/insumos/{insumo}', 'insumo'),
         $linha('api/lotes/{lote}', 'lote'),

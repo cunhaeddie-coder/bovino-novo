@@ -420,7 +420,7 @@ class FornecedorDominioTest extends TestCase
     {
         $fornecedor = $this->cadastrar('forn-26', 'Terras do Norte');
         app(ArrendamentoService::class)->registrar(
-            $this->jose, $this->fazenda, $fornecedor->id, 36000.00, 'anual',
+            $this->jose, $this->fazenda, $fornecedor->id, 18000.00, 'anual',
             '2026-11-05 08:00:00', '2028-11-05 08:00:00', 'arrend-26'
         );
         $antes = $this->totalDeEventos();

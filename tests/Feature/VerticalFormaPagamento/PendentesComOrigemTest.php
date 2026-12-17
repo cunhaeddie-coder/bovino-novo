@@ -7,6 +7,7 @@ use App\Models\FormaPagamento;
 use App\Models\Fornecedor;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\OrdemFrete;
+use App\Services\ArrendamentoService;
 use App\Services\CompraInsumoService;
 use App\Services\CompraService;
 use App\Services\VendaService;
@@ -72,12 +73,16 @@ class PendentesComOrigemTest extends TestCase
         $obrigacaoFrete = ObrigacaoFinanceira::create(['fazenda_id' => $fazenda, 'ordem_frete_id' => $ordem->id, 'direcao' => 'a_pagar', 'valor' => 618.45]);
         FormaPagamento::create(['obrigacao_financeira_id' => $obrigacaoFrete->id, 'nome' => 'Frete #1', 'unidade' => 'dinheiro', 'valor' => 618.45, 'data' => '2026-11-06', 'vencimento' => '2026-12-20']);
 
+        // E4-A3.04 (PAc3, PA7): o arrendamento traz o id do contrato e o nome do arrendador; 2 parcelas de valores que não se confundem
+        $arrendador = Fornecedor::create(['nome' => 'João Pereira', 'fazenda_dona_id' => $fazenda])->id;
+        $arrendamento = app(ArrendamentoService::class)->registrar($usuario, $fazenda, $arrendador, 2250.75, 'anual', '2026-01-01', '2027-12-31', 'pend-arr')['arrendamento'];
+
         // de outra fazenda: não pode aparecer
         $this->parcela($outra, 'a_pagar', 500, 'à vista');
 
         $r = $this->como($token)->getJson("/api/formas-pagamento?fazenda_id={$fazenda}&status=pendente")->assertOk();
         $itens = collect($r->json('formas_pagamento'));
-        $this->assertCount(5, $itens);
+        $this->assertCount(7, $itens);
 
         $porTipo = $itens->groupBy(fn ($i) => $i['origem']['tipo']);
 
@@ -99,6 +104,14 @@ class PendentesComOrigemTest extends TestCase
             $this->assertSame(2, $item['origem']['animais']);
         }
 
+        $ar = $porTipo['arrendamento'];
+        $this->assertCount(2, $ar);
+        foreach ($ar as $item) {
+            $this->assertSame($arrendamento->id, $item['origem']['id']);
+            $this->assertSame('João Pereira', $item['origem']['outra_parte']);
+            $this->assertFalse($item['origem']['desfeita']);
+        }
+
         $fr = $porTipo['frete']->sole()['origem'];
         $this->assertSame($ordem->id, $fr['id']);
         $this->assertNull($fr['outra_parte']);
@@ -106,14 +119,14 @@ class PendentesComOrigemTest extends TestCase
         // a obrigação continua rasa, como antes: as relações que servem à origem não vão na resposta
         foreach ($itens as $item) {
             $this->assertArrayHasKey('obrigacao_financeira', $item);
-            foreach (['venda', 'compra', 'compra_insumo', 'compra_insumo_desfeita'] as $relacao) {
+            foreach (['venda', 'compra', 'compra_insumo', 'compra_insumo_desfeita', 'parcela_arrendamento'] as $relacao) {
                 $this->assertArrayNotHasKey($relacao, $item['obrigacao_financeira']);
             }
         }
 
         // sem o filtro de status a origem também vem
         $todos = collect($this->como($token)->getJson("/api/formas-pagamento?fazenda_id={$fazenda}")->json('formas_pagamento'));
-        $this->assertCount(5, $todos);
-        $this->assertSame(5, $todos->filter(fn ($i) => isset($i['origem']['tipo']))->count());
+        $this->assertCount(7, $todos);
+        $this->assertSame(7, $todos->filter(fn ($i) => isset($i['origem']['tipo']))->count());
     }
 }

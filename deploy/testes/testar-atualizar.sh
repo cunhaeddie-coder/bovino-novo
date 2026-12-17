@@ -24,7 +24,7 @@ preparar() {
     printf 'DB_USERNAME=u\nDB_PASSWORD=s\nDB_HOST=127.0.0.1\nDB_PORT=3306\nDB_DATABASE=banco\n' > "$CASO/shared/.env"
     echo "chave-publica-falsa" > "$CASO/shared/age-publica.txt"
     for v in 20260101-000001 20260101-000002 20260101-000003 20260101-000004; do
-        mkdir -p "$CASO/releases/$v"
+        mkdir -p "$CASO/releases/$v/public"
     done
     ln -sfn "$CASO/releases/20260101-000004" "$CASO/current"
     echo "velho" > "$CASO/deployed.txt"
@@ -34,7 +34,7 @@ preparar() {
 rodar() { # variáveis de cenário vêm do ambiente
     SAIDA=$(
         env PATH="$FALSOS:$PATH" BASE="$CASO" REPO=falso URL_SAUDE=http://falso/up RESOLVE_SAUDE= \
-            LOCK="$CASO/lock" HOME="$CASO" LOG_FALSOS="$CASO/log.txt" "$@" bash "$SCRIPT" 2>&1
+            LOCK="$CASO/lock" HOME="$CASO" FECHAR_OUTROS="${FECHAR_OUTROS:-$FALSOS/fechar-outros}" LOG_FALSOS="$CASO/log.txt" "$@" bash "$SCRIPT" 2>&1
     )
     RC=$?
 }
@@ -113,6 +113,30 @@ for i in 1 2 3 4 5 6; do echo x > "$CASO/shared/copias-antes-de-migrar/banco_202
 rodar PENDENTE=1
 confere "sai com 0" [ "$RC" = 0 ]
 confere "ficaram 5 cópias" [ "$(copias)" = 5 ]
+
+echo "10. fechar-outros: chamado com umask 0027, a versão nova entre os abertos, antes da troca"
+preparar fechar; rodar PENDENTE=0
+confere "sai com 0" [ "$RC" = 0 ]
+confere "chamou com umask=0027" chamou "fechar-outros umask=0027 "
+confere "passou a base" chamou "fechar-outros umask=0027 $CASO "
+confere "abriu o public da versão anterior" chamou "releases/20260101-000004/public"
+confere "abriu o public da versão nova" bash -c "grep '^fechar-outros' '$CASO/log.txt' | grep -Eq 'releases/20[0-9]{6}-[0-9]{6}/public'"
+confere "chamou uma vez só" [ "$(grep -c '^fechar-outros' "$CASO/log.txt")" = 1 ]
+confere "o current ainda estava na anterior na chamada" chamou "current-na-chamada=$CASO/releases/20260101-000004\$"
+
+echo "11. sem o fechar-outros: não faz nada"
+preparar semfechar; rodar PENDENTE=0 FECHAR_OUTROS="$CASO/nao-existe"
+confere "sai com erro" [ "$RC" != 0 ]
+confere "diz o que falta" bash -c "echo '$SAIDA' | grep -q 'kvm4-sites'"
+confere "não clonou" bash -c "[ \"\$(ls -1 '$CASO/releases' | wc -l | tr -d ' ')\" = 4 ]"
+confere "current intacto" sempre_igual
+confere "deployed.txt intacto" [ "$(cat "$CASO/deployed.txt")" = "velho" ]
+
+echo "12. fechar-outros que falha: não troca o current"
+preparar fechafalha; rodar PENDENTE=0 FECHAR_RC=1
+confere "sai com erro" [ "$RC" != 0 ]
+confere "current intacto" sempre_igual
+confere "versão nova apagada" [ "$(num_releases)" = 4 ]
 
 echo
 if [ "$FALHAS" = 0 ]; then echo "Tudo certo."; else echo "$FALHAS verificação(ões) falharam."; exit 1; fi
