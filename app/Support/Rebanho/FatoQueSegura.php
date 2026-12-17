@@ -224,10 +224,18 @@ final class FatoQueSegura
     /** O parto como mãe: o filhote nascido na fazenda (não desfeito) que tem um dos animais por mãe, no dia da entrada dele. */
     private function nascimentoComMae(array $fazendas, array $ids, string $desde): ?array
     {
-        $linha = DB::table('animais')->whereIn('fazenda_id', $fazendas)->whereIn('mae_id', $ids)->where('tipo_origem', 'nascido_na_fazenda')
+        // PT1.02: o dia é o do nascimento na raiz da cadeia de transferências; o `data_entrada >= desde` é só a peneira (a raiz nunca é depois).
+        $filhotes = DB::table('animais')->whereIn('fazenda_id', $fazendas)->whereIn('mae_id', $ids)->where('tipo_origem', 'nascido_na_fazenda')
             ->where('status', '!=', 'desfeito')->where('data_entrada', '>=', $desde)
-            ->orderBy('data_entrada')->orderBy('id')->first(['id', 'mae_id', 'data_entrada']);
-        $candidatos = $linha === null ? [] : [$this->fato('nascimento', (int) $linha->id, (int) $linha->mae_id, $linha->data_entrada)];
+            ->get(['id', 'mae_id']);
+        $dias = DiaDoNascimento::dasCrias($filhotes->pluck('id')->map(fn ($id) => (int) $id)->all());
+        $candidatos = [];
+        foreach ($filhotes as $f) {
+            $dia = $dias[(int) $f->id] ?? null;
+            if ($dia !== null && $dia >= $desde) {
+                $candidatos[] = $this->fato('nascimento', (int) $f->id, (int) $f->mae_id, $dia);
+            }
+        }
 
         // O parto do nascido morto (LC2.9) não tem animal: lê-se a mãe da linha do nascimento (o não desfeito).
         $morto = DB::table('nascimentos')->whereIn('fazenda_id', $fazendas)->whereIn('mae_id', $ids)->where('mortos', '>', 0)

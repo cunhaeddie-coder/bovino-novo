@@ -33,9 +33,14 @@ final class PartosDoRebanho
         $filhotes = DB::table('animais')->where('fazenda_id', $fazendaId)->whereNotNull('mae_id')->whereNotNull('data_entrada')
             ->where('tipo_origem', 'nascido_na_fazenda')->where('status', '!=', 'desfeito')
             ->when($maeIds !== null, fn ($q) => $q->whereIn('mae_id', $maeIds))
-            ->get(['mae_id', 'data_entrada']);
+            ->get(['id', 'mae_id', 'data_entrada']);
+        // PT1.01: a cria que veio por transferência tem `data_entrada` = o dia da transferência; o parto é o dia da raiz da cadeia.
+        $diaDoNascimento = DiaDoNascimento::dasCrias($filhotes->pluck('id')->map(fn ($id) => (int) $id)->all());
         foreach ($filhotes as $f) {
-            $dias[(int) $f->mae_id][substr((string) $f->data_entrada, 0, 10)] = true;
+            $dia = $diaDoNascimento[(int) $f->id] ?? null;
+            if ($dia !== null) {
+                $dias[(int) $f->mae_id][$dia] = true;
+            }
         }
 
         return array_map(function (array $porDia) {
