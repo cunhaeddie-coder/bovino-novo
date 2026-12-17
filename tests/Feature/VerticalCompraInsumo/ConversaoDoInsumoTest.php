@@ -352,26 +352,27 @@ class ConversaoDoInsumoTest extends TestCase
         $this->assertEquals(4, $this->linha('Vacina contra aftosa')->quantidade);
     }
 
+    // As datas ficam até 07/12: a CI roda também com o relógio às 23h30 de 07/12 (TESTE_RELOGIO), e o uso e a vacina recusam o dia depois de hoje.
     public function test_recusa_desfazer_a_conversao_se_veio_um_uso_uma_compra_ou_uma_vacina_depois(): void
     {
         [$vacina] = $this->vacinaEmFrascos();
         $conversao = (int) $this->converter($vacina, [], 'dc-4')->assertStatus(201)->json('conversao.id');
         $animal = $this->animalNovo();
 
-        $uso = (int) $this->usar($vacina, 15, 'dose', 'dc-uso', '2026-12-10')->assertStatus(201)->json('consumo.id');
+        $uso = (int) $this->usar($vacina, 15, 'dose', 'dc-uso', '2026-12-06')->assertStatus(201)->json('consumo.id');
         $this->desfazerConversao($conversao, 'dc-r1')->assertStatus(422)
-            ->assertJsonPath('mensagem', 'Não dá para desfazer: depois da mudança, houve o uso de 10/12/2026. Desfaça esse uso antes.');
+            ->assertJsonPath('mensagem', 'Não dá para desfazer: depois da mudança, houve o uso de 06/12/2026. Desfaça esse uso antes.');
         $this->desfazerUso($uso, 'dc-uso-desfaz')->assertStatus(201);
 
-        $compra = $this->comprarOk([['insumo_id' => $vacina, 'quantidade_embalagens' => 2, 'preco_embalagem' => 95.25]], '2026-12-10', 'dc-compra');
-        $this->assertStringStartsWith('Não dá para desfazer: depois da mudança, houve a compra de 10/12/2026.', $this->desfazerConversao($conversao, 'dc-r2')->assertStatus(422)->json('mensagem'));
+        $compra = $this->comprarOk([['insumo_id' => $vacina, 'quantidade_embalagens' => 2, 'preco_embalagem' => 95.25]], '2026-12-06', 'dc-compra');
+        $this->assertStringStartsWith('Não dá para desfazer: depois da mudança, houve a compra de 06/12/2026.', $this->desfazerConversao($conversao, 'dc-r2')->assertStatus(422)->json('mensagem'));
         $this->desfazerCompra($compra, 'dc-compra-desfaz')->assertStatus(201);
 
         $evento = (int) $this->auth()->postJson('/api/eventos-saude', [
             'fazenda_id' => $this->fazenda, 'animal_ids' => [$animal], 'insumo_id' => $vacina, 'quantidade' => 7, 'unidade' => 'dose',
-            'descricao' => 'Vacinação', 'data_aplicacao' => '2026-12-10 09:00:00', 'chave_idempotencia' => 'dc-saude',
+            'descricao' => 'Vacinação', 'data_aplicacao' => '2026-12-06 09:00:00', 'chave_idempotencia' => 'dc-saude',
         ])->assertStatus(201)->json('evento.id');
-        $this->assertStringStartsWith('Não dá para desfazer: depois da mudança, houve a vacina de 10/12/2026.', $this->desfazerConversao($conversao, 'dc-r3')->assertStatus(422)->json('mensagem'));
+        $this->assertStringStartsWith('Não dá para desfazer: depois da mudança, houve a vacina de 06/12/2026.', $this->desfazerConversao($conversao, 'dc-r3')->assertStatus(422)->json('mensagem'));
         $this->assertSame(0, DB::table('desfazeres')->where('tipo', 'conversao_insumo')->count());
         $this->assertEquals('dose', $this->linha('Vacina contra aftosa')->unidade);
 
@@ -434,8 +435,8 @@ class ConversaoDoInsumoTest extends TestCase
         $vacina = $this->linha('Vacina contra aftosa')->id;
         $this->usar($vacina, 2, 'frasco', 'leit-uso-antes', '2026-12-02')->assertStatus(201);
         $conversao = (int) $this->converter($vacina, [], 'leit-conv')->assertStatus(201)->json('conversao.id');
-        $this->usar($vacina, 130, 'dose', 'leit-uso-depois', '2026-12-08')->assertStatus(201);
-        $this->comprarOk([['insumo_id' => $vacina, 'quantidade_embalagens' => 3, 'preco_embalagem' => 91.50]], '2026-12-09', 'leit-2');
+        $this->usar($vacina, 130, 'dose', 'leit-uso-depois', '2026-12-05')->assertStatus(201);
+        $this->comprarOk([['insumo_id' => $vacina, 'quantidade_embalagens' => 3, 'preco_embalagem' => 91.50]], '2026-12-06', 'leit-2');
         $this->assertEquals(520, $this->linha('Vacina contra aftosa')->quantidade);
 
         $leitura = $this->estoque($vacina);
@@ -444,13 +445,13 @@ class ConversaoDoInsumoTest extends TestCase
         $compras = $movimentos->where('tipo', 'compra')->keyBy('data');
         $this->assertSame('frasco', $compras['2026-12-01']['unidade']);
         $this->assertEquals(12, $compras['2026-12-01']['quantidade']);
-        $this->assertSame('dose', $compras['2026-12-09']['unidade']);
-        $this->assertEquals(150, $compras['2026-12-09']['quantidade']);
+        $this->assertSame('dose', $compras['2026-12-06']['unidade']);
+        $this->assertEquals(150, $compras['2026-12-06']['quantidade']);
         $usos = $movimentos->where('tipo', 'uso')->keyBy('data');
         $this->assertSame('frasco', $usos['2026-12-02']['unidade']);
         $this->assertEquals(-2, $usos['2026-12-02']['quantidade']);
-        $this->assertSame('dose', $usos['2026-12-08']['unidade']);
-        $this->assertEquals(-130, $usos['2026-12-08']['quantidade']);
+        $this->assertSame('dose', $usos['2026-12-05']['unidade']);
+        $this->assertEquals(-130, $usos['2026-12-05']['quantidade']);
         $mudanca = $movimentos->where('tipo', 'conversao')->sole();
         $this->assertSame($conversao, $mudanca['conversao_id']);
         $this->assertSame('frasco', $mudanca['antes']['unidade']);
