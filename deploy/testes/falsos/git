@@ -1,7 +1,7 @@
 #!/bin/bash
-# git falso: clone cria a pasta; rev-parse devolve SHA_FALSO.
+# git falso: clone cria a pasta (com public/); rev-parse devolve SHA_FALSO.
 if [ "$1" = "clone" ]; then
-    mkdir -p "${@: -1}"
+    mkdir -p "${@: -1}/public"
     exit 0
 fi
 if [ "$1" = "-C" ]; then
