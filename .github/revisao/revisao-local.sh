@@ -123,6 +123,37 @@ if [ "$FORK" = "true" ] || [ "$ESTADO" != "OPEN" ] || [ "$RAMO_BASE" != "main" ]
 fi
 echo "PR $PR ($RAMO): revisando $HEAD contra a base $BASE."
 
+# A revisão local só substitui a da CI que falhou sem resposta do revisor (sem crédito da
+# API, por exemplo). O script lê o veredito que a CI guarda no artefato de cada execução do
+# revisao.yml para este commit. Ele segue só se pelo menos uma terminou com FALHA e nenhuma
+# deu outro veredito. Com a CI ainda rodando, sem execução da CI para o commit ou sem o
+# artefato, não roda (GRAVE da revisão do 0b6bf8c: um ACHADO GRAVE da CI não se troca).
+CI_DIR="$(mktemp -d "${TMPDIR:-/tmp}/revisao-local-$PR-ci-XXXXXX")"
+EXECUCOES="$(gh run list --workflow revisao.yml --commit "$HEAD" --limit 50 --json databaseId,status \
+  --jq '.[] | "\(.databaseId) \(.status)"')" || { echo "Não deu para ler as execuções da revisão da CI." >&2; exit 1; }
+CI_FALHA=""
+while read -r ID STATUS; do
+  [ -n "$ID" ] || continue
+  if [ "$STATUS" != "completed" ]; then
+    echo "A revisão da CI do commit $HEAD ainda está rodando (execução $ID): espere o resultado." >&2
+    exit 1
+  fi
+  if gh run download "$ID" -n "revisao-$PR-$MODELO" -D "$CI_DIR/$ID" > /dev/null 2>&1; then
+    V_CI="$(head -n 1 "$CI_DIR/$ID/veredito.txt" 2> /dev/null || true)"
+    if [ "$V_CI" != "FALHA" ]; then
+      echo "A revisão da CI já deu veredito para o commit $HEAD (execução $ID: ${V_CI:-sem veredito})." >&2
+      echo "A revisão local só substitui a da CI que falhou sem resposta do revisor." >&2
+      exit 1
+    fi
+    CI_FALHA=sim
+  fi
+done <<< "$EXECUCOES"
+if [ -z "$CI_FALHA" ]; then
+  echo "Nenhuma revisão da CI do commit $HEAD terminou com FALHA (sem resposta do revisor): a revisão local não roda." >&2
+  exit 1
+fi
+echo "A revisão da CI do commit $HEAD falhou sem resposta do revisor: a revisão local pode rodar."
+
 # Um commit, uma revisão: se o PR já tem uma revisão local deste commit, posta por esta
 # conta, ou se uma revisão dele já começou nesta máquina, não roda de novo. Vale também
 # para a interrompida e para a FALHA (o revisor não devolveu nada): para outra revisão,
@@ -132,7 +163,11 @@ if ! printf '%s\n' "$EU" | grep -Eq '^[A-Za-z0-9-]+$'; then
   echo "Não deu para saber a conta do gh ($EU)." >&2
   exit 1
 fi
-JA="$(gh pr view "$PR" --json comments --jq ".comments[] | select(.author.login == \"$EU\") | .body" \
+# A leitura dos comentários que falha para o script: sem ela, não dá para saber se o
+# commit já tem revisão (OBSERVAÇÃO da revisão do 0b6bf8c).
+COMENTARIOS="$(gh pr view "$PR" --json comments --jq ".comments[] | select(.author.login == \"$EU\") | .body")" \
+  || { echo "Não deu para ler os comentários do PR $PR." >&2; exit 1; }
+JA="$(printf '%s\n' "$COMENTARIOS" \
   | grep -oE "<!-- revisao-local(-inicio)? commit=$HEAD( veredito=[A-Z_]+)? -->" | head -1 || true)"
 if [ -n "$JA" ]; then
   echo "O commit $HEAD já tem revisão local no PR ($JA). Um commit, uma revisão: para outra, um commit novo." >&2

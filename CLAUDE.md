@@ -90,7 +90,7 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
   - migração sem volta.
 - O resultado vai no PR como comentário. Achado grave bloqueia o merge.
 - **Plano B, quando falta crédito da API** (produtor, 15/12/2026: "não dá pra ficar 12 dias esperando").
-  - **Quando vale:** a revisão da CI usa o crédito mensal da API que vem com o plano: US$ 100, que entram todo dia 27. Quando ele acaba, ela para no 1º turno, com US$ 0,00. Até o crédito voltar, a mesma revisão roda neste computador, pela assinatura do Claude Code.
+  - **Quando vale:** a revisão da CI usa o crédito mensal da API que vem com o plano: US$ 100, que entram todo dia 27. Quando ele acaba, ela para no 1º turno, com US$ 0,00. Até o crédito voltar, a mesma revisão roda neste computador, pela assinatura do Claude Code. O script só roda num commit cuja revisão da CI terminou com FALHA, sem resposta do revisor (ele lê o veredito no artefato da execução); um veredito da CI, grave ou não, não se troca pela revisão local.
   - **Como rodar:** da pasta da API, com a `main` em dia (`git pull`): `bash .github/revisao/revisao-local.sh <pasta do repositório> <PR>`, por exemplo `. 125` ou `../bovino-novo-web 62`. Mais de uma revisão pode rodar ao mesmo tempo.
   - **O que não muda:**
     - as instruções, que vêm da base do PR;
