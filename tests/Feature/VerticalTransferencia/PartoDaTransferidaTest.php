@@ -6,9 +6,11 @@ use App\Models\Animal;
 use App\Models\ConfirmacaoPrenhez;
 use App\Models\Fazenda;
 use App\Models\Papel;
+use App\Services\MorteService;
 use App\Services\NascimentoService;
 use App\Services\Rebanho\PendenciasDoRebanho;
 use App\Support\Rebanho\FatoQueSegura;
+use App\Support\Rebanho\FraseDoFato;
 use App\Support\Rebanho\PartosDoRebanho;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -258,5 +260,97 @@ class PartoDaTransferidaTest extends TestCase
 
         $this->assertNull(FatoQueSegura::primeiro([$maeDestino], $this->dia(20), [], ['nascimento']));
         $this->assertNull(FatoQueSegura::primeiro([$maeDestino], $this->dia(9), [], ['nascimento']));
+    }
+
+    // ---- PT1.03: a cria que chegou por outra transferência que a da mãe --------------------------
+
+    /** A vaca vai sozinha (T1), depois a cria (T2). @return array{mae: int, cria: int, t1: int, t2: int, maeDestino: int, criaDestino: int} */
+    private function vacaECriaPorDuasTransferencias(int $nasceu = 52, int $t1 = 20, int $t2 = 9): array
+    {
+        $mae = $this->mae(['categoria' => 'adulto']);
+        $cria = $this->cria($mae, $this->dia($nasceu), ['sexo' => 'macho']);
+        $a = (int) $this->transferir([$mae->id], null, $this->dia($t1), 'so-a-vaca')->assertStatus(201)->json('transferencia.id');
+        $b = (int) $this->transferir([$cria->id], null, $this->dia($t2), 'so-a-cria')->assertStatus(201)->json('transferencia.id');
+
+        return ['mae' => $mae->id, 'cria' => $cria->id, 't1' => $a, 't2' => $b, 'maeDestino' => $this->noDestino($mae->id), 'criaDestino' => $this->noDestino($cria->id)];
+    }
+
+    public function test_desfazer_a_transferencia_da_vaca_com_a_cria_chegada_depois_e_recusado(): void
+    {
+        $x = $this->vacaECriaPorDuasTransferencias();
+        $this->assertSame($x['maeDestino'], (int) DB::table('animais')->where('id', $x['criaDestino'])->value('mae_id'));
+
+        $resposta = $this->desfazerTransferencia($x['t1'])->assertStatus(422);
+
+        $this->assertSame(
+            "Não dá para desfazer: o bezerro nº {$x['criaDestino']}, cria da vaca nº {$x['maeDestino']}, chegou à Fazenda Santa Luzia em {$this->br($this->dia(9))} por outra transferência. Desfaça essa transferência antes.",
+            $resposta->json('mensagem')
+        );
+        $this->assertSame(['tipo' => 'cria_transferida', 'id' => $x['t2'], 'animal_id' => $x['criaDestino'], 'data' => $this->dia(9)], $resposta->json('fato'));
+        $this->assertSame('ativo', DB::table('animais')->where('id', $x['maeDestino'])->value('status'));
+    }
+
+    public function test_desfeita_a_transferencia_da_cria_primeiro_desfazer_a_da_vaca_passa(): void
+    {
+        $x = $this->vacaECriaPorDuasTransferencias(61, 25, 7);
+
+        $this->desfazerTransferencia($x['t2'], 'desfaz-t2')->assertStatus(201);
+        $this->desfazerTransferencia($x['t1'], 'desfaz-t1')->assertStatus(201);
+
+        $this->assertSame('ativo', DB::table('animais')->where('id', $x['mae'])->value('status'));
+    }
+
+    public function test_a_frase_dos_outros_desfazeres_nao_leva_o_nome_da_fazenda(): void
+    {
+        $x = $this->vacaECriaPorDuasTransferencias(44, 18, 6);
+
+        $fato = FatoQueSegura::primeiro([$x['maeDestino']], $this->dia(18));
+        $this->assertSame('cria_transferida', $fato['tipo']);
+        $this->assertSame(
+            "Não dá para desfazer: o bezerro nº {$x['criaDestino']}, cria da vaca nº {$x['maeDestino']}, chegou por outra transferência em {$this->br($this->dia(6))}. Desfaça essa transferência antes.",
+            FraseDoFato::de($fato)
+        );
+    }
+
+    public function test_o_parto_de_verdade_no_destino_continua_segurando_com_a_cria_chegada_depois(): void
+    {
+        $x = $this->vacaECriaPorDuasTransferencias(48, 22, 11);
+        app(NascimentoService::class)->registrar($this->usuarioId, $this->destino, [['mae_id' => $x['maeDestino'], 'sexo' => 'femea']], $this->dia(3, $this->destino), 'parto-real-2');
+
+        $resposta = $this->desfazerTransferencia($x['t1'])->assertStatus(422);
+
+        // o primeiro pela ordem do dia é a cria chegada (dia 11), antes do parto de verdade (dia 3)
+        $this->assertSame('cria_transferida', $resposta->json('fato.tipo'));
+        $depois = FatoQueSegura::primeiro([$x['maeDestino']], $this->dia(10));
+        $this->assertSame(['nascimento', $this->dia(3)], [$depois['tipo'], $depois['data']]);
+    }
+
+    public function test_a_cria_chegada_antes_do_desde_nao_segura(): void
+    {
+        $x = $this->vacaECriaPorDuasTransferencias(55, 27, 13);
+
+        $this->assertNull(FatoQueSegura::primeiro([$x['maeDestino']], $this->dia(12), [], ['nascimento']));
+        $this->assertSame('cria_transferida', FatoQueSegura::primeiro([$x['maeDestino']], $this->dia(13), [], ['nascimento'])['tipo']);
+    }
+
+    public function test_a_saida_da_vaca_antes_da_chegada_da_cria_e_recusada_e_no_dia_dela_passa(): void
+    {
+        $x = $this->vacaECriaPorDuasTransferencias(58, 30, 12);
+        $mortes = app(MorteService::class);
+
+        try {
+            $mortes->registrar($this->usuarioId, $this->destino, [$x['maeDestino']], 'raio', $this->dia(17), 'morte-antes');
+            $this->fail('A saída antes da chegada da cria devia ser recusada.');
+        } catch (\DomainException $e) {
+            $this->assertSame(
+                "O bezerro nº {$x['criaDestino']}, cria da vaca nº {$x['maeDestino']}, chegou por outra transferência em {$this->br($this->dia(12))}. A data não pode ser antes disso.",
+                $e->getMessage()
+            );
+        }
+        $this->assertSame('ativo', DB::table('animais')->where('id', $x['maeDestino'])->value('status'));
+        $this->assertSame(0, DB::table('mortes')->count());
+
+        $mortes->registrar($this->usuarioId, $this->destino, [$x['maeDestino']], 'raio', $this->dia(12), 'morte-no-dia');
+        $this->assertSame('morto', DB::table('animais')->where('id', $x['maeDestino'])->value('status'));
     }
 }
