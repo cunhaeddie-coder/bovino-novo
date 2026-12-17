@@ -105,7 +105,8 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
     - **A diferença:** o comentário sai pela conta de quem roda o script, e não pelo robô do GitHub.
     - **As garantias:**
       - o script só roda se for igual ao da `main` da API, e só num PR aberto para a `main`, que não é rascunho;
-      - antes de receber o PR, o revisor passa por uma conferência: o script lê as ferramentas e os servidores MCP que ele recebeu. Com algo além de Read, Grep e Glob, ou com algum servidor MCP, ele não recebe o PR, e a revisão fica como FALHA. As instruções vão pelo stdin: no Windows, um argumento com quebra de linha fazia as travas se perderem (17/12/2026);
+      - antes de o revisor rodar, o PR recebe um aviso de que a revisão começou: a tentativa interrompida fica à vista e segura outra revisão do mesmo commit;
+      - antes de receber o PR, o revisor passa por uma conferência: o script lê as ferramentas, os servidores MCP, o modo de permissão e os plugins que ele recebeu. Com algo além de Read, Grep e Glob, com algum servidor MCP, fora do modo `default` ou com plugin que não seja de fábrica, ele não recebe o PR, e a revisão fica como FALHA. As instruções vão pelo stdin: no Windows, um argumento com quebra de linha fazia as travas se perderem (17/12/2026);
       - toda revisão vai ao PR, qualquer que seja o resultado, antes de o veredito aparecer na tela;
       - um commit tem uma revisão só, mesmo se ela for interrompida ou der FALHA: o script anota no `.git` da API cada revisão que começa. Para outra revisão, um commit novo (pode ser vazio);
       - o rodapé traz o commit revisado, o veredito, o modelo que respondeu, a versão do Claude Code e o hash do script e das instruções.

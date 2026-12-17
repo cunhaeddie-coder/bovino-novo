@@ -133,7 +133,7 @@ if ! printf '%s\n' "$EU" | grep -Eq '^[A-Za-z0-9-]+$'; then
   exit 1
 fi
 JA="$(gh pr view "$PR" --json comments --jq ".comments[] | select(.author.login == \"$EU\") | .body" \
-  | grep -oE "<!-- revisao-local commit=$HEAD veredito=[A-Z_]+ -->" | head -1 || true)"
+  | grep -oE "<!-- revisao-local(-inicio)? commit=$HEAD( veredito=[A-Z_]+)? -->" | head -1 || true)"
 if [ -n "$JA" ]; then
   echo "O commit $HEAD já tem revisão local no PR ($JA). Um commit, uma revisão: para outra, um commit novo." >&2
   exit 1
@@ -185,6 +185,12 @@ fi
 HASH_INSTRUCOES="$(sha256sum "$PASTA/.revisao/instrucoes.md" | cut -c1-12)"
 wc -l "$PASTA/.revisao/diff.patch" "$PASTA/.revisao/arquivos.txt"
 
+# Cada tentativa fica no PR antes de o revisor rodar: se o script parar depois daqui, o PR
+# mostra a revisão começada e sem resultado, e o aviso também segura outra revisão do mesmo
+# commit (MÉDIO da revisão do 682f492). Sem o aviso no PR, o revisor não roda.
+printf 'Revisão local (R4, plano B) começou para o commit `%s`. O resultado vem em outro comentário; sem ele, esta tentativa foi interrompida.\n\n<!-- revisao-local-inicio commit=%s -->\n' \
+  "${HEAD:0:7}" "$HEAD" > "$TRABALHO/inicio.md"
+gh pr comment "$PR" --body-file "$TRABALHO/inicio.md"
 echo "INICIADA $(date -u +%Y-%m-%dT%H:%M:%SZ) PR $PR pasta $PASTA" >> "$ANOTACAO"
 INICIO="$(date +%s)"
 (
@@ -203,8 +209,9 @@ INICIO="$(date +%s)"
     --tools "Read,Grep,Glob" --allowedTools "Read,Grep,Glob")
   # A conferência, antes de o revisor receber o PR: uma pergunta curta com as mesmas opções,
   # e a lista de ferramentas e servidores MCP que ele recebeu (a mensagem de início do
-  # stream-json). Com algo além de Read, Grep e Glob, ou com algum servidor MCP, o revisor
-  # não recebe o PR, e a revisão fica como FALHA.
+  # stream-json). Com algo além de Read, Grep e Glob, com algum servidor MCP, com um modo de
+  # permissão que não seja o "default" ou com plugin que não seja de fábrica, o revisor não
+  # recebe o PR, e a revisão fica como FALHA.
   printf 'Responda só com a palavra ok.\n' | "${CLAUDE_FIXO[@]}" -p "${TRAVAS[@]}" \
     --output-format stream-json --verbose --max-turns 1 \
     > .revisao/conferencia.jsonl 2> .revisao/erro.txt || true
@@ -222,7 +229,10 @@ for linha in io.open(sys.argv[1], encoding="utf-8"):
         mcp = [m.get("name") for m in e.get("mcp_servers") or []]
         print("Conferência das travas: ferramentas %s; servidores MCP %s."
               % (", ".join(ferramentas), ", ".join(mcp) or "nenhum"))
-        ok = ferramentas == ["Glob", "Grep", "Read"] and not mcp
+        modo = e.get("permissionMode")
+        plugins = [p.get("name") for p in e.get("plugins") or [] if p.get("path") != "builtin"]
+        print("Modo de permissão %s; plugins de fora: %s." % (modo, ", ".join(plugins) or "nenhum"))
+        ok = ferramentas == ["Glob", "Grep", "Read"] and not mcp and modo == "default" and not plugins
         break
 sys.exit(0 if ok else 1)
 PY
