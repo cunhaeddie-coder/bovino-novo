@@ -38,6 +38,11 @@ final class FraseDoFato
     public static function daSaida(array $fato): string
     {
         $dia = Carbon::createFromFormat('!Y-m-d', $fato['data'])->format('d/m/Y');
+        if ($fato['tipo'] === 'cria_transferida') {
+            $frase = self::criaTransferida($fato, "chegou por outra transferência em {$dia}");
+
+            return mb_strtoupper(mb_substr($frase, 0, 1)).mb_substr($frase, 1).'. A data não pode ser antes disso.';
+        }
         $animal = DB::table('animais')->where('id', $fato['animal_id'])->first(['id', 'sexo', 'categoria']);
         $r = RotuloDoAnimal::de($animal->sexo, $animal->categoria, (int) $animal->id, true);
         $o = str_starts_with($r, 'A ') ? 'a' : 'o';
@@ -71,6 +76,10 @@ final class FraseDoFato
     public static function daTransferencia(array $fato, string $fazenda): string
     {
         $dia = Carbon::createFromFormat('!Y-m-d', $fato['data'])->format('d/m/Y');
+        if ($fato['tipo'] === 'cria_transferida') {
+            return 'Não dá para desfazer: '.self::criaTransferida($fato, "chegou à {$fazenda} em {$dia} por outra transferência").'. Desfaça essa transferência antes.';
+        }
+
         $corpo = (string) preg_replace('/\. (Desfaça|Anule|Cancele|Registre) .*$/u', '', self::corpo($fato, 'transferência'));
         $corpo = (string) preg_replace('/ (em|desde) '.preg_quote($dia, '/').'/u', " na {$fazenda} $1 {$dia}", $corpo, 1);
 
@@ -89,6 +98,10 @@ final class FraseDoFato
         $animal = $fato['animal_id'] === null ? null : DB::table('animais')->where('id', $fato['animal_id'])->first(['id', 'sexo', 'categoria']);
         $r = $animal === null ? 'o animal' : RotuloDoAnimal::de($animal->sexo, $animal->categoria, (int) $animal->id);
         $o = str_starts_with($r, 'a ') ? 'a' : 'o';
+
+        if ($fato['tipo'] === 'cria_transferida') {
+            return self::criaTransferida($fato, "chegou por outra transferência em {$dia}").'. Desfaça essa transferência antes.';
+        }
 
         return match ($fato['tipo']) {
             'evento_saude' => "{$r} tomou ".DB::table('eventos_saude')->where('id', $fato['id'])->value('descricao')." em {$dia}. Desfaça a vacina antes.",
@@ -110,6 +123,15 @@ final class FraseDoFato
             'troca' => "{$r} foi trocad{$o} em {$dia}. Desfaça a troca antes.",
             'forma_pagamento' => "{$r} foi entregue em pagamento de '".DB::table('formas_pagamento')->where('id', $fato['id'])->value('nome')."' em {$dia}. Desfaça o pagamento antes.",
         };
+    }
+
+    /** PT1.03: "o bezerro nº 81, cria da vaca nº 80, chegou … " (o `animal_id` do fato é a cria; a mãe é o `mae_id` dela). */
+    private static function criaTransferida(array $fato, string $resto): string
+    {
+        $cria = DB::table('animais')->where('id', $fato['animal_id'])->first(['id', 'sexo', 'categoria', 'mae_id']);
+        $mae = DB::table('animais')->where('id', $cria->mae_id)->first(['id', 'sexo', 'categoria']);
+
+        return RotuloDoAnimal::de($cria->sexo, $cria->categoria, (int) $cria->id).', cria '.($mae === null ? 'da mãe' : 'd'.RotuloDoAnimal::de($mae->sexo, $mae->categoria, (int) $mae->id)).", {$resto}";
     }
 
     /** O animal do fato é o rufião do cio, e não a vaca (DE21, FR1): "foi o rufião de um cio em …". */

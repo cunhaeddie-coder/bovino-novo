@@ -30,7 +30,7 @@ final class FatoQueSegura
     /** A ordem fixa dos tipos, para o empate de data (LC6). @var list<string> */
     public const TIPOS = [
         'evento_saude', 'pesagem', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'etapa_protocolo', 'producao_leiteira',
-        'nascimento', 'desmama', 'movimento_pastagem', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'venda', 'separacao_venda', 'gta', 'morte', 'sumico',
+        'nascimento', 'cria_transferida', 'desmama', 'movimento_pastagem', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'venda', 'separacao_venda', 'gta', 'morte', 'sumico',
         'transferencia', 'troca', 'forma_pagamento', 'volta',
     ];
 
@@ -224,10 +224,30 @@ final class FatoQueSegura
     /** O parto como mãe: o filhote nascido na fazenda (não desfeito) que tem um dos animais por mãe, no dia da entrada dele. */
     private function nascimentoComMae(array $fazendas, array $ids, string $desde): ?array
     {
-        $linha = DB::table('animais')->whereIn('fazenda_id', $fazendas)->whereIn('mae_id', $ids)->where('tipo_origem', 'nascido_na_fazenda')
+        // PT1.02: o dia é o do nascimento na raiz da cadeia de transferências; o `data_entrada >= desde` é só a peneira (a raiz nunca é depois).
+        $filhotes = DB::table('animais')->whereIn('fazenda_id', $fazendas)->whereIn('mae_id', $ids)->where('tipo_origem', 'nascido_na_fazenda')
             ->where('status', '!=', 'desfeito')->where('data_entrada', '>=', $desde)
-            ->orderBy('data_entrada')->orderBy('id')->first(['id', 'mae_id', 'data_entrada']);
-        $candidatos = $linha === null ? [] : [$this->fato('nascimento', (int) $linha->id, (int) $linha->mae_id, $linha->data_entrada)];
+            ->get(['id', 'mae_id']);
+        $filhoteIds = $filhotes->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $dias = DiaDoNascimento::dasCrias($filhoteIds);
+        // PT1.03: a cria que chegou por outra transferência que a da mãe prende o vínculo no dia daquela transferência.
+        $trouxe = $this->transferenciaQueTrouxe(array_merge($filhoteIds, $filhotes->pluck('mae_id')->map(fn ($id) => (int) $id)->all()));
+        $candidatos = [];
+        foreach ($filhotes as $f) {
+            $daCria = $trouxe[(int) $f->id] ?? null;
+            $daMae = $trouxe[(int) $f->mae_id] ?? null;
+            if ($daCria !== null && $daMae !== null && $daCria['id'] !== $daMae['id']) {
+                if ($daCria['data'] >= $desde && ! $daCria['desfeita']) {
+                    $candidatos[] = $this->fato('cria_transferida', $daCria['id'], (int) $f->id, $daCria['data']);
+                }
+
+                continue;
+            }
+            $dia = $dias[(int) $f->id] ?? null;
+            if ($dia !== null && $dia >= $desde) {
+                $candidatos[] = $this->fato('nascimento', (int) $f->id, (int) $f->mae_id, $dia);
+            }
+        }
 
         // O parto do nascido morto (LC2.9) não tem animal: lê-se a mãe da linha do nascimento (o não desfeito).
         $morto = DB::table('nascimentos')->whereIn('fazenda_id', $fazendas)->whereIn('mae_id', $ids)->where('mortos', '>', 0)
@@ -240,6 +260,26 @@ final class FatoQueSegura
         usort($candidatos, fn ($a, $b) => [$a['data'], $a['id']] <=> [$b['data'], $b['id']]);
 
         return $candidatos[0] ?? null;
+    }
+
+    /**
+     * A transferência que trouxe cada animal (o último salto), numa consulta só.
+     *
+     * @param  list<int>  $animalIds
+     * @return array<int, array{id: int, data: string, desfeita: bool}> animal de destino => a transferência
+     */
+    private function transferenciaQueTrouxe(array $animalIds): array
+    {
+        $trouxe = [];
+        $linhas = DB::table('transferencia_animal as t')->join('transferencias_fazenda as f', 'f.id', '=', 't.transferencia_id')
+            ->whereIn('t.animal_destino_id', array_values(array_unique($animalIds)))->orderBy('t.id')
+            ->selectRaw("t.animal_destino_id as animal, f.id as id, f.data as data, exists (select 1 from desfazeres d where d.registro_id = f.id and d.tipo = 'transferencia') as desfeita")
+            ->get();
+        foreach ($linhas as $l) {
+            $trouxe[(int) $l->animal] = ['id' => (int) $l->id, 'data' => substr((string) $l->data, 0, 10), 'desfeita' => (bool) $l->desfeita];
+        }
+
+        return $trouxe;
     }
 
     /** O movimento de pastagem não desfeito. */
