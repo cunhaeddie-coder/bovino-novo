@@ -194,14 +194,44 @@ INICIO="$(date +%s)"
   # e Glob; o --allowedTools só dispensa a pergunta (achado GRAVE da revisão do 595675d).
   for VAR in $(env | grep -o '^CLAUDE[A-Z_]*' || true); do unset "$VAR"; done
   for VAR in $(env | grep -o '^ANTHROPIC[A-Z_]*' || true); do unset "$VAR"; done
-  "${CLAUDE_FIXO[@]}" -p "$(cat .revisao/instrucoes.md)" \
-    --restricted --safe-mode --strict-mcp-config \
-    --model "$MODELO" \
-    --output-format json \
-    --max-turns 40 \
-    --tools "Read,Grep,Glob" \
-    --allowedTools "Read,Grep,Glob" \
-    > .revisao/saida.json 2> .revisao/erro.txt || echo "O CLI saiu com erro (código $?)." >> .revisao/erro.txt
+  # As instruções vão pelo stdin, nunca como argumento. No Windows, o npx repassa o comando
+  # pelo cmd.exe, que corta a linha na primeira quebra: com as instruções no argumento, as
+  # opções que vêm depois (as travas e o --output-format) se perdiam, e o revisor rodava com
+  # a configuração da máquina (revisões do 595675d e do 4c1361b). Nenhum argumento abaixo
+  # pode ter quebra de linha.
+  TRAVAS=(--restricted --safe-mode --strict-mcp-config --model "$MODELO"
+    --tools "Read,Grep,Glob" --allowedTools "Read,Grep,Glob")
+  # A conferência, antes de o revisor receber o PR: uma pergunta curta com as mesmas opções,
+  # e a lista de ferramentas e servidores MCP que ele recebeu (a mensagem de início do
+  # stream-json). Com algo além de Read, Grep e Glob, ou com algum servidor MCP, o revisor
+  # não recebe o PR, e a revisão fica como FALHA.
+  printf 'Responda só com a palavra ok.\n' | "${CLAUDE_FIXO[@]}" -p "${TRAVAS[@]}" \
+    --output-format stream-json --verbose --max-turns 1 \
+    > .revisao/conferencia.jsonl 2> .revisao/erro.txt || true
+  if (cd "$TRABALHO" && python -I -B - "$PASTA/.revisao/conferencia.jsonl") >> .revisao/erro.txt 2>&1 <<'PY'
+import io, json, sys
+
+ok = False
+for linha in io.open(sys.argv[1], encoding="utf-8"):
+    try:
+        e = json.loads(linha)
+    except ValueError:
+        continue
+    if e.get("type") == "system" and e.get("subtype") == "init":
+        ferramentas = sorted(e.get("tools") or [])
+        mcp = [m.get("name") for m in e.get("mcp_servers") or []]
+        print("Conferência das travas: ferramentas %s; servidores MCP %s."
+              % (", ".join(ferramentas), ", ".join(mcp) or "nenhum"))
+        ok = ferramentas == ["Glob", "Grep", "Read"] and not mcp
+        break
+sys.exit(0 if ok else 1)
+PY
+  then
+    "${CLAUDE_FIXO[@]}" -p "${TRAVAS[@]}" --output-format json --max-turns 40 \
+      < .revisao/instrucoes.md > .revisao/saida.json 2>> .revisao/erro.txt || echo "O CLI saiu com erro (código $?)." >> .revisao/erro.txt
+  else
+    echo "As travas não valeram na conferência: o revisor não recebeu o PR." >> .revisao/erro.txt
+  fi
 )
 MINUTOS=$(( ($(date +%s) - INICIO + 59) / 60 ))
 
