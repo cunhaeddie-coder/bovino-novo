@@ -314,7 +314,11 @@ class ConversaoDoInsumoTest extends TestCase
         $r->assertJsonPath('reenvio_detectado', false);
         $r->assertJsonPath('conversao.id', $conversao);
         $r->assertJsonPath('insumo.unidade', 'frasco');
-        $this->assertEquals($antes, (array) $this->linha('Vacina contra aftosa'));
+        // Todas as colunas voltam ao que eram, menos o updated_at: a conversão e o desfazer gravam no insumo de verdade,
+        // e os dois podem cair em segundos diferentes (o teste falhava assim, de vez em quando).
+        $depois = (array) $this->linha('Vacina contra aftosa');
+        unset($antes['updated_at'], $depois['updated_at']);
+        $this->assertEquals($antes, $depois);
         $this->assertNull($this->estoque($vacina)['insumo']['conversao_id']);
         $desfeito = DB::table('desfazeres')->where('tipo', 'conversao_insumo')->sole();
         $this->assertSame($conversao, (int) $desfeito->registro_id);
