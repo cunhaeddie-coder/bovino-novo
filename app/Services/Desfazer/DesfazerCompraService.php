@@ -31,8 +31,11 @@ use Illuminate\Support\Facades\DB;
  * Recusa, sem efeito, quando um fato posterior segura (`FatoQueSegura`, DE5) ou quando uma parcela foi paga em
  * dia diferente da data da compra: a frase e o fato vão na `RecusaPorFato`.
  *
+ * A pesagem de chegada da compra (LP5, LP7) sai junto: a linha do desfazer da sessão (chave `{chave}:pesagem`) e o evento
+ * `pesagem_desfeita`, sem segurar a própria compra.
+ *
  * Ordem das travas (DE11): a compra (a primeira consulta), depois os animais dela em ordem de id (lidos fora da
- * transação, nota D3 do `DesfazerCompraInsumoService`), depois as parcelas em ordem de id. O "hoje" da fazenda
+ * transação, nota D3 do `DesfazerCompraInsumoService`), a sessão de chegada (LP37), depois as parcelas em ordem de id. O "hoje" da fazenda
  * nasce antes da transação (DAr13).
  */
 class DesfazerCompraService
@@ -61,14 +64,20 @@ class DesfazerCompraService
             ->whereIn('compra_id', Compra::where('fazenda_id', $fazendaId)->select('id'))
             ->orderBy('animal_id')->pluck('animal_id')->map(fn ($id) => (int) $id)->all();
 
+        // A sessão de chegada da compra (LP7), lida fora da transação: ela nasce com a compra e não muda.
+        $sessaoDaChegada = DB::table('sessoes_pesagem')->where('compra_id', $compraId)->where('fazenda_id', $fazendaId)->where('modo', 'chegada')->value('id');
+        $sessaoDaChegada = $sessaoDaChegada === null ? null : (int) $sessaoDaChegada;
+
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $compraId, $chave, $motivo, $hoje, $animalIds) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $compraId, $chave, $motivo, $hoje, $animalIds, $sessaoDaChegada) {
                 $compra = Compra::where('id', $compraId)->where('fazenda_id', $fazendaId)->lockForUpdate()->first();
                 if (! $compra) {
                     throw new DomainException('Compra não encontrada.');
                 }
 
                 app(Travas::class)->animais($animalIds);
+                // Depois dos animais, a linha da sessão de chegada (LP37: a ordem do desfazer da pesagem).
+                $chegada = $sessaoDaChegada === null ? null : app(Travas::class)->sessaoPesagem($sessaoDaChegada);
 
                 $obrigacao = ObrigacaoFinanceira::where('compra_id', $compra->id)->first();
                 $parcelas = DB::table('formas_pagamento')->where('obrigacao_financeira_id', $obrigacao->id)->orderBy('id')->lockForUpdate()->get();
@@ -82,7 +91,7 @@ class DesfazerCompraService
                 $this->recusarSeFeitaNoMarketplace($compra);
 
                 $diaDaCompra = $compra->data_compra->format('Y-m-d');
-                $this->conferirFatos($animalIds, $diaDaCompra, $obrigacao->id);
+                $this->conferirFatos($animalIds, $diaDaCompra, $obrigacao->id, $chegada === null ? null : ['tipo' => 'sessao_pesagem', 'id' => (int) $chegada->id]);
 
                 // Os animais, com a cria ao pé, saem do rebanho no dia do desfazer (DE4).
                 $diaDoDesfazer = $hoje->data();
@@ -121,6 +130,14 @@ class DesfazerCompraService
                     DB::table('formas_pagamento')->whereIn('id', $pendentes)->update(['cancelada_em' => now(), 'updated_at' => now()]);
                 }
 
+                // A pesagem de chegada sai junto (LP7), a menos que já tenha sido desfeita à mão (LP37): não grava outra linha.
+                // O registro dela leva só os animais pesados: a cria ao pé sai com a compra, mas não foi pesada (QP1 = A).
+                if ($chegada !== null && ! Desfazer::where('tipo', 'sessao_pesagem')->where('registro_id', $chegada->id)->exists()) {
+                    $pesados = DB::table('pesagens')->where('sessao_pesagem_id', $chegada->id)->orderBy('animal_id')->pluck('animal_id')
+                        ->map(fn ($i) => (int) $i)->all();
+                    app(DesfazerPesagemService::class)->gravar($chegada, $pesados, $usuarioId, $chave.':pesagem', $motivo);
+                }
+
                 $this->registrarEvento('compra_desfeita', $fazendaId, $chave, [
                     'tipo' => 'compra_desfeita', 'compra_id' => $compra->id, 'desfazer_id' => $desfazer->id, 'fazenda_id' => $fazendaId,
                     'animal_ids' => $animalIds, 'valor_de_volta' => $volta,
@@ -141,11 +158,12 @@ class DesfazerCompraService
      * diferente da data da compra. A frase e o fato vão na recusa.
      *
      * @param  array<int, int>  $animalIds
+     * @param  array{tipo: string, id: int}|null  $exceto  a sessão de chegada da compra, que sai junto e não segura (LP7)
      */
-    private function conferirFatos(array $animalIds, string $diaDaCompra, int $obrigacaoId): void
+    private function conferirFatos(array $animalIds, string $diaDaCompra, int $obrigacaoId, ?array $exceto = null): void
     {
         $parcela = FatoQueSegura::parcelaQueSegura([$obrigacaoId], $diaDaCompra);
-        $fato = FatoQueSegura::primeiro($animalIds, $diaDaCompra, $parcela === null ? [] : [$parcela]);
+        $fato = FatoQueSegura::primeiro($animalIds, $diaDaCompra, $parcela === null ? [] : [$parcela], null, [], $exceto);
         if ($fato !== null) {
             throw new RecusaPorFato(FraseDoFato::de($fato, 'compra'), $fato);
         }

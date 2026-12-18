@@ -10,6 +10,7 @@ use App\Services\Acesso;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Travas;
 use App\Support\HojeDaFazenda;
+use App\Support\Insumo\ConversoesDoInsumo;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -66,7 +67,9 @@ class DesfazerEventoSaudeService
                     throw new DomainException('Este registro de saúde já foi desfeito em '.Carbon::createFromFormat('!Y-m-d', $hoje->diaDe($jaDesfeito->created_at))->format('d/m/Y').'.');
                 }
 
-                $insumo->quantidade = (float) $insumo->quantidade + (float) $consumo->quantidade;
+                // LP27: a vacina de antes de uma conversão volta vezes o fator, na unidade de agora.
+                $volta = round((float) $consumo->quantidade * ConversoesDoInsumo::de($insumo->id)->fator('consumo', $consumo->id), 2);
+                $insumo->quantidade = round((float) $insumo->quantidade + $volta, 2);
                 $insumo->save();
 
                 $desfazer = Desfazer::create([
@@ -93,7 +96,7 @@ class DesfazerEventoSaudeService
 
                 $this->registrarEvento('evento_saude_desfeito', $fazendaId, $chave, [
                     'tipo' => 'evento_saude_desfeito', 'evento_saude_id' => $evento->id, 'desfazer_id' => $desfazer->id,
-                    'consumo_insumo_id' => $consumo->id, 'insumo_id' => $insumo->id, 'quantidade' => (float) $consumo->quantidade,
+                    'consumo_insumo_id' => $consumo->id, 'insumo_id' => $insumo->id, 'quantidade' => $volta,
                     'animal_ids' => array_values($animalIds), 'fazenda_id' => $fazendaId,
                 ], $usuarioId);
 

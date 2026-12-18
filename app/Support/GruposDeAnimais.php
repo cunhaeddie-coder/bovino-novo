@@ -7,7 +7,9 @@ use DomainException;
 /**
  * Valida e expande os grupos de animais da Compra e do rebanho existente.
  * Saída: lista por animal ['valor','sexo','categoria','raca','mae_indice'], na ordem dos
- * grupos, com a cria logo depois da mãe. 'valor' é string com 2 casas ("2350.00").
+ * grupos, com a cria logo depois da mãe. 'valor' é string com 2 casas ("2350.00"). Na compra, o animal de um grupo pesado traz também
+ * 'peso' (kg por animal, já dividido e conferido) e 'peso_media' (LP5): o grupo de mais de um animal é média (INV-021), pelo total ou por
+ * cabeça; só o grupo de um animal grava o peso dele, sem a marca. Com cria ao pé o peso é só das mães (QP1 = A).
  */
 class GruposDeAnimais
 {
@@ -57,6 +59,7 @@ class GruposDeAnimais
             $raca = self::raca($grupo['raca'] ?? null, "Grupo {$n}: raça");
 
             $valores = self::valoresDoGrupo($grupo, $compra, $quantidade, "Grupo {$n}");
+            $peso = $compra ? self::pesoDoGrupo($grupo, $quantidade, $n) : null;
 
             $cria = null;
             if (array_key_exists('cria', $grupo) && $grupo['cria'] !== null) {
@@ -93,6 +96,9 @@ class GruposDeAnimais
                     'raca' => $raca,
                     'mae_indice' => null,
                 ];
+                if ($peso !== null) {
+                    $animais[count($animais) - 1] += ['peso' => $peso, 'peso_media' => $quantidade > 1];
+                }
                 if ($cria !== null) {
                     $animais[] = [
                         'valor' => self::formatar($cria['valores'][$k]),
@@ -106,6 +112,32 @@ class GruposDeAnimais
         }
 
         return $animais;
+    }
+
+    /** O peso de chegada de cada animal do grupo (LP5, LP37), em kg com 2 casas, ou nulo se o grupo não foi pesado. */
+    private static function pesoDoGrupo(array $grupo, int $quantidade, int $n): ?float
+    {
+        if (($grupo['peso_chegada'] ?? null) === null) {
+            return null;
+        }
+        $por = $grupo['peso_chegada_por'] ?? null;
+        if (! in_array($por, ['total', 'cabeca'], true)) {
+            throw new DomainException("Grupo {$n}: peso_chegada_por deve ser total ou cabeca.");
+        }
+        $informado = $grupo['peso_chegada'];
+        if (! is_numeric($informado) || (float) $informado <= 0) {
+            throw new DomainException("Grupo {$n}: o peso na chegada tem de ser maior que zero.");
+        }
+
+        $porAnimal = round($por === 'total' ? (float) $informado / $quantidade : (float) $informado, 2);
+        if ($porAnimal <= 0) {
+            throw new DomainException("Grupo {$n}: o peso na chegada tem de ser maior que zero.");
+        }
+        if ($porAnimal > 2000) {
+            throw new DomainException("Grupo {$n}: o peso por cabeça tem de ser no máximo 2.000 kg.");
+        }
+
+        return $porAnimal;
     }
 
     private static function quantidade(mixed $v, int $n): int

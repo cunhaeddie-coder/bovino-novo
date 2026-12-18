@@ -12,11 +12,16 @@ class Insumo extends Model
     // DAc2/DAc3 (acertos da etapa 2): a lista é do sistema, para todas as fazendas.
     public const UNIDADES = ['dose', 'ml', 'litro', 'kg', 'saco', 'frasco', 'unidade', 'm'];
 
-    protected $fillable = ['fazenda_id', 'nome', 'quantidade', 'valor_referencia', 'unidade'];
+    protected $fillable = [
+        'fazenda_id', 'nome', 'quantidade', 'valor_referencia', 'unidade',
+        'embalagem', 'embalagem_plural', 'quantidade_por_embalagem', 'preco_embalagem_referencia',
+    ];
 
     protected $casts = [
         'quantidade' => 'decimal:2',
         'valor_referencia' => 'decimal:2',
+        'quantidade_por_embalagem' => 'decimal:2',
+        'preco_embalagem_referencia' => 'decimal:2',
     ];
 
     protected static function booted(): void

@@ -10,6 +10,7 @@ use App\Models\Lote;
 use App\Models\MovimentoPastagem;
 use App\Models\Negociacao;
 use App\Models\Piquete;
+use App\Models\SessaoPesagem;
 use App\Models\Usuario;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -70,6 +71,20 @@ class Travas
     public function lote(int $fazendaId, int $loteId): ?Lote
     {
         return Lote::where('fazenda_id', $fazendaId)->where('id', $loteId)->lockForUpdate()->first();
+    }
+
+    /**
+     * Os lotes, só pela chave, em ordem de id (E4-A4.05, LP14): o dividir, o juntar e o desfazer das duas operações.
+     * A fazenda e o `desfeito_em` se conferem em PHP, nas linhas travadas. Id que não existe não vem.
+     *
+     * @param  array<int, int>  $ids
+     * @return Collection<int, Lote>
+     */
+    public function lotes(array $ids): Collection
+    {
+        $ids = $this->ids($ids);
+
+        return $ids === [] ? collect() : Lote::whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
     }
 
     /**
@@ -174,6 +189,15 @@ class Travas
     public function convite(int $id): ?Convite
     {
         return Convite::where('id', $id)->lockForUpdate()->first();
+    }
+
+    /**
+     * A sessão de pesagem, só pela chave (exclusiva), depois dos animais dela (LP37): o desfazer da sessão e o desfazer da compra que a
+     * leva junto travam na mesma ordem, primeiro os animais e depois esta linha. A fazenda se confere em PHP.
+     */
+    public function sessaoPesagem(int $id): ?SessaoPesagem
+    {
+        return SessaoPesagem::where('id', $id)->lockForUpdate()->first();
     }
 
     /** O fornecedor, só pela chave (compartilhada, DA3). */

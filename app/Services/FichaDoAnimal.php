@@ -31,7 +31,7 @@ use Illuminate\Support\Facades\DB;
  */
 class FichaDoAnimal
 {
-    /** @return array{animal: array, historico: array} */
+    /** @return array{animal: array, historico: array, pesos: array} */
     public function de(int $usuarioId, int $fazendaId, int $animalId): array
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
@@ -50,6 +50,7 @@ class FichaDoAnimal
         // E4-A2.08 (LC2.24, RB5): o histórico de antes segue a cadeia de transferências (A, B, C), marcado com a fazenda de cada
         // trecho; as contas e as vendas de antes (`compra_desfeita`, `venda_anulada`) ficam de fora.
         $vieDa = null;
+        $origens = [];
         $atual = $animal;
         while ($elo = $this->transferenciaQueTrouxe($atual)) {
             $origem = Animal::find($elo->animal_origem_id);
@@ -57,6 +58,7 @@ class FichaDoAnimal
                 break;
             }
             $nomeDaFazenda = (string) DB::table('fazendas')->where('id', $origem->fazenda_id)->value('nome');
+            $origens[(int) $origem->id] = $nomeDaFazenda;
             $vieDa ??= [
                 'fazenda' => $nomeDaFazenda,
                 'data' => substr((string) $elo->data, 0, 10),
@@ -103,7 +105,43 @@ class FichaDoAnimal
                 'veio_da' => $vieDa,
             ],
             'historico' => array_values($historico),
+            'pesos' => $this->pesos($animal, $origens),
         ];
+    }
+
+    /**
+     * LP11: a aba "Pesos", do mais novo ao mais antigo: dia, peso, `media`, `na_chegada`, ganho por dia (LP9), a sessão e o desfeito. Segue
+     * a origem da transferência como os outros itens (`fazenda` com o nome da fazenda de antes). A pesagem desfeita fica, marcada, e não
+     * entra na conta do ganho das outras. A pesagem não entra no Histórico: ela tem a aba própria.
+     *
+     * @param  array<int, string>  $origens  o animal de antes => o nome da fazenda dele
+     */
+    private function pesos(Animal $animal, array $origens): array
+    {
+        $leituras = app(LeiturasDaPesagem::class);
+        $pesagens = $leituras->pesagensDosAnimais([$animal->id, ...array_keys($origens)]);
+        if ($pesagens->isEmpty()) {
+            return [];
+        }
+        $ganhos = LeiturasDaPesagem::ganhos($pesagens);
+        $modos = DB::table('sessoes_pesagem')->whereIn('id', $pesagens->pluck('sessao_pesagem_id')->filter()->unique()->all())->pluck('modo', 'id');
+
+        $desfeitas = [];
+        foreach ($pesagens->filter(fn ($p) => $p->sessao_pesagem_id !== null)->groupBy('fazenda_id') as $fazendaId => $doFazenda) {
+            $desfeitas += Desfeitos::de((int) $fazendaId, 'sessao_pesagem', $doFazenda->pluck('sessao_pesagem_id')->unique()->all());
+        }
+
+        return $pesagens->sortBy([['dia', 'desc'], ['id', 'desc']])->map(fn ($p) => [
+            'dia' => $p->dia,
+            'peso' => (float) $p->peso,
+            'media' => (bool) $p->media,
+            'na_chegada' => $p->sessao_pesagem_id !== null && ($modos[$p->sessao_pesagem_id] ?? null) === 'chegada',
+            'ganho' => $ganhos[(int) $p->id]['ganho'],
+            'ganho_media' => $ganhos[(int) $p->id]['ganho_media'],
+            'sessao_pesagem_id' => $p->sessao_pesagem_id === null ? null : (int) $p->sessao_pesagem_id,
+            'desfeita' => $p->sessao_pesagem_id === null ? null : ($desfeitas[(int) $p->sessao_pesagem_id] ?? null),
+            'fazenda' => (int) $p->animal_id === $animal->id ? null : ($origens[(int) $p->animal_id] ?? null),
+        ])->values()->all();
     }
 
     /** O que o animal tem de histórico próprio, sem as contas e as vendas (que só valem na fazenda dele). */

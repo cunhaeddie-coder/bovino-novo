@@ -9,9 +9,11 @@ use App\Services\ConfiguracaoFazendaService;
 use App\Services\ConfirmacaoPrenhezService;
 use App\Services\DesmamaService;
 use App\Services\EventoSaudeService;
+use App\Services\LoteService;
 use App\Services\MarcacaoCioService;
 use App\Services\MorteService;
 use App\Services\NascimentoService;
+use App\Services\PesagemService;
 use App\Services\ProducaoLeiteiraService;
 use App\Services\ProtocoloReprodutivoService;
 use App\Services\ReclassificacaoCategoriaService;
@@ -42,6 +44,13 @@ $destino = function (Cenario $c): int {
 
     return $fazenda->id;
 };
+
+// E4-A4.07: um lote da dona com os animais ativos dados (custos próprios, para nenhuma linha repetir valor).
+$loteComAnimais = fn (Cenario $c, string $nome, array $custos): int => tap(Lote::create(['fazenda_id' => $c->fazendaDaDona, 'nome' => $nome]), function (Lote $lote) use ($animal, $c, $custos): void {
+    foreach ($custos as $custo) {
+        $animal($c, ['custo_aquisicao' => $custo, 'lote_id' => $lote->id]);
+    }
+})->id;
 
 $vaca = fn (Cenario $c, array $extra = []): Animal => $animal($c, $extra + ['sexo' => 'femea']);
 
@@ -149,6 +158,23 @@ return [
         'rb_animal_corrigir' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 3270.00])->id,
         'rb_animal_troca' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 3380.00])->id,
         'rb_animal_troca_desfazer' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 3490.00])->id,
+        // E4-A4.07: a pesagem, dividir, juntar e os desfazeres.
+        'rb_animal_pesar' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 3510.00])->id,
+        'rb_lote_pesar_media' => fn (Cenario $c): int => $loteComAnimais($c, 'Lote da pesagem pela média', [3521.00, 3532.00]),
+        'rb_animal_pesagem_desfazer' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 3543.00])->id,
+        'rb_pesagem_desfazer' => fn (Cenario $c): int => app(PesagemService::class)->registrarSessao($c->donaId, $c->fazendaDaDona, [
+            'modo' => 'curral', 'lote_id' => null, 'data' => '2026-09-10', 'chave_idempotencia' => 'elenco-pesagem-base',
+            'pesagens' => [['animal_id' => $c->registro('rb_animal_pesagem_desfazer'), 'peso' => 412.5]],
+        ])['sessao']->id,
+        'rb_lote_dividir' => fn (Cenario $c): int => $loteComAnimais($c, 'Lote para dividir', [3554.00, 3565.00]),
+        'rb_animal_dividir' => fn (Cenario $c): int => (int) Animal::where('lote_id', $c->registro('rb_lote_dividir'))->orderBy('id')->value('id'),
+        'rb_lote_juntar' => fn (Cenario $c): int => $loteComAnimais($c, 'Lote que recebe', [3576.00]),
+        'rb_lote_juntar_outro' => fn (Cenario $c): int => $loteComAnimais($c, 'Lote que sai', [3587.00]),
+        'rb_lote_operacao_desfazer' => fn (Cenario $c): int => $loteComAnimais($c, 'Lote da operação a desfazer', [3598.00, 3609.00]),
+        'rb_operacao_lote_desfazer' => fn (Cenario $c): int => (int) app(LoteService::class)->dividir(
+            $c->donaId, $c->fazendaDaDona, $c->registro('rb_lote_operacao_desfazer'), 'Lote dividido do elenco',
+            [(int) Animal::where('lote_id', $c->registro('rb_lote_operacao_desfazer'))->orderBy('id')->value('id')], 'elenco-divisao-base',
+        )['operacao']['id'],
         'rb_troca_desfazer' => fn (Cenario $c): int => app(TrocaAnimaisService::class)->trocar(
             $c->donaId, $c->fazendaDaDona, 'Fazenda Boa Vista', null, [$c->registro('rb_animal_troca_desfazer')],
             [['quantidade' => 1, 'sexo' => 'macho', 'categoria' => 'adulto', 'raca' => 'Nelore']], 4100.00, '2026-09-14', 'elenco-troca-base',
@@ -201,6 +227,29 @@ return [
         $linha('api/lotes/{lote}/tirar', 'rb_lote_tirar', fn (Cenario $c): array => [
             'animal_ids' => [$c->registro('rb_animal_tirar')], 'chave_idempotencia' => $c->chave('tirar'),
         ], ids: ['animal_ids.0' => 'rb_animal_tirar']),
+        $linha('api/pesagens', null, fn (Cenario $c): array => [
+            'modo' => 'curral', 'lote_id' => null, 'data' => '2026-09-23', 'chave_idempotencia' => $c->chave('pesagem'),
+            'pesagens' => [['animal_id' => $c->registro('rb_animal_pesar'), 'peso' => 438.75]],
+        ], corpo: true, ids: [
+            'pesagens.0.animal_id' => 'rb_animal_pesar',
+            // O lote é opcional no curral: o pedido que o usa pesa o animal que já está nele.
+            'lote_id' => ['tipo' => 'rb_lote_pesar_media', 'pedido' => fn (Cenario $c): array => [
+                'modo' => 'media', 'lote_id' => $c->registro('rb_lote_pesar_media'), 'data' => '2026-09-23', 'peso_total' => 905.5, 'quantidade' => 2,
+                'chave_idempotencia' => $c->chave('pesagem-media'),
+            ]],
+        ]),
+        $linha('api/pesagens/{sessao}/desfazer', 'rb_pesagem_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-pesagem'),
+        ]),
+        $linha('api/lotes/{lote}/dividir', 'rb_lote_dividir', fn (Cenario $c): array => [
+            'nome' => 'Lote dividido', 'animal_ids' => [$c->registro('rb_animal_dividir')], 'chave_idempotencia' => $c->chave('dividir'),
+        ], ids: ['animal_ids.0' => 'rb_animal_dividir']),
+        $linha('api/lotes/{lote}/juntar', 'rb_lote_juntar', fn (Cenario $c): array => [
+            'outro_lote_id' => $c->registro('rb_lote_juntar_outro'), 'chave_idempotencia' => $c->chave('juntar'),
+        ], ids: ['outro_lote_id' => 'rb_lote_juntar_outro']),
+        $linha('api/lotes/operacoes/{operacao}/desfazer', 'rb_operacao_lote_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-operacao-lote'),
+        ]),
         $linha('api/marcacoes-cio', null, fn (Cenario $c): array => [
             'vaca_id' => $c->registro('rb_vaca_cio'), 'rufiao_id' => $c->registro('rb_rufiao_cio'),
             'data_marcacao' => '2026-09-13', 'chave_idempotencia' => $c->chave('cio'),

@@ -10,11 +10,12 @@ class Pesagem extends Model
 {
     protected $table = 'pesagens';
 
-    protected $fillable = ['fazenda_id', 'animal_id', 'peso', 'data_pesagem', 'chave_idempotencia'];
+    protected $fillable = ['fazenda_id', 'animal_id', 'peso', 'data_pesagem', 'chave_idempotencia', 'sessao_pesagem_id', 'media'];
 
     protected $casts = [
         'data_pesagem' => 'datetime',
         'peso' => 'decimal:2',
+        'media' => 'boolean',
     ];
 
     protected static function booted(): void
@@ -32,6 +33,11 @@ class Pesagem extends Model
     public function fazenda(): BelongsTo
     {
         return $this->belongsTo(Fazenda::class);
+    }
+
+    public function sessao(): BelongsTo
+    {
+        return $this->belongsTo(SessaoPesagem::class, 'sessao_pesagem_id');
     }
 
     public function animal(): BelongsTo

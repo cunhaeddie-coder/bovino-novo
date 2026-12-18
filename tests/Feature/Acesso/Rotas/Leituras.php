@@ -6,6 +6,7 @@ use App\Models\Insumo;
 use App\Models\Lote;
 use App\Services\CompraInsumoService;
 use App\Services\CompraService;
+use App\Services\PesagemService;
 use App\Services\PiqueteService;
 use App\Services\VendaService;
 use Tests\Feature\Acesso\Cenario;
@@ -68,6 +69,11 @@ return [
 
             return (int) Insumo::where('fazenda_id', $c->fazendaDaDona)->value('id');
         },
+        // E4-A4.07: uma sessão de pesagem de um animal da dona (peso de valor próprio).
+        'sessao_pesagem' => fn (Cenario $c): int => app(PesagemService::class)->registrarSessao($c->donaId, $c->fazendaDaDona, [
+            'modo' => 'curral', 'lote_id' => null, 'data' => '2026-09-16', 'chave_idempotencia' => 'elenco-leitura-pesagem',
+            'pesagens' => [['animal_id' => $c->registro('animal'), 'peso' => 391.25]],
+        ])['sessao']->id,
         'piquete' => fn (Cenario $c): int => (int) app(PiqueteService::class)->criar(
             $c->donaId, $c->fazendaDaDona, ['nome' => 'Piquete do elenco'], 'elenco-piquete',
         )['piquete']['id'],
@@ -109,6 +115,8 @@ return [
             'animal_id' => ['tipo' => 'animal', 'pedido' => fn (Cenario $c): array => ['animal_id' => $c->registro('animal')]],
         ]),
         $linha('api/patrimonio-inicial'),
+        $linha('api/pesagens'),
+        $linha('api/pesagens/animais'),
         $linha('api/piquetes'),
         $linha('api/producoes-leiteiras'),
         $linha('api/protocolos-reprodutivos'),
@@ -118,6 +126,7 @@ return [
         $linha('api/compras/{compra}', 'compra'),
         $linha('api/insumos/{insumo}', 'insumo'),
         $linha('api/lotes/{lote}', 'lote'),
+        $linha('api/pesagens/{sessao}', 'sessao_pesagem'),
         $linha('api/piquetes/{piquete}', 'piquete'),
         $linha('api/vendas/{venda}', 'venda'),
     ],

@@ -545,4 +545,110 @@ class DesfazerCompraTest extends TestCase
         app(DesfazerNascimentoService::class)->desfazer($this->usuarioId, $this->fazenda, $nascimento->id, 'desfaz-parto-morto');
         $this->desfazerCompra($c['compra'], 'desfaz-compra-depois-do-morto')->assertStatus(201);
     }
+
+    // ---- a pesagem de chegada da compra (LP7) --------------------------------------------------------
+
+    /** @return array{compra: int, animais: list<int>} a compra de 3 garrotes com o peso de chegada de 2 deles (1 por cabeça e 2 pelo total) */
+    private function comprarComPesoNaChegada(string $dia = '2026-12-03', string $chave = 'compra-com-chegada'): array
+    {
+        return $this->comprarGarrotes($dia, $chave, [
+            ['quantidade' => 1, 'sexo' => 'macho', 'categoria' => 'jovem', 'raca' => 'Nelore', 'preco_por_cabeca' => '2710.00', 'peso_chegada' => 412.5, 'peso_chegada_por' => 'cabeca'],
+            ['quantidade' => 2, 'sexo' => 'macho', 'categoria' => 'jovem', 'raca' => 'Gir', 'preco_por_cabeca' => '2830.00', 'peso_chegada' => 801.5, 'peso_chegada_por' => 'total'],
+        ]);
+    }
+
+    private function pesarNoCurral(array $pesos, string $dia, string $chave): void
+    {
+        $linhas = [];
+        foreach ($pesos as $animal => $peso) {
+            $linhas[] = ['animal_id' => $animal, 'peso' => $peso];
+        }
+        $this->auth()->postJson('/api/pesagens', [
+            'fazenda_id' => $this->fazenda, 'modo' => 'curral', 'lote_id' => null, 'data' => $dia, 'chave_idempotencia' => $chave, 'pesagens' => $linhas,
+        ])->assertStatus(201);
+    }
+
+    public function test_a_compra_com_peso_na_chegada_se_desfaz_e_leva_a_sessao_junto(): void
+    {
+        Carbon::setTestNow('2026-12-08 15:00:00');
+        $c = $this->comprarComPesoNaChegada();
+        $sessao = (int) DB::table('sessoes_pesagem')->where('modo', 'chegada')->value('id');
+        $this->assertSame(3, DB::table('pesagens')->count());
+        $pesagensAntes = DB::table('pesagens')->orderBy('id')->get()->all();
+        $antes = $this->retrato();
+
+        $resposta = $this->desfazerCompra($c['compra'], 'desfaz-compra-chegada');
+
+        $resposta->assertStatus(201);
+        $this->assertSame('desfeito', DB::table('animais')->whereIn('id', $c['animais'])->pluck('status')->unique()->sole());
+        $this->assertSame(2, DB::table('desfazeres')->count(), 'a compra e a sessão de chegada dela');
+        $daSessao = DB::table('desfazeres')->where('tipo', 'sessao_pesagem')->sole();
+        $this->assertSame($sessao, (int) $daSessao->registro_id);
+        $this->assertSame('desfaz-compra-chegada:pesagem', $daSessao->chave_idempotencia);
+        $this->assertSame($this->usuarioId, (int) $daSessao->usuario_id);
+        $this->assertSame(1, DB::table('desfazeres')->where('tipo', 'compra')->count());
+        $evento = DB::table('eventos_dominio')->where('tipo', 'pesagem_desfeita')->sole();
+        $this->assertSame('desfaz-compra-chegada:pesagem:evento', $evento->chave_idempotencia);
+        $this->assertEquals($pesagensAntes, DB::table('pesagens')->orderBy('id')->get()->all(), 'as pesagens ficam: só a sessão se marca desfeita');
+        $this->assertSame($antes['eventos_dominio'] + 3, $this->retrato()['eventos_dominio'], 'o evento do pagamento devolvido, o da compra desfeita e o da pesagem desfeita');
+    }
+
+    public function test_o_reenvio_do_desfazer_da_compra_com_chegada_nao_repete_a_sessao(): void
+    {
+        Carbon::setTestNow('2026-12-08 15:00:00');
+        $c = $this->comprarComPesoNaChegada();
+        $this->desfazerCompra($c['compra'], 'desfaz-chegada-reenvio')->assertStatus(201);
+        $retrato = $this->retrato();
+
+        $this->desfazerCompra($c['compra'], 'desfaz-chegada-reenvio')->assertStatus(200);
+
+        $this->assertSame($retrato, $this->retrato());
+        $this->assertSame(1, DB::table('desfazeres')->where('tipo', 'sessao_pesagem')->count());
+    }
+
+    public function test_outra_pesagem_no_dia_da_compra_segura_mesmo_com_a_chegada(): void
+    {
+        Carbon::setTestNow('2026-12-08 15:00:00');
+        $c = $this->comprarComPesoNaChegada('2026-12-03', 'compra-chegada-segura');
+        $animal = $c['animais'][2];
+        $this->pesarNoCurral([$animal => 455.25], '2026-12-03', 'curral-do-mesmo-dia');
+        $pesagem = (int) DB::table('pesagens')->where('chave_idempotencia', "curral-do-mesmo-dia:animal-{$animal}")->value('id');
+
+        $this->recusadoSemEfeito($c['compra'], "Não dá para desfazer: o garrote nº {$animal} foi pesado em 03/12/2026. Desfaça a pesagem antes.", [
+            'tipo' => 'pesagem', 'id' => $pesagem, 'animal_id' => $animal, 'data' => '2026-12-03',
+        ]);
+        $this->assertSame(0, DB::table('desfazeres')->where('tipo', 'sessao_pesagem')->count(), 'a sessão de chegada não se desfaz sozinha na recusa');
+    }
+
+    public function test_a_pesagem_de_outro_dia_depois_da_compra_segura_e_desfeita_deixa_passar(): void
+    {
+        Carbon::setTestNow('2026-12-08 15:00:00');
+        $c = $this->comprarComPesoNaChegada('2026-12-03', 'compra-chegada-depois');
+        $animal = $c['animais'][0];
+        $this->pesarNoCurral([$animal => 468.75], '2026-12-06', 'curral-depois');
+        $pesagem = (int) DB::table('pesagens')->where('chave_idempotencia', "curral-depois:animal-{$animal}")->value('id');
+
+        $this->recusadoSemEfeito($c['compra'], "Não dá para desfazer: o garrote nº {$animal} foi pesado em 06/12/2026. Desfaça a pesagem antes.", [
+            'tipo' => 'pesagem', 'id' => $pesagem, 'animal_id' => $animal, 'data' => '2026-12-06',
+        ]);
+
+        $sessaoDepois = (int) DB::table('sessoes_pesagem')->where('chave_idempotencia', 'curral-depois')->value('id');
+        $this->auth()->postJson("/api/pesagens/{$sessaoDepois}/desfazer", ['fazenda_id' => $this->fazenda, 'chave_idempotencia' => 'desfaz-curral-depois'])->assertStatus(201);
+        $this->desfazerCompra($c['compra'], 'desfaz-compra-depois-da-pesagem')->assertStatus(201);
+        $this->assertSame(3, DB::table('desfazeres')->count(), 'a pesagem de depois, a compra e a chegada');
+    }
+
+    public function test_a_chegada_ja_desfeita_a_mao_deixa_a_compra_passar_sem_outra_linha(): void
+    {
+        Carbon::setTestNow('2026-12-08 15:00:00');
+        $c = $this->comprarComPesoNaChegada('2026-12-03', 'compra-chegada-a-mao');
+        $sessao = (int) DB::table('sessoes_pesagem')->where('modo', 'chegada')->value('id');
+        $this->auth()->postJson("/api/pesagens/{$sessao}/desfazer", ['fazenda_id' => $this->fazenda, 'chave_idempotencia' => 'desfaz-chegada-a-mao'])->assertStatus(201);
+
+        $this->desfazerCompra($c['compra'], 'desfaz-compra-chegada-a-mao')->assertStatus(201);
+
+        $this->assertSame(1, DB::table('desfazeres')->where('tipo', 'sessao_pesagem')->count(), 'a sessão já estava desfeita: nenhuma outra linha');
+        $this->assertSame(0, DB::table('desfazeres')->where('chave_idempotencia', 'desfaz-compra-chegada-a-mao:pesagem')->count());
+        $this->assertSame(1, DB::table('desfazeres')->where('tipo', 'compra')->count());
+    }
 }

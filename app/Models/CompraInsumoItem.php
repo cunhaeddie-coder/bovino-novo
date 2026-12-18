@@ -9,11 +9,12 @@ class CompraInsumoItem extends Model
 {
     protected $table = 'compra_insumo_itens';
 
-    protected $fillable = ['compra_insumo_id', 'insumo_id', 'quantidade', 'valor_unitario'];
+    protected $fillable = ['compra_insumo_id', 'insumo_id', 'quantidade', 'valor_unitario', 'quantidade_embalagens', 'preco_embalagem'];
 
     protected $casts = [
         'quantidade' => 'decimal:2',
         'valor_unitario' => 'decimal:2',
+        'preco_embalagem' => 'decimal:2',
     ];
 
     public function compraInsumo(): BelongsTo

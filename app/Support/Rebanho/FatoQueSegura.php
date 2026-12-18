@@ -155,7 +155,7 @@ final class FatoQueSegura
             $fazendas = DB::table('animais')->whereIn('id', $ids)->distinct()->pluck('fazenda_id')->map(fn ($f) => (int) $f)->all();
             $produtores = [
                 'evento_saude' => fn () => $this->saude($fazendas, $ids, $desde),
-                'pesagem' => fn () => $this->deUmAnimal('pesagem', 'pesagens', 'animal_id', 'data_pesagem', $fazendas, $ids, $desde),
+                'pesagem' => fn () => $this->deUmAnimal('pesagem', 'pesagens', 'animal_id', 'data_pesagem', $fazendas, $ids, $desde, $this->pesagemNaoDesfeita()),
                 'marcacao_cio' => fn () => $this->cio($fazendas, $ids, $desde),
                 'confirmacao_prenhez' => fn () => $this->deUmAnimal('confirmacao_prenhez', 'confirmacoes_prenhez', 'vaca_id', 'data_confirmacao', $fazendas, $ids, $desde, $this->semDesfeito('confirmacoes_prenhez', 'confirmacao_prenhez')),
                 'protocolo_reprodutivo' => fn () => $this->deVarios('protocolo_reprodutivo', 'protocolos_reprodutivos', 'data_inicio', $fazendas, $ids, $desde, $this->semDesfeito('protocolos_reprodutivos', 'protocolo_reprodutivo')),
@@ -437,6 +437,20 @@ final class FatoQueSegura
     }
 
     // ---- apoio -----------------------------------------------------------------------------------
+
+    /**
+     * A pesagem cuja sessão não foi desfeita (LP6) e que não é de uma sessão do `exceto` (LP7: a chegada que o desfazer da compra leva
+     * junto). A pesagem sem sessão (de antes da migração) conta sempre.
+     */
+    private function pesagemNaoDesfeita(): \Closure
+    {
+        return function ($q) {
+            $q->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'pesagens.sessao_pesagem_id')->where('desfazeres.tipo', 'sessao_pesagem'));
+            if ($this->exceto !== null && $this->exceto['tipo'] === 'sessao_pesagem') {
+                $q->where(fn ($w) => $w->whereNull('pesagens.sessao_pesagem_id')->orWhere('pesagens.sessao_pesagem_id', '!=', $this->exceto['id']));
+            }
+        };
+    }
 
     /** O filtro do registro que não foi desfeito (DE21): a linha em `desfazeres` do tipo dele tira o registro de quem lê. */
     private function semDesfeito(string $tabela, string $tipo): \Closure

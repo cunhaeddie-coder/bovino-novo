@@ -54,4 +54,24 @@ class InsumoController extends Controller
 
         return response()->json(['insumo' => $resultado['insumo']]);
     }
+
+    // LP21: o Editar do insumo (a unidade, o nome, o plural e quanto vem em cada embalagem). Só os campos enviados mudam.
+    public function editar(Request $request, int $insumo)
+    {
+        $dados = $request->validate([
+            'fazenda_id' => ['required', 'integer'],
+            'chave_idempotencia' => ['required', 'string'],
+            'unidade' => ['nullable', 'string'],
+            'embalagem' => ['nullable', 'string'],
+            'embalagem_plural' => ['nullable', 'string'],
+            'quantidade_por_embalagem' => ['nullable', 'numeric'],
+        ]);
+
+        $resultado = $this->cadastro->editar(
+            $request->user()->id, (int) $dados['fazenda_id'], $insumo,
+            $request->only(InsumoCadastroService::CAMPOS), $dados['chave_idempotencia']
+        );
+
+        return response()->json(['insumo' => $resultado['insumo'], 'reenvio_detectado' => $resultado['reenvio_detectado'], 'alterado' => $resultado['alterado']]);
+    }
 }

@@ -11,7 +11,7 @@ class LoteHistorico extends Model
 
     public const UPDATED_AT = null;
 
-    protected $fillable = ['fazenda_id', 'lote_id', 'usuario_id', 'tipo', 'animal_ids', 'chave_idempotencia'];
+    protected $fillable = ['fazenda_id', 'lote_id', 'usuario_id', 'tipo', 'animal_ids', 'chave_idempotencia', 'lote_operacao_id'];
 
     protected $casts = [
         'animal_ids' => 'array',
@@ -20,6 +20,11 @@ class LoteHistorico extends Model
     public function lote(): BelongsTo
     {
         return $this->belongsTo(Lote::class);
+    }
+
+    public function operacao(): BelongsTo
+    {
+        return $this->belongsTo(LoteOperacao::class, 'lote_operacao_id');
     }
 
     public function usuario(): BelongsTo

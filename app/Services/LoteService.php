@@ -3,11 +3,14 @@
 namespace App\Services;
 
 use App\Models\Animal;
+use App\Models\Desfazer;
 use App\Models\Lote;
 use App\Models\LoteHistorico;
+use App\Models\LoteOperacao;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Pastagem\MovimentoPastagemService;
 use App\Support\HojeDaFazenda;
+use App\Support\Rebanho\UltimoPeso;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -132,6 +135,157 @@ class LoteService
         }
     }
 
+    /**
+     * E4-A4.05 (LP13, LP14): leva os animais escolhidos do lote para um lote novo. Quem manda é o lote da rota (a origem).
+     * Travas: o lote, depois os animais escolhidos, em ordem de id; as conferências em PHP, nas linhas travadas.
+     *
+     * @param  int[]  $animalIds
+     * @return array{reenvio_detectado: bool, operacao: LoteOperacao}
+     */
+    public function dividir(int $usuarioId, int $fazendaId, int $loteId, string $nome, array $animalIds, string $chaveIdempotencia): array
+    {
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
+        $this->garantirChave($chaveIdempotencia);
+        $this->buscarDaFazenda($fazendaId, $loteId);
+
+        if ($existente = $this->operacaoPelaChave($fazendaId, $chaveIdempotencia, 'dividir', $loteId)) {
+            return $existente;
+        }
+
+        $nome = trim($nome);
+        if ($nome === '' || mb_strlen($nome) > 80) {
+            throw new DomainException('O lote precisa de um nome de 1 a 80 caracteres.');
+        }
+        $animalIds = $this->idsDosAnimais($animalIds);
+
+        try {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $loteId, $nome, $animalIds, $chaveIdempotencia) {
+                $travas = app(Travas::class);
+                $lote = $travas->lotes([$loteId])->get($loteId);
+                if (! $lote || (int) $lote->fazenda_id !== $fazendaId) {
+                    throw new DomainException('Lote não encontrado nesta fazenda.');
+                }
+                $linhas = $travas->animais($animalIds);
+                $confere = $linhas->filter(fn ($a) => (int) $a->fazenda_id === $fazendaId && $a->status === 'ativo' && $a->lote_id !== null && (int) $a->lote_id === (int) $lote->id)->count() === count($animalIds);
+                if ($lote->desfeito_em !== null || ! $confere) {
+                    // Releitura comum depois das travas, nunca lockForUpdate (DA10).
+                    if ($existente = $this->operacaoPelaChave($fazendaId, $chaveIdempotencia, 'dividir', $loteId)) {
+                        return $existente;
+                    }
+                    $this->garantirVivo($lote);
+                    throw new DomainException('Um ou mais animais não são ativos deste lote — nenhum efeito parcial aplicado.');
+                }
+
+                $novo = Lote::create(['fazenda_id' => $fazendaId, 'nome' => $nome]);
+                Animal::whereIn('id', $animalIds)->update(['lote_id' => $novo->id]);
+                $operacao = LoteOperacao::create([
+                    'fazenda_id' => $fazendaId, 'tipo' => 'dividir', 'lote_origem_id' => $lote->id, 'lote_destino_id' => $novo->id,
+                    'animal_ids' => $animalIds, 'usuario_id' => $usuarioId, 'chave_idempotencia' => $chaveIdempotencia,
+                ]);
+                $this->gravarDaOperacao($usuarioId, $fazendaId, $operacao, ['dividido', 'veio_da_divisao'], 'lote_dividido', "lote-operacao-{$operacao->id}", $animalIds, ['nome' => $nome]);
+
+                return ['reenvio_detectado' => false, 'operacao' => $operacao];
+            });
+        } catch (QueryException $e) {
+            return $this->operacaoOuErro($e, $fazendaId, $chaveIdempotencia, 'dividir', $loteId);
+        }
+    }
+
+    /**
+     * E4-A4.05 (LP13, LP14): o lote da rota recebe todos os animais do outro lote, em qualquer situação, e o outro fica desfeito.
+     * Travas: os dois lotes em ordem de id, depois os animais do outro lote, em ordem de id.
+     *
+     * @return array{reenvio_detectado: bool, operacao: LoteOperacao}
+     */
+    public function juntar(int $usuarioId, int $fazendaId, int $loteId, int $outroLoteId, string $chaveIdempotencia): array
+    {
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
+        $this->garantirChave($chaveIdempotencia);
+        $this->buscarDaFazenda($fazendaId, $loteId);
+
+        if ($existente = $this->operacaoPelaChave($fazendaId, $chaveIdempotencia, 'juntar', $loteId)) {
+            return $existente;
+        }
+
+        try {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $loteId, $outroLoteId, $chaveIdempotencia) {
+                $travas = app(Travas::class);
+                $lotes = $travas->lotes([$loteId, $outroLoteId]);
+                $lote = $lotes->get($loteId);
+                $outro = $lotes->get($outroLoteId);
+                if (! $lote || (int) $lote->fazenda_id !== $fazendaId) {
+                    throw new DomainException('Lote não encontrado nesta fazenda.');
+                }
+                $confere = $outro && (int) $outro->fazenda_id === $fazendaId && $outro->id !== $lote->id && $outro->desfeito_em === null;
+                if ($lote->desfeito_em !== null || ! $confere) {
+                    if ($existente = $this->operacaoPelaChave($fazendaId, $chaveIdempotencia, 'juntar', $loteId)) {
+                        return $existente;
+                    }
+                    $this->garantirVivo($lote);
+                    throw new DomainException('Escolha outro lote para juntar.');
+                }
+
+                $animalIds = $travas->idsDoLote($outro->id);
+                Animal::whereIn('id', $animalIds)->update(['lote_id' => $lote->id]);
+                $outro->update(['desfeito_em' => now()]);
+                $operacao = LoteOperacao::create([
+                    'fazenda_id' => $fazendaId, 'tipo' => 'juntar', 'lote_origem_id' => $lote->id, 'lote_destino_id' => $outro->id,
+                    'animal_ids' => $animalIds, 'usuario_id' => $usuarioId, 'chave_idempotencia' => $chaveIdempotencia,
+                ]);
+                $this->gravarDaOperacao($usuarioId, $fazendaId, $operacao, ['juntou', 'foi_juntado'], 'lotes_juntados', "lote-operacao-{$operacao->id}", $animalIds);
+
+                return ['reenvio_detectado' => false, 'operacao' => $operacao];
+            });
+        } catch (QueryException $e) {
+            return $this->operacaoOuErro($e, $fazendaId, $chaveIdempotencia, 'juntar', $loteId);
+        }
+    }
+
+    /**
+     * A linha do histórico de cada lado da operação (a do lado da origem leva `:origem`, a do outro `:destino`) e o evento.
+     * Serve ao dividir, ao juntar e aos dois desfazeres (`$base` muda). A transação e as travas são de quem chama.
+     *
+     * @param  array{0: string, 1: string}  $tipos  o tipo da linha da origem e o da linha do outro lote
+     * @param  int[]  $animalIds
+     */
+    public function gravarDaOperacao(int $usuarioId, int $fazendaId, LoteOperacao $operacao, array $tipos, string $evento, string $base, array $animalIds, array $extra = []): void
+    {
+        foreach ([['origem', $operacao->lote_origem_id, $tipos[0]], ['destino', $operacao->lote_destino_id, $tipos[1]]] as [$lado, $loteId, $tipo]) {
+            LoteHistorico::create([
+                'fazenda_id' => $fazendaId,
+                'lote_id' => $loteId,
+                'usuario_id' => $usuarioId,
+                'tipo' => $tipo,
+                'animal_ids' => array_values($animalIds),
+                'chave_idempotencia' => "{$base}:{$lado}",
+                'lote_operacao_id' => $operacao->id,
+            ]);
+        }
+
+        $this->registrarEvento($evento, $fazendaId, $base, array_merge([
+            'tipo' => $evento, 'operacao_id' => $operacao->id, 'lote_id' => $operacao->lote_origem_id, 'outro_lote_id' => $operacao->lote_destino_id,
+            'animal_ids' => array_values($animalIds), 'fazenda_id' => $fazendaId,
+        ], $extra), $usuarioId);
+    }
+
+    /**
+     * A resposta das três rotas da operação (LP13): a operação, o lote da rota e o outro, os dois como o resumo do lote, no estado de agora.
+     *
+     * @return array<string, mixed>
+     */
+    public function respostaDaOperacao(LoteOperacao $operacao, bool $reenvio): array
+    {
+        $hoje = HojeDaFazenda::de((int) $operacao->fazenda_id);
+        $lotes = Lote::whereIn('id', [$operacao->lote_origem_id, $operacao->lote_destino_id])->get()->keyBy('id');
+
+        return [
+            'reenvio_detectado' => $reenvio,
+            'operacao' => $this->operacaoParaLeitura($operacao, $this->desfeitaDe($operacao->id, $hoje)),
+            'lote' => $this->resumoDe($lotes[$operacao->lote_origem_id]),
+            'outro_lote' => $this->resumoDe($lotes[$operacao->lote_destino_id]),
+        ];
+    }
+
     // ---- leitura -----------------------------------------------------------
 
     /** @return array<int, array<string, mixed>> */
@@ -160,7 +314,9 @@ class LoteService
 
         $animais = DB::table('animais')->where('lote_id', $lote->id)->orderBy('id')->get();
         $nomesDosPiquetes = DB::table('piquetes')->whereIn('id', $animais->pluck('piquete_id')->filter()->unique()->all())->pluck('nome', 'id');
-        $resposta['animais'] = $animais->where('status', 'ativo')->map(fn ($a) => [
+        $ativos = $animais->where('status', 'ativo');
+        $ultimosPesos = UltimoPeso::de($ativos->pluck('id')->map(fn ($id) => (int) $id)->all());
+        $resposta['animais'] = $ativos->map(fn ($a) => [
             'piquete' => $a->piquete_id === null ? null : ['id' => (int) $a->piquete_id, 'nome' => $nomesDosPiquetes[$a->piquete_id] ?? null],
             'id' => (int) $a->id,
             'sexo' => $a->sexo,
@@ -168,19 +324,28 @@ class LoteService
             'raca' => $a->raca,
             'custo_aquisicao' => $this->dinheiro((float) $a->custo_aquisicao),
             'tipo_origem' => $a->tipo_origem,
+            'ultimo_peso' => $ultimosPesos[(int) $a->id] ?? null,
         ])->values()->all();
         $resposta['sairam_do_rebanho'] = $animais->where('status', '!=', 'ativo')->map(fn ($a) => [
             'id' => (int) $a->id,
             'status' => $a->status,
             'data_saida' => $a->data_saida === null ? null : Carbon::parse($a->data_saida)->toDateString(),
         ])->values()->all();
-        $resposta['historico'] = LoteHistorico::with('usuario:id,nome')->where('lote_id', $lote->id)->orderByDesc('id')->get()
-            ->map(fn (LoteHistorico $h) => [
+        $linhas = LoteHistorico::with('usuario:id,nome')->where('lote_id', $lote->id)->orderByDesc('id')->get();
+        $operacoes = $this->operacoesDoHistorico($linhas, HojeDaFazenda::de($fazendaId));
+        $resposta['historico'] = $linhas->map(function (LoteHistorico $h) use ($lote, $operacoes) {
+            $linha = [
                 'tipo' => $h->tipo,
                 'animal_ids' => $h->animal_ids,
                 'usuario' => $h->usuario?->nome,
                 'em' => $this->iso($h->created_at),
-            ])->all();
+            ];
+            if ($h->lote_operacao_id !== null) {
+                $linha['operacao'] = $operacoes[$h->lote_operacao_id]($lote->id);
+            }
+
+            return $linha;
+        })->all();
 
         return $resposta;
     }
@@ -261,6 +426,76 @@ class LoteService
         } catch (QueryException $e) {
             return $this->reenvioOuErro($e, $fazendaId, $chaveIdempotencia);
         }
+    }
+
+    /** A operação da chave; a chave de outra operação (tipo ou lote diferente) é recusada. */
+    /** @return array{reenvio_detectado: true, operacao: LoteOperacao}|null */
+    private function operacaoPelaChave(int $fazendaId, string $chave, string $tipo, int $loteId): ?array
+    {
+        $operacao = LoteOperacao::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chave)->first();
+        if ($operacao && ($operacao->tipo !== $tipo || (int) $operacao->lote_origem_id !== $loteId)) {
+            throw new DomainException('A chave de reenvio já pertence a outra operação: nenhum efeito aplicado.');
+        }
+
+        return $operacao ? ['reenvio_detectado' => true, 'operacao' => $operacao] : null;
+    }
+
+    private function operacaoOuErro(QueryException $e, int $fazendaId, string $chave, string $tipo, int $loteId): array
+    {
+        if ($e->getCode() === '23000' && ($existente = $this->operacaoPelaChave($fazendaId, $chave, $tipo, $loteId))) {
+            return $existente;
+        }
+
+        throw $e;
+    }
+
+    /** @return array{em: string, por: ?string}|null */
+    private function desfeitaDe(int $operacaoId, HojeDaFazenda $hoje): ?array
+    {
+        $desfazer = Desfazer::with('usuario:id,nome')->where('tipo', 'lote_operacao')->where('registro_id', $operacaoId)->first();
+
+        return $desfazer ? ['em' => $hoje->diaDe($desfazer->created_at), 'por' => $desfazer->usuario?->nome] : null;
+    }
+
+    /** @return array{id: int, tipo: string, desfeita: array{em: string, por: ?string}|null} */
+    private function operacaoParaLeitura(LoteOperacao $operacao, ?array $desfeita): array
+    {
+        return ['id' => (int) $operacao->id, 'tipo' => $operacao->tipo, 'desfeita' => $desfeita];
+    }
+
+    /**
+     * Para cada operação que aparece no histórico, uma função que dá o objeto `operacao` da LP15 visto de um lote.
+     *
+     * @param  Collection<int, LoteHistorico>  $linhas
+     * @return array<int, \Closure(int): array<string, mixed>>
+     */
+    private function operacoesDoHistorico(Collection $linhas, HojeDaFazenda $hoje): array
+    {
+        $ids = $linhas->pluck('lote_operacao_id')->filter()->unique()->values()->all();
+        if ($ids === []) {
+            return [];
+        }
+        $operacoes = LoteOperacao::whereIn('id', $ids)->get()->keyBy('id');
+        $nomes = Lote::whereIn('id', $operacoes->pluck('lote_origem_id')->merge($operacoes->pluck('lote_destino_id'))->unique()->all())->pluck('nome', 'id');
+        $desfeitas = Desfazer::with('usuario:id,nome')->where('tipo', 'lote_operacao')->whereIn('registro_id', $ids)->get()->keyBy('registro_id');
+
+        $saida = [];
+        foreach ($operacoes as $id => $operacao) {
+            $desfazer = $desfeitas->get($id);
+            $desfeita = $desfazer ? ['em' => $hoje->diaDe($desfazer->created_at), 'por' => $desfazer->usuario?->nome] : null;
+            $saida[$id] = function (int $loteId) use ($operacao, $nomes, $desfeita): array {
+                $outro = (int) $operacao->lote_origem_id === $loteId ? (int) $operacao->lote_destino_id : (int) $operacao->lote_origem_id;
+
+                return [
+                    'id' => (int) $operacao->id,
+                    'tipo' => $operacao->tipo,
+                    'outro_lote' => ['id' => $outro, 'nome' => $nomes[$outro] ?? null],
+                    'desfeita' => $desfeita,
+                ];
+            };
+        }
+
+        return $saida;
     }
 
     /** Trava pela chave (ordem de id) e devolve, das linhas travadas, os animais ativos da fazenda e sem lote, entre os pedidos. */

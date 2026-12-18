@@ -136,6 +136,7 @@ class CompraService
                 ]);
 
                 $animaisCriados = [];
+                $pesosDaChegada = [];
                 foreach ($valoresPorAnimal as $item) {
                     // Lote nunca é automático (VERTICAL-COMPRA.md §8.1/§6) —
                     // todo animal sai da Compra sem lote_id, com seu próprio
@@ -164,6 +165,14 @@ class CompraService
                     ]);
 
                     $animaisCriados[] = $animal;
+                    if ($item['peso'] ?? null) {
+                        $pesosDaChegada[] = ['animal_id' => $animal->id, 'peso' => $item['peso'], 'media' => $item['peso_media']];
+                    }
+                }
+
+                // LP5: o peso na chegada vira a sessão `chegada`, na mesma transação e depois dos animais.
+                if ($pesosDaChegada !== []) {
+                    app(PesagemService::class)->registrarChegada($usuarioId, $fazendaId, $compra->id, $dataCompra, $chaveIdempotencia, $pesosDaChegada);
                 }
 
                 // SCHEMA-CONTRATO-FORMA-PAGAMENTO.md §3, Opção A — status não
@@ -215,7 +224,7 @@ class CompraService
      * o número vira animal "a sexar", sem categoria (sexo nulo = o padrão do
      * banco). A mãe é conferida aqui, antes de gravar qualquer coisa.
      *
-     * @return list<array{valor: float, sexo: ?string, categoria: ?string, raca: ?string, mae_indice: ?int}>
+     * @return list<array{valor: float, sexo: ?string, categoria: ?string, raca: ?string, mae_indice: ?int, peso: ?float, peso_media: bool}>
      */
     private function normalizarItens(array $itens): array
     {
@@ -223,7 +232,7 @@ class CompraService
         $normalizados = [];
         foreach ($itens as $i => $item) {
             if (! is_array($item)) {
-                $normalizados[] = ['valor' => (float) $item, 'sexo' => null, 'categoria' => null, 'raca' => null, 'mae_indice' => null];
+                $normalizados[] = ['valor' => (float) $item, 'sexo' => null, 'categoria' => null, 'raca' => null, 'mae_indice' => null, 'peso' => null, 'peso_media' => false];
 
                 continue;
             }
@@ -236,6 +245,9 @@ class CompraService
                 'categoria' => $item['categoria'] ?? null,
                 'raca' => $item['raca'] ?? null,
                 'mae_indice' => isset($item['mae_indice']) ? (int) $item['mae_indice'] : null,
+                // O peso de chegada (LP5): já dividido e conferido pelo `GruposDeAnimais`.
+                'peso' => isset($item['peso']) ? (float) $item['peso'] : null,
+                'peso_media' => (bool) ($item['peso_media'] ?? false),
             ];
         }
 
