@@ -64,9 +64,10 @@ class DesfazerConversaoInsumoService
 
                 $this->conferirQueOEstoqueNaoMudou($conversao);
 
-                $fator = (float) $conversao->quantidade_por_embalagem;
+                // Nada mexeu no estoque depois da mudança (conferido acima): ele volta ao que era, sem dividir pelo fator. A divisão não
+                // fecha com fator quebrado (1,25 saco x 0,5 = 0,63 kg, que voltaria como 1,26).
                 $insumo->update([
-                    'quantidade' => round((float) $insumo->quantidade / $fator, 2),
+                    'quantidade' => (float) $conversao->quantidade_antes,
                     'unidade' => $conversao->unidade_antes,
                     'valor_referencia' => $conversao->valor_referencia_antes,
                     'embalagem' => null,

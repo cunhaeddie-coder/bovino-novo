@@ -159,6 +159,28 @@ class PesoNaChegadaTest extends TestCase
         }
     }
 
+    public function test_o_desfazer_da_compra_com_cria_ao_pe_registra_so_as_maes_na_pesagem_desfeita(): void
+    {
+        $compra = (int) $this->comprar([[
+            'quantidade' => 2, 'sexo' => 'femea', 'categoria' => 'adulto', 'raca' => 'Nelore', 'preco_por_cabeca' => '4135.00',
+            'cria' => ['sexo' => 'a_sexar', 'raca' => 'Nelore', 'preco_por_cabeca' => '1725.00'], 'peso_chegada' => 905, 'peso_chegada_por' => 'total',
+        ]], 'compra-cria-desfaz')->assertStatus(201)->json('compra.id');
+        $maes = DB::table('animais')->where('categoria', 'adulto')->orderBy('id')->pluck('id')->map(fn ($i) => (int) $i)->all();
+        $this->assertCount(2, $maes);
+        $this->assertSame(4, DB::table('animais')->count(), 'duas mães e duas crias');
+
+        $this->auth()->postJson("/api/compras/{$compra}/desfazer", ['fazenda_id' => $this->fazenda, 'chave_idempotencia' => 'desfaz-cria'])
+            ->assertStatus(201);
+
+        $this->assertSame(4, DB::table('animais')->where('status', 'desfeito')->count(), 'as crias saem com a compra');
+        $detalhe = json_decode(DB::table('desfazeres')->where('tipo', 'sessao_pesagem')->sole()->detalhe, true);
+        $this->assertSame($maes, $detalhe['animal_ids'], 'a pesagem desfeita lista só quem foi pesado');
+        $evento = json_decode(DB::table('eventos_dominio')->where('tipo', 'pesagem_desfeita')->sole()->payload, true);
+        $this->assertSame($maes, $evento['animal_ids']);
+        $daCompra = json_decode(DB::table('eventos_dominio')->where('tipo', 'compra_desfeita')->sole()->payload, true);
+        $this->assertCount(4, $daCompra['animal_ids'], 'a compra desfeita lista as mães e as crias');
+    }
+
     public function test_uma_mae_com_cria_pesa_o_peso_dela_sem_marca(): void
     {
         $this->comprar([[

@@ -131,8 +131,11 @@ class DesfazerCompraService
                 }
 
                 // A pesagem de chegada sai junto (LP7), a menos que já tenha sido desfeita à mão (LP37): não grava outra linha.
+                // O registro dela leva só os animais pesados: a cria ao pé sai com a compra, mas não foi pesada (QP1 = A).
                 if ($chegada !== null && ! Desfazer::where('tipo', 'sessao_pesagem')->where('registro_id', $chegada->id)->exists()) {
-                    app(DesfazerPesagemService::class)->gravar($chegada, $animalIds, $usuarioId, $chave.':pesagem', $motivo);
+                    $pesados = DB::table('pesagens')->where('sessao_pesagem_id', $chegada->id)->orderBy('animal_id')->pluck('animal_id')
+                        ->map(fn ($i) => (int) $i)->all();
+                    app(DesfazerPesagemService::class)->gravar($chegada, $pesados, $usuarioId, $chave.':pesagem', $motivo);
                 }
 
                 $this->registrarEvento('compra_desfeita', $fazendaId, $chave, [

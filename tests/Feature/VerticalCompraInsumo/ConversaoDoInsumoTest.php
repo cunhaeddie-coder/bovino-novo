@@ -343,6 +343,22 @@ class ConversaoDoInsumoTest extends TestCase
         $this->assertSame(1, DB::table('desfazeres')->where('tipo', 'conversao_insumo')->count());
     }
 
+    public function test_desfazer_a_conversao_com_fator_quebrado_volta_ao_estoque_exato_de_antes(): void
+    {
+        $this->comprarOk([['insumo_novo' => ['nome' => 'Sal mineral 25', 'unidade' => 'saco'], 'quantidade' => 1.25, 'valor_unitario' => 96.40]], '2026-12-03', 'sal-1');
+        $sal = $this->linha('Sal mineral 25')->id;
+        $conversao = (int) $this->converter($sal, ['unidade_nova' => 'kg', 'quantidade_por_embalagem' => 0.5, 'embalagem' => 'saco', 'embalagem_plural' => 'sacos'], 'sal-conv')
+            ->assertStatus(201)->json('conversao.id');
+        $this->assertEquals(0.63, $this->linha('Sal mineral 25')->quantidade, '1,25 x 0,5 = 0,625, arredondado');
+
+        $this->desfazerConversao($conversao, 'sal-desfaz')->assertStatus(201);
+
+        $linha = $this->linha('Sal mineral 25');
+        $this->assertSame('saco', $linha->unidade);
+        $this->assertEquals(1.25, $linha->quantidade, 'o estoque de antes, e não 0,63 / 0,5 = 1,26');
+        $this->assertEquals(96.40, $linha->valor_referencia);
+    }
+
     public function test_depois_de_desfazer_a_conversao_os_desfazeres_de_antes_valem_sem_fator(): void
     {
         [$vacina, $primeira] = $this->vacinaEmFrascos();
