@@ -190,7 +190,7 @@ class CompraInsumoService
                 // LP22: o total é `embalagens × preço` (exato) no item em embalagens; o valor por unidade é só informativo.
                 $valorTotal = round(array_sum(array_map(
                     fn (array $item) => $this->emEmbalagens($item)
-                        ? (int) $item['quantidade_embalagens'] * (float) $item['preco_embalagem']
+                        ? (int) $item['quantidade_embalagens'] * round((float) $item['preco_embalagem'], 2) // o mesmo preço que o item grava
                         : $item['quantidade'] * $item['valor_unitario'],
                     $itens
                 )), 2);
@@ -342,7 +342,7 @@ class CompraInsumoService
             throw new DomainException("A quantidade de {$plural} tem de ser maior que zero.");
         }
         $preco = $item['preco_embalagem'] ?? null;
-        if ($preco === null || ! is_numeric($preco) || $preco <= 0) {
+        if ($preco === null || ! is_numeric($preco) || round((float) $preco, 2) <= 0) {
             throw new DomainException('O preço de cada '.$nome.' tem de ser maior que zero.');
         }
     }

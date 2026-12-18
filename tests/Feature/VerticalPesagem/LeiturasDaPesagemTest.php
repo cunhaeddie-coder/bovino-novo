@@ -195,8 +195,15 @@ class LeiturasDaPesagemTest extends TestCase
         $this->assertTrue($linha['media']);
         $this->assertEquals(292, $linha['anterior']['peso']);
         $this->assertSame($this->diaAtras(20), $linha['anterior']['dia']);
+        $this->assertFalse($linha['anterior']['media'], 'o anterior é do curral');
         $this->assertEquals(3.8, $linha['ganho'], '(330 - 292) / 10');
         $this->assertTrue($linha['ganho_media'], 'uma das duas é média (INV-021)');
+
+        $depoisDaMedia = $this->linhaDoAnimal($this->sessaoDe('g-5'), $c);
+        $this->assertEquals(330, $depoisDaMedia['anterior']['peso']);
+        $this->assertTrue($depoisDaMedia['anterior']['media'], 'o anterior é o peso pela média: leva a marca (INV-021)');
+        $this->assertEquals(2, $depoisDaMedia['ganho'], '(340 - 330) / 5');
+        $this->assertTrue($depoisDaMedia['ganho_media']);
 
         $primeira = $this->linhaDoAnimal($this->sessaoDe('g-30'), $c);
         $this->assertNull($primeira['anterior']);

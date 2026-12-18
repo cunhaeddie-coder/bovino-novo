@@ -61,7 +61,8 @@ class LeiturasDaPesagem
                 'animal_id' => (int) $p->animal_id,
                 'identificacao' => $animal?->identificacao, 'nome' => $animal?->nome, 'sexo' => $animal?->sexo, 'categoria' => $animal?->categoria,
                 'peso' => (float) $p->peso, 'media' => (bool) $p->media,
-                'anterior' => $g['anterior'] === null ? null : ['peso' => $g['anterior']['peso'], 'dia' => $g['anterior']['dia']],
+                // INV-021: o anterior pela média leva a marca, como o peso da própria linha.
+                'anterior' => $g['anterior'] === null ? null : ['peso' => $g['anterior']['peso'], 'dia' => $g['anterior']['dia'], 'media' => $g['anterior']['media']],
                 'ganho' => $g['ganho'], 'ganho_media' => $g['ganho_media'],
             ];
         })->values()->all();

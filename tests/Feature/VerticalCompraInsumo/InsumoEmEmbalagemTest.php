@@ -179,6 +179,13 @@ class InsumoEmEmbalagemTest extends TestCase
 
         $this->comprar([['insumo_id' => $arame, 'quantidade_embalagens' => 1, 'preco_embalagem' => 640]], '2026-12-07', 'emb-e4')->assertStatus(201);
         $this->assertEquals(8000, $this->linhaDe('Arame ovalado 16x14')->quantidade, 'o site velho não manda o quanto vem: vale o cadastro');
+
+        // O preço com 3 casas: o total usa o mesmo preço arredondado que o item grava (7 x 100,01), e não 7 x 100,006 = 700,04.
+        $this->comprar([['insumo_id' => $arame, 'quantidade_embalagens' => 7, 'preco_embalagem' => 100.006]], '2026-12-07', 'emb-e5')->assertStatus(201);
+        $this->assertEquals(700.07, DB::table('compras_insumo')->orderByDesc('id')->value('valor_total'));
+        $this->assertEquals(100.01, DB::table('compra_insumo_itens')->orderByDesc('id')->value('preco_embalagem'));
+        $this->comprar([['insumo_id' => $arame, 'quantidade_embalagens' => 2, 'preco_embalagem' => 0.004]], '2026-12-07', 'emb-e6')
+            ->assertStatus(422)->assertJsonPath('mensagem', 'O preço de cada bola tem de ser maior que zero.');
     }
 
     public function test_o_item_comprado_solto_apaga_o_preco_da_embalagem_de_referencia(): void
