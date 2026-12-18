@@ -26,11 +26,13 @@ class NascimentoController extends Controller
             throw new DomainException('Escolha se os bezerros foram lançados um a um ou vários de uma vez.');
         }
         $comum = ['fazenda_id', 'modo', 'data', 'chave_idempotencia'];
-        $this->recusarCampoDesconhecido($request, $modo === 'um_a_um' ? [...$comum, 'filhotes'] : [...$comum, 'machos', 'femeas', 'raca', 'piquete_id']);
+        $this->recusarCampoDesconhecido($request, $modo === 'um_a_um' ? [...$comum, 'filhotes', 'confirma_intervalo_com', 'prematuro'] : [...$comum, 'machos', 'femeas', 'raca', 'piquete_id']);
         $dia = $this->diaObrigatorio($request);
         $dados = $request->validate([
             'fazenda_id' => ['required', 'integer'],
             'chave_idempotencia' => ['required', 'string'],
+            'confirma_intervalo_com' => ['nullable', 'date_format:Y-m-d'],
+            'prematuro' => ['nullable', 'boolean'],
             'filhotes' => ['array'],
             'filhotes.*' => ['array'],
             'machos' => ['integer'],
@@ -43,7 +45,8 @@ class NascimentoController extends Controller
 
         if ($modo === 'um_a_um') {
             $this->recusarChaveDesconhecida($dados['filhotes'] ?? [], self::FILHOTE, 'filhotes');
-            $resultado = $nascimentos->registrar($usuarioId, $fazendaId, $dados['filhotes'] ?? [], $dia, $dados['chave_idempotencia']);
+            $resultado = $nascimentos->registrar($usuarioId, $fazendaId, $dados['filhotes'] ?? [], $dia, $dados['chave_idempotencia'],
+                $dados['confirma_intervalo_com'] ?? null, (bool) ($dados['prematuro'] ?? false));
         } else {
             $resultado = $nascimentos->registrarVarios(
                 $usuarioId, $fazendaId, $dia, (int) ($dados['machos'] ?? 0), (int) ($dados['femeas'] ?? 0),

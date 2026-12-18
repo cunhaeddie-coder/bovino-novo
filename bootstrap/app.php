@@ -1,6 +1,7 @@
 <?php
 
 use App\Exceptions\FazendaNaoEncontrada;
+use App\Exceptions\PedeConfirmacao;
 use App\Exceptions\RecusaPorFato;
 use App\Http\Middleware\LimiteAtomico;
 use App\Http\Middleware\ProxyDaCloudflare;
@@ -55,6 +56,10 @@ return Application::configure(basePath: dirname(__DIR__))
             // DA12: a recusa de acesso à fazenda é uma só, com o `codigo` e sem número.
             if ($e instanceof FazendaNaoEncontrada && $request->is('api/*')) {
                 return response()->json(['mensagem' => FazendaNaoEncontrada::MENSAGEM, 'codigo' => FazendaNaoEncontrada::CODIGO], 422);
+            }
+            // DPA4: a pergunta do parto (240 a 329 dias de outro parto) volta como 422 com o `codigo` e o dia do parto vizinho.
+            if ($e instanceof PedeConfirmacao && $request->is('api/*')) {
+                return response()->json(['mensagem' => $e->getMessage(), 'codigo' => PedeConfirmacao::CODIGO, 'pergunta' => ['parto_vizinho' => $e->partoVizinho]], 422);
             }
             // LC6: o desfazer que um fato posterior segura leva o fato ao lado da frase, para o atalho da tela.
             if ($e instanceof RecusaPorFato && $request->is('api/*')) {

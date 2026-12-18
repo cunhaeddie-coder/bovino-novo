@@ -337,7 +337,8 @@ class FatoPelaDataTest extends TestCase
         $novilha = $this->novilhaComprada(3615.0);
 
         $this->aceita($lugar, $novilha, self::CHEGADA);
-        $this->aceita($lugar, $novilha, '2026-12-04');
+        // dois partos da mesma mãe a menos de 330 dias são recusados (INV-073): o dia seguinte tem mãe própria
+        $this->aceita($lugar, $lugar === 'mae' ? $this->novilhaComprada(3616.0) : $novilha, '2026-12-04');
     }
 
     /** O rebanho que já existia quando a fazenda começou a usar o sistema não tem a entrada gravada nem limite. */

@@ -209,8 +209,8 @@ class PartoDaTransferidaTest extends TestCase
 
     public function test_o_parto_de_verdade_no_destino_depois_da_transferencia_continua_segurando(): void
     {
-        $mae = $this->mae();
-        $cria = $this->cria($mae, $this->dia(52));
+        $mae = $this->mae(['data_entrada' => $this->dia(450)]);
+        $cria = $this->cria($mae, $this->dia(400)); // 330 dias ou mais antes do parto no destino (INV-073)
         $transferencia = (int) $this->transferir([$mae->id, $cria->id], null, $this->dia(9))->assertStatus(201)->json('transferencia.id');
         $maeDestino = $this->noDestino($mae->id);
         $nasceu = app(NascimentoService::class)->registrar($this->usuarioId, $this->destino, [['mae_id' => $maeDestino, 'sexo' => 'macho']], $this->dia(2, $this->destino), 'parto-no-destino');
@@ -224,8 +224,8 @@ class PartoDaTransferidaTest extends TestCase
 
     public function test_o_nascido_morto_no_destino_tambem_segura(): void
     {
-        $mae = $this->mae();
-        $cria = $this->cria($mae, $this->dia(52));
+        $mae = $this->mae(['data_entrada' => $this->dia(450)]);
+        $cria = $this->cria($mae, $this->dia(400)); // 330 dias ou mais antes do parto no destino (INV-073)
         $transferencia = (int) $this->transferir([$mae->id, $cria->id], null, $this->dia(9))->assertStatus(201)->json('transferencia.id');
         $maeDestino = $this->noDestino($mae->id);
         app(NascimentoService::class)->registrar($this->usuarioId, $this->destino, [['mae_id' => $maeDestino, 'nasceu_morto' => true]], $this->dia(3, $this->destino), 'morto-no-destino');
@@ -237,14 +237,14 @@ class PartoDaTransferidaTest extends TestCase
 
     public function test_a_cria_transferida_nao_esconde_o_parto_de_verdade_e_a_ordem_e_a_do_dia(): void
     {
-        $mae = $this->mae();
-        $cria = $this->cria($mae, $this->dia(52));
+        $mae = $this->mae(['data_entrada' => $this->dia(450)]);
+        $cria = $this->cria($mae, $this->dia(400)); // 330 dias ou mais antes do parto no destino (INV-073)
         $this->transferir([$mae->id, $cria->id], null, $this->dia(9))->assertStatus(201);
         $maeDestino = $this->noDestino($mae->id);
         app(NascimentoService::class)->registrar($this->usuarioId, $this->destino, [['mae_id' => $maeDestino, 'sexo' => 'femea']], $this->dia(5, $this->destino), 'parto-real');
 
         // desde antes do nascimento na origem: o primeiro é o da cria transferida (o dia da raiz), não o da transferência
-        $this->assertSame($this->dia(52), FatoQueSegura::primeiro([$maeDestino], $this->dia(60))['data']);
+        $this->assertSame($this->dia(400), FatoQueSegura::primeiro([$maeDestino], $this->dia(410))['data']);
         // desde depois do nascimento na origem e da transferência: só o parto de verdade
         $fato = FatoQueSegura::primeiro([$maeDestino], $this->dia(8));
         $this->assertSame($this->dia(5), $fato['data']);
@@ -267,7 +267,7 @@ class PartoDaTransferidaTest extends TestCase
     /** A vaca vai sozinha (T1), depois a cria (T2). @return array{mae: int, cria: int, t1: int, t2: int, maeDestino: int, criaDestino: int} */
     private function vacaECriaPorDuasTransferencias(int $nasceu = 52, int $t1 = 20, int $t2 = 9): array
     {
-        $mae = $this->mae(['categoria' => 'adulto']);
+        $mae = $this->mae(['categoria' => 'adulto', 'data_entrada' => $this->dia(max(200, $nasceu + 50))]);
         $cria = $this->cria($mae, $this->dia($nasceu), ['sexo' => 'macho']);
         $a = (int) $this->transferir([$mae->id], null, $this->dia($t1), 'so-a-vaca')->assertStatus(201)->json('transferencia.id');
         $b = (int) $this->transferir([$cria->id], null, $this->dia($t2), 'so-a-cria')->assertStatus(201)->json('transferencia.id');
@@ -314,7 +314,7 @@ class PartoDaTransferidaTest extends TestCase
 
     public function test_o_parto_de_verdade_no_destino_continua_segurando_com_a_cria_chegada_depois(): void
     {
-        $x = $this->vacaECriaPorDuasTransferencias(48, 22, 11);
+        $x = $this->vacaECriaPorDuasTransferencias(400, 22, 11);
         app(NascimentoService::class)->registrar($this->usuarioId, $this->destino, [['mae_id' => $x['maeDestino'], 'sexo' => 'femea']], $this->dia(3, $this->destino), 'parto-real-2');
 
         $resposta = $this->desfazerTransferencia($x['t1'])->assertStatus(422);

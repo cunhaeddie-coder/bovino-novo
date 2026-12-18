@@ -18,6 +18,7 @@ use App\Models\Troca;
 use App\Models\Usuario;
 use App\Support\HojeDaFazenda;
 use App\Support\Rebanho\Desfeitos;
+use App\Support\Rebanho\DiaDoNascimento;
 use App\Support\ResumoDoAnimal;
 use App\Support\RotuloDoAnimal;
 use DomainException;
@@ -377,19 +378,88 @@ class FichaDoAnimal
         })->values()->all();
     }
 
-    /** LC2.8: todo nascimento com a mãe (vivo ou morto), o desfeito com `desfeita` (DC1): `{data, nascimento_id, filhotes, mortos, nasceu_morto, desfeita}`. */
+    /**
+     * LC2.8, DPA5, P3: o parto acompanha o bezerro. Cada nascimento com a mãe (vivo ou morto) é um item, o desfeito com `desfeita`
+     * (DC1): `{data, nascimento_id, filhotes, mortos, nasceu_morto, prematuro, pela_correcao: false, filhotes_que_sairam, desfeita}`.
+     * `filhotes_que_sairam` são os bezerros do parto que a correção passou para outra mãe: `{id, sexo, categoria, para_mae_id,
+     * para_mae_sexo, para_mae_categoria}` (o site monta "Mãe corrigida: o bezerro nº 45 é da vaca nº 23."; a mãe é nula se a correção a tirou).
+     * A mãe nova ganha o item `pela_correcao: true`, sem `nascimento_id` e sem desfazer, no dia da raiz, um só para os bezerros do mesmo dia.
+     */
     private function partos(Animal $animal): array
     {
         $nascimentos = Nascimento::where('fazenda_id', $animal->fazenda_id)->where('mae_id', $animal->id)->get();
         $desfeitas = $this->desfeitas($animal->fazenda_id, 'nascimento', $nascimentos->pluck('id'));
 
-        return $nascimentos
-            ->map(fn (Nascimento $n) => [
-                'data' => $n->data_nascimento->format('Y-m-d'), '_id' => $n->id, 'tipo' => 'parto',
-                'nascimento_id' => $n->id, 'filhotes' => array_map('intval', $n->animal_ids ?? []),
-                'mortos' => (int) $n->mortos, 'nasceu_morto' => (int) $n->mortos > 0,
-                'desfeita' => $desfeitas[$n->id] ?? null,
-            ])->all();
+        $cria = DB::table('animais')->whereIn('id', $nascimentos->flatMap(fn (Nascimento $n) => $n->animal_ids ?? [])->map(fn ($id) => (int) $id)->all())
+            ->get(['id', 'sexo', 'categoria', 'mae_id', 'status'])->keyBy('id');
+        $maesNovas = DB::table('animais')->whereIn('id', $cria->pluck('mae_id')->filter()->unique()->all())->get(['id', 'sexo', 'categoria'])->keyBy('id');
+
+        $itens = $nascimentos
+            ->map(function (Nascimento $n) use ($animal, $desfeitas, $cria, $maesNovas) {
+                $sairam = [];
+                foreach (array_map('intval', $n->animal_ids ?? []) as $id) {
+                    $c = $cria->get($id);
+                    if ($c === null || $c->status === 'desfeito' || (int) $c->mae_id === $animal->id) {
+                        continue;
+                    }
+                    $nova = $c->mae_id === null ? null : $maesNovas->get($c->mae_id);
+                    $sairam[] = [
+                        'id' => $id, 'sexo' => $c->sexo, 'categoria' => $c->categoria,
+                        'para_mae_id' => $nova?->id === null ? null : (int) $nova->id,
+                        'para_mae_sexo' => $nova?->sexo, 'para_mae_categoria' => $nova?->categoria,
+                    ];
+                }
+
+                return [
+                    'data' => $n->data_nascimento->format('Y-m-d'), '_id' => $n->id, 'tipo' => 'parto',
+                    'nascimento_id' => $n->id, 'filhotes' => array_map('intval', $n->animal_ids ?? []),
+                    'mortos' => (int) $n->mortos, 'nasceu_morto' => (int) $n->mortos > 0,
+                    'prematuro' => (bool) $n->prematuro, 'pela_correcao' => false, 'filhotes_que_sairam' => $sairam,
+                    'desfeita' => $desfeitas[$n->id] ?? null,
+                ];
+            })->all();
+
+        return array_merge($itens, $this->partosPelaCorrecao($animal));
+    }
+
+    /** P3: os bezerros que vieram para esta mãe pela correção (o nascimento deles é de outra mãe, ou de nenhuma), um item por dia da raiz. */
+    private function partosPelaCorrecao(Animal $animal): array
+    {
+        $cria = DB::table('animais')->where('fazenda_id', $animal->fazenda_id)->where('mae_id', $animal->id)
+            ->where('tipo_origem', 'nascido_na_fazenda')->where('status', '!=', 'desfeito')->get(['id']);
+        if ($cria->isEmpty()) {
+            return [];
+        }
+        $ids = $cria->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        $linhas = Nascimento::where('fazenda_id', $animal->fazenda_id)
+            ->where(fn ($q) => array_map(fn (int $id) => $q->orWhereJsonContains('animal_ids', $id), $ids))
+            ->where(fn ($q) => $q->whereNull('mae_id')->orWhere('mae_id', '!=', $animal->id))
+            ->get();
+        $desfeitas = $this->desfeitas($animal->fazenda_id, 'nascimento', $linhas->pluck('id'));
+
+        $dias = DiaDoNascimento::dasCrias($ids);
+        $porDia = [];
+        foreach ($ids as $id) {
+            $linha = $linhas->first(fn (Nascimento $n) => in_array($id, array_map('intval', $n->animal_ids ?? []), true));
+            if ($linha === null || isset($desfeitas[$linha->id])) {
+                continue;
+            }
+            $dia = $dias[$id] ?? $linha->data_nascimento->format('Y-m-d');
+            $porDia[$dia]['ids'][] = $id;
+            $porDia[$dia]['prematuro'] = ($porDia[$dia]['prematuro'] ?? false) || (bool) $linha->prematuro;
+        }
+
+        $itens = [];
+        foreach ($porDia as $dia => $p) {
+            $itens[] = [
+                'data' => $dia, '_id' => min($p['ids']), 'tipo' => 'parto',
+                'nascimento_id' => null, 'filhotes' => $p['ids'], 'mortos' => 0, 'nasceu_morto' => false,
+                'prematuro' => $p['prematuro'], 'pela_correcao' => true, 'filhotes_que_sairam' => [], 'desfeita' => null,
+            ];
+        }
+
+        return $itens;
     }
 
     /** E4-A1.12 (DE11): a compra que trouxe o animal e foi desfeita (a cria ao pé entra pela mesma compra). `por` é quem desfez. */
