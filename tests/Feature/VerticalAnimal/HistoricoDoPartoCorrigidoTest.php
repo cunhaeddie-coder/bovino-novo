@@ -187,4 +187,20 @@ class HistoricoDoPartoCorrigidoTest extends TestCase
         $this->assertSame($bezerro->id, $sairam[0]['id']);
         $this->assertNull($sairam[0]['para_mae_id']);
     }
+
+    /** R4 do PR #131 (defesa extra): um `mae_id` que apontasse para outra fazenda não mostra o sexo nem a categoria do animal de lá. */
+    public function test_a_mae_nova_de_outra_fazenda_nao_aparece_na_ficha(): void
+    {
+        $antes = $this->vaca();
+        [$bezerro] = $this->parto($antes, 520, ['femea']);
+        $vizinha = $this->animal(['sexo' => 'femea', 'categoria' => 'jovem', 'data_entrada' => $this->dia(700)], $this->outraFazenda());
+        $this->passarPara($bezerro, $vizinha);
+
+        $sairam = $this->partosDe($antes)[0]['filhotes_que_sairam'];
+
+        $this->assertSame($bezerro->id, $sairam[0]['id']);
+        $this->assertNull($sairam[0]['para_mae_id']);
+        $this->assertNull($sairam[0]['para_mae_sexo']);
+        $this->assertNull($sairam[0]['para_mae_categoria']);
+    }
 }

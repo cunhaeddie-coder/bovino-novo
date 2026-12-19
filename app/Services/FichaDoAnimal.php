@@ -390,9 +390,12 @@ class FichaDoAnimal
         $nascimentos = Nascimento::where('fazenda_id', $animal->fazenda_id)->where('mae_id', $animal->id)->get();
         $desfeitas = $this->desfeitas($animal->fazenda_id, 'nascimento', $nascimentos->pluck('id'));
 
-        $cria = DB::table('animais')->whereIn('id', $nascimentos->flatMap(fn (Nascimento $n) => $n->animal_ids ?? [])->map(fn ($id) => (int) $id)->all())
+        // As duas leituras ficam na fazenda da ficha (R4 do PR #131, defesa extra): um `mae_id` de outra fazenda não mostra nada dela.
+        $cria = DB::table('animais')->where('fazenda_id', $animal->fazenda_id)
+            ->whereIn('id', $nascimentos->flatMap(fn (Nascimento $n) => $n->animal_ids ?? [])->map(fn ($id) => (int) $id)->all())
             ->get(['id', 'sexo', 'categoria', 'mae_id', 'status'])->keyBy('id');
-        $maesNovas = DB::table('animais')->whereIn('id', $cria->pluck('mae_id')->filter()->unique()->all())->get(['id', 'sexo', 'categoria'])->keyBy('id');
+        $maesNovas = DB::table('animais')->where('fazenda_id', $animal->fazenda_id)
+            ->whereIn('id', $cria->pluck('mae_id')->filter()->unique()->all())->get(['id', 'sexo', 'categoria'])->keyBy('id');
 
         $itens = $nascimentos
             ->map(function (Nascimento $n) use ($animal, $desfeitas, $cria, $maesNovas) {
