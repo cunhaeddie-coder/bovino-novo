@@ -129,6 +129,11 @@ class EquipeService
             if ($antigo->usuario_id === $usuarioId) {
                 throw new DomainException('Ninguém muda o próprio papel.');
             }
+            if ($antigo->papel === 'vaqueiro') {
+                $produtor = Genero::mencaoGeral('dono');
+
+                throw new DomainException("Só o gerente se torna {$produtor} por aqui.");
+            }
             if ($antigo->papel !== 'gerente') {
                 $produtor = Genero::mencaoGeral('dono');
 
@@ -156,19 +161,19 @@ class EquipeService
     }
 
     /**
-     * Sair da fazenda (dono ou gerente). O último dono ativo não sai: a frase da PR2, pelo gênero de quem pede. O acesso acaba na
+     * Sair da fazenda (dono, gerente ou vaqueiro). O último dono ativo não sai: a frase da PR2, pelo gênero de quem pede. O acesso acaba na
      * próxima requisição da pessoa.
      */
     public function sair(int $usuarioId, int $fazendaId): void
     {
-        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
+        app(Acesso::class)->garantirCampo($usuarioId, $fazendaId);
 
         DB::transaction(function () use ($usuarioId, $fazendaId) {
             $fazenda = app(Travas::class)->fazendaExclusiva($fazendaId);
             if ($fazenda === null || $fazenda->apagada_em !== null) {
                 throw new FazendaNaoEncontrada;
             }
-            app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
+            app(Acesso::class)->garantirCampo($usuarioId, $fazendaId);
 
             $meu = Papel::ativos()->where('fazenda_id', $fazendaId)->where('usuario_id', $usuarioId)->firstOrFail();
 

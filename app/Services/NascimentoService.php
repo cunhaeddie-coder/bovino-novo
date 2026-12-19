@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Animal;
 use App\Models\Nascimento;
 use App\Models\Papel;
+use App\Services\Campo\EnvioDoCampoService;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
 use App\Support\PiqueteNaFrase;
@@ -52,7 +53,7 @@ class NascimentoService
      *
      * @return array{reenvio_detectado: bool, nascimento: Nascimento}
      */
-    public function registrar(int $usuarioId, int $fazendaId, array $filhotes, string $dataNascimento, string $chaveIdempotencia, ?string $confirmaIntervaloCom = null, bool $prematuro = false): array
+    public function registrar(int $usuarioId, int $fazendaId, array $filhotes, string $dataNascimento, string $chaveIdempotencia, ?string $confirmaIntervaloCom = null, bool $prematuro = false, ?int $envioId = null): array
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chaveIdempotencia);
@@ -99,7 +100,7 @@ class NascimentoService
             throw new DomainException('O bezerro que nasceu morto fica no histórico da mãe: escolha a mãe.');
         }
 
-        return $this->gravar($usuarioId, $fazendaId, $dia, $chaveIdempotencia, 'um_a_um', $vivos, $mortos, $maeId, null, $confirmaIntervaloCom, $prematuro);
+        return $this->gravar($usuarioId, $fazendaId, $dia, $chaveIdempotencia, 'um_a_um', $vivos, $mortos, $maeId, null, $confirmaIntervaloCom, $prematuro, $envioId);
     }
 
     /**
@@ -138,10 +139,13 @@ class NascimentoService
      * @param  list<array<string, mixed>>  $vivos
      * @return array{reenvio_detectado: bool, nascimento: Nascimento}
      */
-    private function gravar(int $usuarioId, int $fazendaId, string $dia, string $chave, string $modo, array $vivos, int $mortos, ?int $maeId, ?int $piqueteEscolhido, ?string $confirmaIntervaloCom = null, bool $prematuro = false): array
+    private function gravar(int $usuarioId, int $fazendaId, string $dia, string $chave, string $modo, array $vivos, int $mortos, ?int $maeId, ?int $piqueteEscolhido, ?string $confirmaIntervaloCom = null, bool $prematuro = false, ?int $envioId = null): array
     {
+        $hoje = $envioId !== null ? HojeDaFazenda::de($fazendaId) : null;
+
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $dia, $chave, $modo, $vivos, $mortos, $maeId, $piqueteEscolhido, $confirmaIntervaloCom, $prematuro) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $dia, $chave, $modo, $vivos, $mortos, $maeId, $piqueteEscolhido, $confirmaIntervaloCom, $prematuro, $envioId, $hoje) {
+                $envio = $envioId !== null ? app(EnvioDoCampoService::class)->travarParaLancar($fazendaId, $envioId, $hoje) : null;
                 // A mãe, travada pela chave e conferida em PHP (a ordem das travas: animais, piquetes, a fazenda no evento).
                 $mae = null;
                 $intervaloConfirmado = null;
@@ -207,6 +211,10 @@ class NascimentoService
                     'mae_id' => $maeId, 'mortos' => $mortos, 'modo' => $modo, 'data' => $dia,
                     'prematuro' => $prematuro, 'intervalo_confirmado' => $intervaloConfirmado,
                 ], $usuarioId);
+
+                if ($envio !== null) {
+                    app(EnvioDoCampoService::class)->marcarLancado($envio, 'nascimento', (int) $nascimento->id, $usuarioId);
+                }
 
                 return ['reenvio_detectado' => false, 'nascimento' => $nascimento];
             });

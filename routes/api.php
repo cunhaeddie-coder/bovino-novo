@@ -126,4 +126,6 @@ Route::middleware(['auth:sanctum', ExigeTermosAceitos::class, RecusaChaveDeReenv
     require __DIR__.'/piquetes.php';
     require __DIR__.'/pastagem.php';
     require __DIR__.'/fazendas.php';
+    require __DIR__.'/campo.php';
+    require __DIR__.'/validar.php';
 });

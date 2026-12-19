@@ -19,7 +19,7 @@ class MorteController extends Controller
 
     public function store(Request $request, MorteService $mortes)
     {
-        $this->recusarCampoDesconhecido($request, ['fazenda_id', 'tipo', 'causa', 'causa_outra', 'observacao', 'animal_ids', 'data', 'chave_idempotencia']);
+        $this->recusarCampoDesconhecido($request, ['fazenda_id', 'tipo', 'causa', 'causa_outra', 'observacao', 'animal_ids', 'data', 'chave_idempotencia', 'envio_id']);
         $tipo = $request->input('tipo');
         if (! in_array($tipo, ['morte', 'sumico'], true)) {
             throw new DomainException('Escolha se o animal morreu ou sumiu.');
@@ -33,11 +33,13 @@ class MorteController extends Controller
             'animal_ids' => ['required', 'array', 'min:1'],
             'animal_ids.*' => ['integer'],
             'chave_idempotencia' => ['required', 'string'],
+            'envio_id' => ['nullable', 'integer'],
         ]);
 
         $resultado = $mortes->registrar(
             $request->user()->id, (int) $dados['fazenda_id'], array_map('intval', $dados['animal_ids']), $dados['causa'], $dia,
             $dados['chave_idempotencia'], $tipo, $dados['observacao'] ?? null, $dados['causa_outra'] ?? null,
+            isset($dados['envio_id']) ? (int) $dados['envio_id'] : null,
         );
 
         return response()->json([

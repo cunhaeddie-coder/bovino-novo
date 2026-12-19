@@ -4,11 +4,13 @@ namespace App\Services;
 
 use App\Models\Anuncio;
 use App\Models\Convite;
+use App\Models\EnvioCampo;
 use App\Models\Fazenda;
 use App\Models\Fornecedor;
 use App\Models\Lote;
 use App\Models\MovimentoPastagem;
 use App\Models\Negociacao;
+use App\Models\Papel;
 use App\Models\Piquete;
 use App\Models\SessaoPesagem;
 use App\Models\Usuario;
@@ -198,6 +200,33 @@ class Travas
     public function sessaoPesagem(int $id): ?SessaoPesagem
     {
         return SessaoPesagem::where('id', $id)->lockForUpdate()->first();
+    }
+
+    /**
+     * O envio do campo, só pela chave (exclusiva), antes dos animais em todo caminho (LVQ12): a validação, o "Lançar como…", a volta
+     * para "A validar" e o desfazer do fato que veio de um envio. No desfazer da pesagem, depois da sessão. A fazenda e a situação se
+     * conferem em PHP, na linha travada.
+     */
+    public function envio(int $id): ?EnvioCampo
+    {
+        return EnvioCampo::where('id', $id)->lockForUpdate()->first();
+    }
+
+    /** A fazenda, só pela chave, compartilhada: o recebimento do envio pega antes do papel, na ordem do `tirar` (fazenda, papel). */
+    public function fazendaCompartilhada(int $id): ?Fazenda
+    {
+        return Fazenda::where('id', $id)->sharedLock()->first();
+    }
+
+    /**
+     * O papel ativo da conta na fazenda, lido sob trava compartilhada (LVQ6): o `tirar` e o `sair` gravam a mesma linha, e assim a corrida
+     * entre o envio e a saída dá "entra antes" ou "recusado", nunca "entra depois".
+     *
+     * @param  array<int, string>  $papeis
+     */
+    public function papelAtivoCompartilhado(int $usuarioId, int $fazendaId, array $papeis): bool
+    {
+        return Papel::where('usuario_id', $usuarioId)->where('fazenda_id', $fazendaId)->where('ativo', true)->whereIn('papel', $papeis)->sharedLock()->exists();
     }
 
     /** O fornecedor, só pela chave (compartilhada, DA3). */

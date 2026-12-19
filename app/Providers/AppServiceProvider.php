@@ -69,6 +69,14 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
+        // Pacote 7 (DE16): os envios da tela de campo, 120 por minuto por conta (um envio guardado no celular pode chegar em rajada).
+        RateLimiter::for('envios-campo', function (Request $request) {
+            return Limit::perMinute(120)->by('envios-campo|'.$request->user()?->getAuthIdentifier())
+                ->response(fn (Request $request, array $headers) => response()->json([
+                    'mensagem' => 'Muitos envios em pouco tempo. Tente de novo em instantes.',
+                ], 429, $headers));
+        });
+
         // Pacote 6 (DE15): o lance do motorista (30 por hora por conta) e o cadastro "Sou motorista" (5 por hora por conta).
         RateLimiter::for('lance-frete', function (Request $request) {
             return Limit::perHour(30)->by('lance-frete|'.$request->user()?->getAuthIdentifier())

@@ -177,4 +177,12 @@ class GeneroTest extends TestCase
         $this->assertSame('Feminino', Genero::rotulo('feminino'));
         $this->assertSame('Não informado', Genero::rotulo(null));
     }
+
+    public function test_o_vaqueiro_e_a_vaqueira_seguem_o_genero(): void
+    {
+        $this->assertSame('Vaqueiro', Genero::papel('vaqueiro', 'masculino'));
+        $this->assertSame('Vaqueira', Genero::papel('vaqueiro', 'feminino'));
+        $this->assertSame('Vaqueiro', Genero::papel('vaqueiro', null), 'sem gênero, o masculino');
+        $this->assertSame('vaqueiro', Genero::mencaoGeral('vaqueiro'));
+    }
 }

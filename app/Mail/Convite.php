@@ -22,9 +22,11 @@ class Convite extends EmailDaConta
     {
         $primeiroNome = explode(' ', trim($convite->nome))[0];
         $papel = mb_strtolower(Genero::papel($convite->papel, null));
-        $frase = $convite->papel === 'dono'
-            ? 'Com o papel de produtor, você também cuida da equipe e dos dados da fazenda.'
-            : 'Como gerente, você registra e consulta toda a operação da fazenda.';
+        $frase = match ($convite->papel) {
+            'dono' => 'Com o papel de produtor, você também cuida da equipe e dos dados da fazenda.',
+            'vaqueiro' => 'Como vaqueiro, você pesa no curral e conta o que viu no campo, mesmo sem sinal. O produtor ou o gerente confere o que você manda antes de entrar.',
+            default => 'Como gerente, você registra e consulta toda a operação da fazenda.',
+        };
 
         parent::__construct(
             "{$convidadoPor->nome} convidou você para a {$fazenda->nome}",

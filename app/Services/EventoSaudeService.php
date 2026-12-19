@@ -5,7 +5,9 @@ namespace App\Services;
 use App\Models\Animal;
 use App\Models\EventoSaude;
 use App\Models\Papel;
+use App\Services\Campo\EnvioDoCampoService;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\HojeDaFazenda;
 use App\Support\Rebanho\PresencaNoRebanho;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -59,7 +61,7 @@ class EventoSaudeService
         return $evento;
     }
 
-    public function registrar(int $usuarioId, int $fazendaId, array $animalIds, int $insumoId, float $quantidade, string $descricao, string $dataAplicacao, string $chaveIdempotencia, ?string $certificado = null, ?string $tipoVacina = null, ?string $epoca = null, ?string $unidade = null): array
+    public function registrar(int $usuarioId, int $fazendaId, array $animalIds, int $insumoId, float $quantidade, string $descricao, string $dataAplicacao, string $chaveIdempotencia, ?string $certificado = null, ?string $tipoVacina = null, ?string $epoca = null, ?string $unidade = null, ?int $envioId = null): array
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
@@ -100,9 +102,11 @@ class EventoSaudeService
         // da mesma chave sobre os mesmos animais, então o perdedor só lê depois do commit do vencedor (a corrida que a
         // nota da classe descreve, de o perdedor ler o estado de antes, não sobra). A prova em MySQL é a E4-A1.13.
         $dia = PresencaNoRebanho::diaDoFato($dataAplicacao);
+        $hoje = $envioId !== null ? HojeDaFazenda::de($fazendaId) : null;
 
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $insumoId, $quantidade, $descricao, $dataAplicacao, $chaveIdempotencia, $certificado, $tipoVacina, $epoca, $dia, $unidade) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $insumoId, $quantidade, $descricao, $dataAplicacao, $chaveIdempotencia, $certificado, $tipoVacina, $epoca, $dia, $unidade, $envioId, $hoje) {
+                $envio = $envioId !== null ? app(EnvioDoCampoService::class)->travarParaLancar($fazendaId, $envioId, $hoje) : null;
                 PresencaNoRebanho::conferir(app(Travas::class)->animais($animalIds), $dia);
 
                 $resultadoConsumo = app(ConsumoInsumoService::class)->registrar(
@@ -126,6 +130,10 @@ class EventoSaudeService
                     'consumo_insumo_id' => $resultadoConsumo['consumo']->id, 'animal_ids' => array_values($animalIds),
                     'certificado' => $certificado, 'tipo_vacina' => $tipoVacina, 'epoca' => $epoca,
                 ], $usuarioId);
+
+                if ($envio !== null) {
+                    app(EnvioDoCampoService::class)->marcarLancado($envio, 'evento_saude', (int) $evento->id, $usuarioId);
+                }
 
                 return ['reenvio_detectado' => false, 'evento' => $evento];
             });

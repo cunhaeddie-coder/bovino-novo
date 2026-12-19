@@ -7,6 +7,8 @@ use App\Models\Animal;
 use App\Models\Desfazer;
 use App\Models\Morte;
 use App\Services\Acesso;
+use App\Services\Campo\EnvioDoCampoService;
+use App\Services\Campo\ValidacaoService;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Travas;
 use App\Support\HojeDaFazenda;
@@ -50,8 +52,11 @@ class DesfazerMorteService
         $animalIds = collect(Morte::where('id', $morteId)->where('fazenda_id', $fazendaId)->first()?->animal_ids ?? [])
             ->map(fn ($id) => (int) $id)->sort()->values()->all();
 
+        $envioId = EnvioDoCampoService::envioDoFato($fazendaId, 'morte', $morteId);
+
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $morteId, $chave, $motivo, $hoje, $animalIds) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $morteId, $chave, $motivo, $hoje, $animalIds, $envioId) {
+                $envio = app(EnvioDoCampoService::class)->travarDoFato($envioId, 'morte', $morteId);
                 $morte = Morte::where('id', $morteId)->where('fazenda_id', $fazendaId)->lockForUpdate()->first();
                 if (! $morte) {
                     throw new FazendaNaoEncontrada;
@@ -100,6 +105,7 @@ class DesfazerMorteService
                 $this->registrarEvento('morte_desfeita', $fazendaId, $chave, [
                     'tipo' => 'morte_desfeita', 'morte_id' => $morte->id, 'desfazer_id' => $desfazer->id, 'animal_ids' => $animalIds,
                 ], $usuarioId);
+                app(ValidacaoService::class)->devolver($envio, $usuarioId, 'fato_desfeito');
 
                 return ['reenvio_detectado' => false, 'desfazer' => $desfazer, 'morte' => $morte];
             });

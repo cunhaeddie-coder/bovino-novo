@@ -6,6 +6,7 @@ use App\Models\Lote;
 use App\Models\Papel;
 use App\Models\Pesagem;
 use App\Models\SessaoPesagem;
+use App\Services\Campo\EnvioDoCampoService;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
 use App\Support\Rebanho\PresencaNoRebanho;
@@ -88,6 +89,23 @@ class PesagemService
     }
 
     /**
+     * A pesagem do envio do campo, validada por quem opera (E4-A7.05, DE16): uma sessão `curral` com quem pesou em `usuario_id` e quem
+     * validou em `validado_por` (a sessão é imutável: vai na criação). Roda DENTRO da transação da validação, depois das travas do
+     * envio e dos animais, que ela já conferiu (nenhuma trava nova). A chave é `envio-{id}:pesagem-{rodada}`, o instante é o do aparelho.
+     *
+     * @param  list<array{animal_id: int, peso: float}>  $pesagens
+     */
+    public function gravarValidada(int $quemPesou, int $validador, int $fazendaId, string $chave, ?int $loteId, string $dia, string $instante, array $pesagens): SessaoPesagem
+    {
+        $itens = array_map(fn (array $p) => [
+            'animal_id' => $p['animal_id'], 'peso' => $p['peso'], 'media' => false, 'data_pesagem' => $instante,
+            'chave' => "{$chave}:animal-{$p['animal_id']}",
+        ], $pesagens);
+
+        return $this->persistir($quemPesou, $fazendaId, $chave, 'curral', $loteId, $dia, null, null, null, $itens, $validador)['sessao'];
+    }
+
+    /**
      * A pesagem de chegada da compra (LP5): uma sessão `chegada` com `compra_id`, sem lote, no dia e na hora da compra. Roda DENTRO da
      * transação da compra, depois dos animais, que acabaram de nascer (nenhuma trava nova nem conferência de data). O peso de cada animal
      * já vem dividido e conferido (`GruposDeAnimais`); a marca de média é a do grupo.
@@ -136,7 +154,9 @@ class PesagemService
             throw new DomainException('A data não pode ser depois de hoje.');
         }
         // O dia escolhido com a hora do relógio da fazenda (DAr11); o atalho guarda a hora que veio.
-        $instante = $dataPesagemDoAtalho ?? ($dia.' '.substr($hoje->agora(), 11));
+        // A hora do aparelho (a pesagem direta de quem opera, LVQ7): do mesmo dia e não depois do agora da fazenda.
+        $doAparelho = EnvioDoCampoService::instanteDoAparelho($dados['terminado_em'] ?? null, $dia, $hoje);
+        $instante = $dataPesagemDoAtalho ?? $doAparelho ?? ($dia.' '.substr($hoje->agora(), 11));
         $loteId = isset($dados['lote_id']) ? (int) $dados['lote_id'] : null;
 
         try {
@@ -251,12 +271,12 @@ class PesagemService
      *
      * @param  list<array{animal_id: int, peso: float, media: bool, chave: string, data_pesagem: string}>  $itens
      */
-    private function persistir(int $usuarioId, int $fazendaId, string $chave, string $modo, ?int $loteId, string $dia, ?float $pesoTotal, ?int $quantidade, ?int $compraId, array $itens): array
+    private function persistir(int $usuarioId, int $fazendaId, string $chave, string $modo, ?int $loteId, string $dia, ?float $pesoTotal, ?int $quantidade, ?int $compraId, array $itens, ?int $validadoPor = null): array
     {
         $sessao = SessaoPesagem::create([
             'fazenda_id' => $fazendaId, 'lote_id' => $loteId, 'data' => $dia, 'modo' => $modo,
             'peso_total' => $pesoTotal, 'quantidade' => $quantidade, 'compra_id' => $compraId,
-            'usuario_id' => $usuarioId, 'chave_idempotencia' => $chave,
+            'usuario_id' => $usuarioId, 'validado_por' => $validadoPor, 'chave_idempotencia' => $chave,
         ]);
 
         $pesagens = collect();
@@ -276,7 +296,7 @@ class PesagemService
     }
 
     /** O peso de um animal na faixa da FPE1, com 2 casas. */
-    private function pesoConferido(mixed $peso): float
+    public function pesoConferido(mixed $peso): float
     {
         $peso = is_numeric($peso) ? round((float) $peso, 2) : 0.0;
         if ($peso <= 0 || $peso > self::PESO_MAXIMO) {

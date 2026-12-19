@@ -7,6 +7,7 @@ use App\Models\Desfazer;
 use App\Models\Lote;
 use App\Models\LoteHistorico;
 use App\Models\LoteOperacao;
+use App\Services\Campo\RelatosDoAlvo;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Pastagem\MovimentoPastagemService;
 use App\Support\HojeDaFazenda;
@@ -346,6 +347,11 @@ class LoteService
 
             return $linha;
         })->all();
+        // Pacote 7 (VC6 = A): os relatos do campo guardados sobre este lote entram no histórico, do mais novo ao mais antigo.
+        $relatos = RelatosDoAlvo::de($fazendaId, 'lote', $lote->id);
+        if ($relatos !== []) {
+            $resposta['historico'] = collect($resposta['historico'])->concat($relatos)->sortByDesc(fn (array $l) => $l['em'] ?? '')->values()->all();
+        }
 
         return $resposta;
     }

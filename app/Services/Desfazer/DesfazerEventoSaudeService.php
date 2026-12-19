@@ -7,6 +7,8 @@ use App\Models\Desfazer;
 use App\Models\EventoSaude;
 use App\Models\Insumo;
 use App\Services\Acesso;
+use App\Services\Campo\EnvioDoCampoService;
+use App\Services\Campo\ValidacaoService;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Travas;
 use App\Support\HojeDaFazenda;
@@ -50,8 +52,11 @@ class DesfazerEventoSaudeService
         // Os animais do evento não mudam: lidos fora da transação para travá-los antes de qualquer outra leitura.
         $animalIds = EventoSaude::where('id', $eventoId)->where('fazenda_id', $fazendaId)->first()?->animal_ids ?? [];
 
+        $envioId = EnvioDoCampoService::envioDoFato($fazendaId, 'evento_saude', $eventoId);
+
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $eventoId, $chave, $motivo, $hoje, $animalIds) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $eventoId, $chave, $motivo, $hoje, $animalIds, $envioId) {
+                $envio = app(EnvioDoCampoService::class)->travarDoFato($envioId, 'evento_saude', $eventoId);
                 app(Travas::class)->animais($animalIds);
 
                 $evento = EventoSaude::where('id', $eventoId)->where('fazenda_id', $fazendaId)->lockForUpdate()->first();
@@ -99,6 +104,7 @@ class DesfazerEventoSaudeService
                     'consumo_insumo_id' => $consumo->id, 'insumo_id' => $insumo->id, 'quantidade' => $volta,
                     'animal_ids' => array_values($animalIds), 'fazenda_id' => $fazendaId,
                 ], $usuarioId);
+                app(ValidacaoService::class)->devolver($envio, $usuarioId, 'fato_desfeito');
 
                 return ['reenvio_detectado' => false, 'desfazer' => $desfazer, 'evento' => $evento];
             });

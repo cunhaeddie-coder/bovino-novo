@@ -265,6 +265,21 @@ class ConviteService
         if ($convite->papel === 'gerente' && ($donoDe = $this->fazendaOndeEDono($usuario->id)) !== null) {
             throw new DomainException("Esta conta é dona da {$donoDe} e não entra como gerente em outra fazenda. Aceite o convite com outro e-mail.");
         }
+        // VC2 = A (LVQ2): uma conta, um papel. A conta de vaqueiro só entra como vaqueiro; as outras contas não entram como vaqueiro.
+        $fazendas = app(FazendaService::class);
+        if (in_array($convite->papel, ['gerente', 'dono'], true) && ($vaqueiroDe = $fazendas->fazendaOndeEVaqueiro($usuario->id)) !== null) {
+            $papel = Genero::mencaoGeral($convite->papel);
+
+            throw new DomainException("Esta conta é de vaqueiro da {$vaqueiroDe} e não entra como {$papel} em outra fazenda. Aceite o convite com outro e-mail.");
+        }
+        if ($convite->papel === 'vaqueiro') {
+            if (($donoDe = $this->fazendaOndeEDono($usuario->id)) !== null) {
+                throw new DomainException("Esta conta é dona da {$donoDe} e não entra como vaqueiro em outra fazenda. Aceite o convite com outro e-mail.");
+            }
+            if (($gerenteDe = $fazendas->fazendaOndeEGerente($usuario->id)) !== null) {
+                throw new DomainException("Esta conta é de gerente da {$gerenteDe} e não entra como vaqueiro em outra fazenda. Aceite o convite com outro e-mail.");
+            }
+        }
         // AL8: quem é gerente de uma fazenda não entra como dono de outra com o mesmo login. O convite segue aberto para outra conta.
         if ($convite->papel === 'dono' && ($gerenteDe = app(FazendaService::class)->fazendaOndeEGerente($usuario->id)) !== null) {
             $produtor = Genero::mencaoGeral('dono');

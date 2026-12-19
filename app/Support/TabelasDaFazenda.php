@@ -36,6 +36,7 @@ final class TabelasDaFazenda
         'confirmacoes_prenhez' => ['fazenda_id'],
         'consumos_insumo' => ['fazenda_id'],
         'entradas_patrimonio_inicial' => ['fazenda_id'],
+        'envios_campo' => ['fazenda_id'],
         'etapas_protocolo' => ['fazenda_id'],
         'eventos_saude' => ['fazenda_id'],
         'folhas_pagamento' => ['fazenda_id'],

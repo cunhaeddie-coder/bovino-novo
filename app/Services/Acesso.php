@@ -22,6 +22,14 @@ class Acesso
         }
     }
 
+    /** Dono, gerente ou vaqueiro com papel ativo numa fazenda não apagada (a tela de campo, LVQ1). */
+    public function garantirCampo(int $usuarioId, int $fazendaId): void
+    {
+        if (! $this->temPapel($usuarioId, $fazendaId, Papel::NO_CAMPO)) {
+            throw new FazendaNaoEncontrada;
+        }
+    }
+
     /**
      * Como `garantirOperar`, para a ação que recebe o id de um registro: `$fazendaDoRegistro` é a fazenda do registro já
      * buscado, ou `null` se ele não existe. Quem não opera a fazenda do registro e quem pede um registro que não existe

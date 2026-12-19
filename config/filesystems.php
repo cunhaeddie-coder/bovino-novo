@@ -38,6 +38,17 @@ return [
             'report' => false,
         ],
 
+        // As fotos do campo (LVQ5): pasta própria, privada, sem `serve`. O disco `local` tem `serve` verdadeiro, e a rota `storage/{path}`
+        // serviria a foto a quem tivesse um endereço assinado: as fotos nunca vão para ele.
+        'campo' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/campo'),
+            'serve' => false,
+            'visibility' => 'private',
+            'throw' => false,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),
