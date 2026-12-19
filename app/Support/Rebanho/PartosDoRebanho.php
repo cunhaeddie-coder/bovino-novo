@@ -5,9 +5,10 @@ namespace App\Support\Rebanho;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Os dias de parto de cada mãe (LC2.7, LC2.9, LC2.36), lidos do dado e sem o nascimento desfeito: a linha de `nascimentos` com a
- * mãe (vivo ou morto) e, para o nascimento antigo, sem mãe na linha, o animal nascido na fazenda que tem `mae_id`. Parto no
- * mesmo dia da mesma mãe conta uma vez (gêmeos, linha e animal). Só lê.
+ * Os dias de parto de cada mãe (LC2.7, LC2.9, LC2.36, DPA3), lidos do dado e sem o nascimento desfeito: a linha de `nascimentos`
+ * com a mãe só quando teve nascido morto (`mortos > 0`: o morto não tem animal) e, para o vivo, o animal nascido na fazenda pelo
+ * `mae_id` de hoje dele e o dia da raiz da cadeia (o parto acompanha a correção da mãe). Parto no mesmo dia da mesma mãe conta
+ * uma vez (gêmeos, linha e animal). Só lê.
  */
 final class PartosDoRebanho
 {
@@ -22,7 +23,7 @@ final class PartosDoRebanho
         }
         $dias = [];
 
-        $linhas = DB::table('nascimentos')->where('fazenda_id', $fazendaId)->whereNotNull('mae_id')
+        $linhas = DB::table('nascimentos')->where('fazenda_id', $fazendaId)->whereNotNull('mae_id')->where('mortos', '>', 0)
             ->when($maeIds !== null, fn ($q) => $q->whereIn('mae_id', $maeIds))
             ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'nascimentos.id')->where('desfazeres.tipo', 'nascimento'))
             ->get(['mae_id', 'data_nascimento']);

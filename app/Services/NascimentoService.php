@@ -9,8 +9,9 @@ use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
 use App\Support\PiqueteNaFrase;
 use App\Support\Rebanho\Identificacao;
+use App\Support\Rebanho\IntervaloEntrePartos;
+use App\Support\Rebanho\MaeDoParto;
 use App\Support\Rebanho\PresencaNoRebanho;
-use App\Support\RotuloDoAnimal;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -51,7 +52,7 @@ class NascimentoService
      *
      * @return array{reenvio_detectado: bool, nascimento: Nascimento}
      */
-    public function registrar(int $usuarioId, int $fazendaId, array $filhotes, string $dataNascimento, string $chaveIdempotencia): array
+    public function registrar(int $usuarioId, int $fazendaId, array $filhotes, string $dataNascimento, string $chaveIdempotencia, ?string $confirmaIntervaloCom = null, bool $prematuro = false): array
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chaveIdempotencia);
@@ -98,7 +99,7 @@ class NascimentoService
             throw new DomainException('O bezerro que nasceu morto fica no histórico da mãe: escolha a mãe.');
         }
 
-        return $this->gravar($usuarioId, $fazendaId, $dia, $chaveIdempotencia, 'um_a_um', $vivos, $mortos, $maeId, null);
+        return $this->gravar($usuarioId, $fazendaId, $dia, $chaveIdempotencia, 'um_a_um', $vivos, $mortos, $maeId, null, $confirmaIntervaloCom, $prematuro);
     }
 
     /**
@@ -137,25 +138,22 @@ class NascimentoService
      * @param  list<array<string, mixed>>  $vivos
      * @return array{reenvio_detectado: bool, nascimento: Nascimento}
      */
-    private function gravar(int $usuarioId, int $fazendaId, string $dia, string $chave, string $modo, array $vivos, int $mortos, ?int $maeId, ?int $piqueteEscolhido): array
+    private function gravar(int $usuarioId, int $fazendaId, string $dia, string $chave, string $modo, array $vivos, int $mortos, ?int $maeId, ?int $piqueteEscolhido, ?string $confirmaIntervaloCom = null, bool $prematuro = false): array
     {
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $dia, $chave, $modo, $vivos, $mortos, $maeId, $piqueteEscolhido) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $dia, $chave, $modo, $vivos, $mortos, $maeId, $piqueteEscolhido, $confirmaIntervaloCom, $prematuro) {
                 // A mãe, travada pela chave e conferida em PHP (a ordem das travas: animais, piquetes, a fazenda no evento).
                 $mae = null;
+                $intervaloConfirmado = null;
                 if ($maeId !== null) {
                     $linhas = app(Travas::class)->animais([$maeId]);
                     $mae = $linhas->first();
                     if ($mae === null || (int) $mae->fazenda_id !== $fazendaId) {
                         throw new DomainException('Uma ou mais mães informadas não pertencem a esta Fazenda.');
                     }
-                    if ($mae->sexo === Animal::SEXO_A_SEXAR) {
-                        throw new DomainException("Informe o sexo do nº {$mae->id} em Animais antes.");
-                    }
-                    if ($mae->sexo !== Animal::SEXO_FEMEA) {
-                        throw new DomainException(RotuloDoAnimal::de($mae->sexo, $mae->categoria, (int) $mae->id, true).' não pode ser a mãe: é macho.');
-                    }
+                    MaeDoParto::conferir($mae);
                     PresencaNoRebanho::conferir($linhas, $dia);
+                    $intervaloConfirmado = IntervaloEntrePartos::conferir($fazendaId, $mae, $dia, true, $confirmaIntervaloCom);
                 }
 
                 $piqueteId = $mae?->piquete_id;
@@ -199,6 +197,7 @@ class NascimentoService
                     'animal_ids' => $animalIds,
                     'mortos' => $mortos,
                     'modo' => $modo,
+                    'prematuro' => $prematuro,
                     'data_nascimento' => $dia,
                     'chave_idempotencia' => $chave,
                 ]);
@@ -206,6 +205,7 @@ class NascimentoService
                 $this->registrarEvento('nascimento_registrado', $fazendaId, $chave, [
                     'tipo' => 'nascimento_registrado', 'nascimento_id' => $nascimento->id, 'animal_ids' => $animalIds,
                     'mae_id' => $maeId, 'mortos' => $mortos, 'modo' => $modo, 'data' => $dia,
+                    'prematuro' => $prematuro, 'intervalo_confirmado' => $intervaloConfirmado,
                 ], $usuarioId);
 
                 return ['reenvio_detectado' => false, 'nascimento' => $nascimento];
