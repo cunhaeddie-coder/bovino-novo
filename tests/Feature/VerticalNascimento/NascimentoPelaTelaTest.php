@@ -374,6 +374,8 @@ class NascimentoPelaTelaTest extends TestCase
     public function test_a_mae_que_ja_saiu_recusa_com_a_frase_da_inv_072_e_o_dia_da_saida_passa(): void
     {
         $vendida = $this->vaca(['status' => 'vendido', 'data_saida' => $this->dia(-4)]);
+        // a de antes da saída é outra mãe: dois partos da mesma mãe a menos de 330 dias são recusados (INV-073)
+        $outraVendida = $this->vaca(['status' => 'vendido', 'data_saida' => $this->dia(-4)]);
         $antes = $this->retrato();
 
         $this->recusado(
@@ -384,7 +386,7 @@ class NascimentoPelaTelaTest extends TestCase
 
         // controles: o dia da saída e o de antes entram
         $this->parir([['mae_id' => $vendida->id, 'sexo' => 'femea']], $this->dia(-4), 'no-dia-da-saida');
-        $this->parir([['mae_id' => $vendida->id, 'sexo' => 'macho']], $this->dia(-6), 'antes-da-saida');
+        $this->parir([['mae_id' => $outraVendida->id, 'sexo' => 'macho']], $this->dia(-6), 'antes-da-saida');
         $this->assertSame($antes['animais'] + 2, $this->retrato()['animais']);
     }
 

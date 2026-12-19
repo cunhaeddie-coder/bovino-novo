@@ -6,7 +6,10 @@ use App\Exceptions\FazendaNaoEncontrada;
 use App\Models\Animal;
 use App\Services\Concerns\AlteraCadastroDoAnimal;
 use App\Support\GruposDeAnimais;
+use App\Support\Rebanho\DiaDoNascimento;
 use App\Support\Rebanho\Identificacao;
+use App\Support\Rebanho\IntervaloEntrePartos;
+use App\Support\Rebanho\MaeDoParto;
 use App\Support\RotuloDoAnimal;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -260,14 +263,20 @@ class CorrecaoCadastroService
             $fatos[] = [substr((string) $m->data_marcacao, 0, 10), 2, (int) $m->id, "foi o rufião de um cio{$naFazenda} em ".$this->br($m->data_marcacao)];
         }
         // O parto: a cria (de qualquer origem) não desfeita e o nascimento com ela (o nascido morto não tem animal).
-        foreach (DB::table('animais')->where('fazenda_id', $fazendaId)->where('mae_id', $id)->where('status', '!=', 'desfeito')->orderBy('id')->get(['id', 'sexo', 'categoria', 'tipo_origem', 'data_entrada']) as $cria) {
-            $dia = $cria->data_entrada === null ? '' : substr((string) $cria->data_entrada, 0, 10);
-            $frase = $cria->tipo_origem === 'nascido_na_fazenda'
-                ? "teve um parto{$naFazenda} em ".$this->br($cria->data_entrada)
+        $crias = DB::table('animais')->where('fazenda_id', $fazendaId)->where('mae_id', $id)->where('status', '!=', 'desfeito')->orderBy('id')->get(['id', 'sexo', 'categoria', 'tipo_origem', 'data_entrada']);
+        // O dia do parto é o da raiz da cadeia de transferências (DPA3), nunca o `data_entrada` da cria que chegou por transferência.
+        $diasDaRaiz = DiaDoNascimento::dasCrias($crias->where('tipo_origem', 'nascido_na_fazenda')->pluck('id')->map(fn ($c) => (int) $c)->all());
+        foreach ($crias as $cria) {
+            $diaDoParto = $diasDaRaiz[(int) $cria->id] ?? null;
+            $dia = $cria->tipo_origem === 'nascido_na_fazenda'
+                ? ($diaDoParto ?? '')
+                : ($cria->data_entrada === null ? '' : substr((string) $cria->data_entrada, 0, 10));
+            $frase = $cria->tipo_origem === 'nascido_na_fazenda' && $diaDoParto !== null
+                ? "teve um parto{$naFazenda} em ".$this->br($diaDoParto)
                 : 'é mãe d'.RotuloDoAnimal::de($cria->sexo, $cria->categoria, (int) $cria->id).($naFazenda === '' ? '' : ",{$naFazenda}");
             $fatos[] = [$dia, 3, (int) $cria->id, $frase];
         }
-        $nascimentos = DB::table('nascimentos')->where('fazenda_id', $fazendaId)->where('mae_id', $id)
+        $nascimentos = DB::table('nascimentos')->where('fazenda_id', $fazendaId)->where('mae_id', $id)->where('mortos', '>', 0)
             ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'nascimentos.id')->where('desfazeres.tipo', 'nascimento'))
             ->orderBy('data_nascimento')->orderBy('id')->get(['id', 'data_nascimento']);
         foreach ($nascimentos as $n) {
@@ -295,12 +304,7 @@ class CorrecaoCadastroService
         if ($mae === null || (int) $mae->fazenda_id !== $fazendaId || $mae->status === 'desfeito') {
             throw new DomainException('A mãe escolhida não pertence a esta fazenda.');
         }
-        if ($mae->sexo === Animal::SEXO_A_SEXAR) {
-            throw new DomainException("Informe o sexo do nº {$mae->id} em Animais antes.");
-        }
-        if ($mae->sexo !== Animal::SEXO_FEMEA) {
-            throw new DomainException(RotuloDoAnimal::de($mae->sexo, $mae->categoria, (int) $mae->id, true).' não pode ser a mãe: é macho.');
-        }
+        MaeDoParto::conferir($mae);
 
         // Descendente dele (filha, neta, bisneta…): sobe a cadeia da mãe escolhida até achar o animal.
         $visitados = [];
@@ -313,6 +317,14 @@ class CorrecaoCadastroService
             $atual = DB::table('animais')->where('id', $atual->mae_id)->first(['id', 'mae_id']);
             if ($atual === null) {
                 break;
+            }
+        }
+
+        // O intervalo (DPA6, P1 = A): só o animal nascido na fazenda tem parto; só recusa o parto de 1 a 239 dias (F1 sem a F2).
+        if ($linha->tipo_origem === 'nascido_na_fazenda') {
+            $dia = DiaDoNascimento::dasCrias([(int) $linha->id])[(int) $linha->id] ?? null;
+            if ($dia !== null) {
+                IntervaloEntrePartos::conferir($fazendaId, $mae, $dia, false);
             }
         }
     }
