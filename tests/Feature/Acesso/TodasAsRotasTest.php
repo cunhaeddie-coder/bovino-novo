@@ -344,7 +344,9 @@ class TodasAsRotasTest extends TestCase
         $quemPassa = $this->quem;
         $this->quem = self::EMAIL_VAQUEIRO;
         if ($linha['acesso'] === 'campo') {
-            $resposta = $this->enviar($linha, $uri, $pedido, $fazendaDaLinha);
+            // O vaqueiro manda o pedido dele, montado de novo: o envio do campo tem a chave do aparelho, e a chave de um envio de outra
+            // pessoa recusa (LVQ5; revisão do PR #140). Com a mesma chave, o gerente do passo 3 seria recusado por isso, não por acesso.
+            $resposta = $this->enviar($linha, $uri, ($linha['pedido'])($c), $fazendaDaLinha);
             $this->assertTrue($resposta->isSuccessful(), "{$nome}: o vaqueiro deveria passar na linha de campo, veio {$resposta->getStatusCode()}: ".$resposta->getContent());
             $this->vaqueiroPassou++;
         } else {

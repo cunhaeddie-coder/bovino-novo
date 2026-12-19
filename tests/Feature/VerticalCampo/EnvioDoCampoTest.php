@@ -76,6 +76,22 @@ class EnvioDoCampoTest extends TestCase
         $this->assertSame('Cocho vazio', DB::table('envios_campo')->sole()->texto);
     }
 
+    // LVQ5 (cada um só vê o seu; revisão do PR #140): a chave e o conteúdo iguais, mas de outra pessoa da mesma fazenda, não devolvem
+    // o envio dela nem gravam a foto nele.
+    public function test_a_chave_de_um_envio_de_outra_pessoa_recusa_sem_devolver_o_envio(): void
+    {
+        $this->como('vaqueiro')->contar('chave-do-jose', ['texto' => 'Cocho vazio'])->assertStatus(201);
+        $antes = $this->retratoDoCampo();
+
+        $resposta = $this->como('gerente')->contar('chave-do-jose', ['texto' => 'Cocho vazio'], [$this->foto('b.jpg')]);
+
+        $resposta->assertStatus(422)->assertJsonPath('mensagem', 'A chave de reenvio já pertence a outro envio: nenhum efeito aplicado.')
+            ->assertJsonMissingPath('envio');
+        $this->assertSame($antes, $this->retratoDoCampo());
+        $this->assertSame(0, DB::table('envio_fotos')->count());
+        $this->assertSame($this->vaqueiroId, (int) DB::table('envios_campo')->sole()->usuario_id);
+    }
+
     public function test_a_chave_e_por_fazenda_e_a_mesma_chave_em_outra_fazenda_nao_e_reenvio(): void
     {
         $outra = $this->outraFazendaDoTitular();

@@ -67,7 +67,7 @@ class EnvioDoCampoService
         $f = $this->forma($dados, $fotos, $hoje);
 
         if ($existente = $this->pelaChave($fazendaId, $chave)) {
-            return $this->reenvio($existente, $f, $fotos);
+            return $this->reenvio($usuarioId, $existente, $f, $fotos);
         }
 
         try {
@@ -99,13 +99,13 @@ class EnvioDoCampoService
             });
         } catch (QueryException $e) {
             if ($e->getCode() === '23000' && ($existente = $this->pelaChave($fazendaId, $chave))) {
-                return $this->reenvio($existente, $f, $fotos);
+                return $this->reenvio($usuarioId, $existente, $f, $fotos);
             }
             throw $e;
         }
 
         if (isset($resultado['existente'])) {
-            return $this->reenvio($resultado['existente'], $f, $fotos);
+            return $this->reenvio($usuarioId, $resultado['existente'], $f, $fotos);
         }
 
         $this->gravarAsFotos($resultado['envio'], $f['fotos']);
@@ -337,13 +337,19 @@ class EnvioDoCampoService
     }
 
     /**
-     * A mesma chave: o mesmo conteúdo vale uma só vez (e grava as fotos que faltarem); outro conteúdo recusa, sem efeito.
+     * A mesma chave: o mesmo conteúdo, da mesma pessoa, vale uma só vez (e grava as fotos que faltarem); outro conteúdo, ou a chave de
+     * um envio de outra pessoa da fazenda, recusa sem efeito. Sem a conferência da pessoa, quem soubesse a chave de outro receberia o
+     * envio dele de volta e poderia pôr fotos nele (LVQ5: cada um só vê o seu; revisão do PR #140).
      *
      * @param  list<UploadedFile>  $fotos
      * @return array{reenvio_detectado: true, envio: EnvioCampo}
      */
-    private function reenvio(EnvioCampo $existente, array $f, array $fotos): array
+    private function reenvio(int $usuarioId, EnvioCampo $existente, array $f, array $fotos): array
     {
+        if ((int) $existente->usuario_id !== $usuarioId) {
+            throw new DomainException(self::FRASE_DA_CHAVE);
+        }
+
         $mesmo = $existente->tipo === $f['tipo'] && $existente->dia->format('Y-m-d') === $f['dia']
             && $existente->alvo_tipo === $f['alvo_tipo'] && ($existente->alvo_id === null ? null : (int) $existente->alvo_id) === $f['alvo_id']
             && $existente->conteudo == $f['conteudo'];
