@@ -38,6 +38,39 @@ final class ConversoesDoInsumo
         return new self($linhas);
     }
 
+    /**
+     * PDT-A2: as conversões de vários insumos numa consulta só (a lista), cada insumo com as suas. Quem não tem nenhuma vem com a coleção vazia.
+     *
+     * @param  array<int, int>  $insumoIds
+     * @return array<int, self> insumo_id => conversões
+     */
+    public static function dos(array $insumoIds): array
+    {
+        $insumoIds = array_values(array_unique($insumoIds));
+        $porInsumo = array_fill_keys($insumoIds, collect());
+        if ($insumoIds === []) {
+            return [];
+        }
+
+        $linhas = DB::table('conversoes_insumo as c')
+            ->leftJoin('desfazeres as d', fn ($j) => $j->on('d.registro_id', '=', 'c.id')->where('d.tipo', '=', 'conversao_insumo'))
+            ->whereIn('c.insumo_id', $insumoIds)
+            ->whereNull('d.id')
+            ->orderBy('c.id')
+            ->get(['c.*']);
+        foreach ($linhas->groupBy('insumo_id') as $insumoId => $doInsumo) {
+            $porInsumo[$insumoId] = $doInsumo->values();
+        }
+
+        return array_map(fn (Collection $conversoes) => new self($conversoes), $porInsumo);
+    }
+
+    /** O que o item da compra vale na unidade de hoje do insumo: a quantidade vezes o fator, a mesma conta do desfazer da compra (LP27). */
+    public function quantidadeHoje(int $itemId, float|string $quantidade): float
+    {
+        return round((float) $quantidade * $this->fator('item', $itemId), 2);
+    }
+
     /** O produto dos fatores das conversões que vieram depois do movimento (1 se nenhuma). */
     public function fator(string $tipo, int $id): float
     {

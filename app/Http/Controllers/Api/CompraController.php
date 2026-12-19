@@ -41,6 +41,10 @@ class CompraController extends Controller
         $origens = $this->detalhes->origensDasCompras((int) $dados['fazenda_id'], $compras);
         $compras->each(fn (Compra $c) => $c->setAttribute('origem', $origens[$c->id]));
 
+        // PDT-A1: os animais de cada compra, de uma vez só.
+        $animais = $this->detalhes->animaisDasCompras($compras);
+        $compras->each(fn (Compra $c) => $c->setAttribute('animais', $animais[$c->id]));
+
         // E4-A1.07 (DE3, DE11): a compra desfeita traz `desfeita: {em, por}` e o imposto lido como zero.
         $desfeitas = $this->desfeitas((int) $dados['fazenda_id'], $compras->pluck('id')->all());
         $compras->each(function (Compra $c) use ($desfeitas) {

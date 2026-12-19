@@ -10,6 +10,7 @@ use App\Services\CompraInsumoService;
 use App\Services\DesfazerCompraInsumoService;
 use App\Services\EstoqueDoInsumo;
 use App\Support\HojeDaFazenda;
+use App\Support\Insumo\ConversoesDoInsumo;
 use Illuminate\Http\Request;
 
 /**
@@ -36,11 +37,16 @@ class CompraInsumoController extends Controller
 
         $hoje = HojeDaFazenda::de((int) $dados['fazenda_id']);
 
-        $compras = CompraInsumo::where('fazenda_id', $dados['fazenda_id'])
+        $lidas = CompraInsumo::where('fazenda_id', $dados['fazenda_id'])
             ->with(['fornecedor:id,nome', 'itens.insumo:id,nome,unidade', 'desfeita.usuario:id,nome'])
             ->orderByDesc('data_compra')
             ->orderByDesc('id')
-            ->get()
+            ->get();
+
+        // PDT-A2: as conversões de todos os insumos da lista numa consulta só.
+        $conversoes = ConversoesDoInsumo::dos($lidas->pluck('itens')->flatten()->pluck('insumo_id')->all());
+
+        $compras = $lidas
             ->map(fn (CompraInsumo $compra) => [
                 'id' => $compra->id,
                 'data_compra' => $compra->data_compra,
@@ -48,7 +54,10 @@ class CompraInsumoController extends Controller
                 'fornecedor' => $compra->fornecedor ? ['id' => $compra->fornecedor->id, 'nome' => $compra->fornecedor->nome] : null,
                 'itens' => $compra->itens->map(fn ($item) => [
                     'insumo' => ['id' => $item->insumo->id, 'nome' => $item->insumo->nome, 'unidade' => $item->insumo->unidade],
+                    // PDT-A2 (DPT5): a unidade em que a compra foi feita e o que o desfazer tira hoje, na unidade de hoje do insumo.
+                    'unidade' => $conversoes[$item->insumo_id]->unidade('item', $item->id, $item->insumo->unidade),
                     'quantidade' => $item->quantidade,
+                    'quantidade_hoje' => number_format($conversoes[$item->insumo_id]->quantidadeHoje($item->id, $item->quantidade), 2, '.', ''),
                     'valor_unitario' => $item->valor_unitario,
                     'quantidade_embalagens' => $item->quantidade_embalagens,
                     'preco_embalagem' => $item->preco_embalagem,
