@@ -6,6 +6,8 @@ use App\Exceptions\FazendaNaoEncontrada;
 use App\Models\Desfazer;
 use App\Models\SessaoPesagem;
 use App\Services\Acesso;
+use App\Services\Campo\EnvioDoCampoService;
+use App\Services\Campo\ValidacaoService;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Travas;
 use App\Support\HojeDaFazenda;
@@ -45,8 +47,12 @@ class DesfazerPesagemService
         $animalIds = DB::table('pesagens')->where('sessao_pesagem_id', $sessaoId)->where('fazenda_id', $fazendaId)
             ->orderBy('animal_id')->pluck('animal_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
 
+        // O envio do campo que deu origem à sessão (LVQ9), lido aqui para ser a primeira trava (LVQ12).
+        $envioId = EnvioDoCampoService::envioDoFato($fazendaId, 'sessao_pesagem', $sessaoId);
+
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $sessaoId, $chave, $motivo, $hoje, $animalIds) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $sessaoId, $chave, $motivo, $hoje, $animalIds, $envioId) {
+                $envio = app(EnvioDoCampoService::class)->travarDoFato($envioId, 'sessao_pesagem', $sessaoId);
                 $travas = app(Travas::class);
                 $travas->animais($animalIds);
 
@@ -64,6 +70,7 @@ class DesfazerPesagemService
                 }
 
                 $desfazer = $this->gravar($sessao, $animalIds, $usuarioId, $chave, $motivo);
+                app(ValidacaoService::class)->devolver($envio, $usuarioId, 'fato_desfeito');
 
                 return ['reenvio_detectado' => false, 'desfazer' => $desfazer, 'sessao' => $sessao];
             });

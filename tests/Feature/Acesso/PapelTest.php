@@ -11,7 +11,7 @@ use LogicException;
 use Tests\TestCase;
 
 /**
- * DA11 (item 4, T32): o papel na fazenda. Só `dono` e `gerente`; um ativo por pessoa e fazenda; encerrar guarda a linha;
+ * DA11 (item 4, T32): o papel na fazenda. Só `dono`, `gerente` e `vaqueiro`; um ativo por pessoa e fazenda; encerrar guarda a linha;
  * a relação com a fazenda (`temRelacaoComFazenda`) e o `eu` contam só o papel ativo de fazenda não apagada.
  */
 class PapelTest extends TestCase
@@ -33,13 +33,13 @@ class PapelTest extends TestCase
         $papel->update(['ativo' => null, 'encerrado_em' => now(), 'motivo_encerramento' => $motivo]);
     }
 
-    public function test_o_papel_aceita_so_dono_e_gerente(): void
+    public function test_o_papel_aceita_so_dono_gerente_e_vaqueiro(): void
     {
         $ana = $this->pessoa('Ana');
         $fazenda = $this->fazenda('Boa Vista');
 
         Papel::create(['usuario_id' => $ana->id, 'fazenda_id' => $fazenda->id, 'papel' => 'dono']);
-        foreach (['vaqueiro', 'Dono', 'funcionario', ''] as $invalido) {
+        foreach (['Dono', 'funcionario', 'Vaqueiro', ''] as $invalido) {
             $this->assertThrows(
                 fn () => Papel::create(['usuario_id' => $this->pessoa('P'.md5($invalido))->id, 'fazenda_id' => $fazenda->id, 'papel' => $invalido]),
                 LogicException::class,

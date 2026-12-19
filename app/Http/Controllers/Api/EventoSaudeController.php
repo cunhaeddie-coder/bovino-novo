@@ -74,6 +74,7 @@ class EventoSaudeController extends Controller
             'certificado' => ['nullable', 'string'],
             'tipo_vacina' => ['nullable', 'string'],
             'epoca' => ['nullable', 'string'],
+            'envio_id' => ['nullable', 'integer'],
         ]);
 
         $resultado = $this->eventos->registrar(
@@ -88,7 +89,8 @@ class EventoSaudeController extends Controller
             $dados['certificado'] ?? null,
             $dados['tipo_vacina'] ?? null,
             $dados['epoca'] ?? null,
-            $dados['unidade'] ?? null
+            $dados['unidade'] ?? null,
+            isset($dados['envio_id']) ? (int) $dados['envio_id'] : null
         );
 
         return response()->json([

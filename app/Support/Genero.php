@@ -28,6 +28,7 @@ class Genero
         return match ($papel) {
             'dono' => $genero === self::FEMININO ? 'Produtora' : 'Produtor',
             'gerente' => 'Gerente',
+            'vaqueiro' => $genero === self::FEMININO ? 'Vaqueira' : 'Vaqueiro',
             default => ucfirst($papel),
         };
     }

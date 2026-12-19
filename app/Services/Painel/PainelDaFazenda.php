@@ -24,7 +24,7 @@ class PainelDaFazenda
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
         $avisos = [];
-        foreach ([$this->dadosACompletar($fazendaId), $this->contasPendentes($fazendaId)] as $aviso) {
+        foreach ([$this->dadosACompletar($fazendaId), $this->contasPendentes($fazendaId), $this->enviosAValidar($fazendaId)] as $aviso) {
             if ($aviso !== null) {
                 $avisos[] = $aviso;
             }
@@ -32,6 +32,14 @@ class PainelDaFazenda
 
         // Depois dos dois acima: os avisos da Pastagem (DAp8), os mesmos da rota do Manejo.
         return ['avisos' => [...$avisos, ...$this->pastagem->de($usuarioId, $fazendaId)]];
+    }
+
+    /** Pacote 7 (DE16): os envios do campo que esperam validação. O texto ("lançamentos do campo") fica no site. */
+    private function enviosAValidar(int $fazendaId): ?array
+    {
+        $quantidade = DB::table('envios_campo')->where('fazenda_id', $fazendaId)->where('situacao', 'a_validar')->count();
+
+        return $quantidade > 0 ? ['tipo' => 'envios_a_validar', 'quantidade' => $quantidade] : null;
     }
 
     /** A mesma conta do filtro `pendente=1` de AnimalController::index. */

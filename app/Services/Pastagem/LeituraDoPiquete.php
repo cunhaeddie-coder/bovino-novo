@@ -4,6 +4,7 @@ namespace App\Services\Pastagem;
 
 use App\Models\Animal;
 use App\Models\Piquete;
+use App\Services\Campo\RelatosDoAlvo;
 use App\Support\HojeDaFazenda;
 use App\Support\ResumoDoAnimal;
 use Illuminate\Support\Collection;
@@ -182,6 +183,11 @@ class LeituraDoPiquete
                 'usuario' => $nomes[$h->usuario_id] ?? null,
                 'alteracoes' => json_decode((string) $h->alteracoes, true),
             ];
+        }
+
+        // Pacote 7 (VC6 = A): os relatos do campo guardados sobre este piquete.
+        foreach (RelatosDoAlvo::de($fazendaId, 'piquete', $piqueteId) as $relato) {
+            $linhas[] = $relato;
         }
 
         // Do mais novo: o dia, depois a hora; no empate, o que entrou por último na lista.

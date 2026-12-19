@@ -47,7 +47,7 @@ class PesagemController extends Controller
         }
         $this->recusarCampoDesconhecido($request, array_merge(
             ['fazenda_id', 'modo', 'lote_id', 'data', 'chave_idempotencia'],
-            $modo === 'curral' ? ['pesagens'] : ['peso_total', 'quantidade'],
+            $modo === 'curral' ? ['pesagens', 'terminado_em'] : ['peso_total', 'quantidade'],
         ));
         $dia = $this->diaObrigatorio($request);
 
@@ -59,6 +59,7 @@ class PesagemController extends Controller
             // Sem `min:1`: a pesagem vazia tem a frase do serviço ("Pese ao menos um animal antes de terminar.").
             $regras += [
                 'lote_id' => ['nullable', 'integer'],
+                'terminado_em' => ['nullable', 'string'],
                 'pesagens' => ['nullable', 'array'],
                 'pesagens.*' => ['array'],
                 'pesagens.*.animal_id' => ['required', 'integer'],
@@ -77,7 +78,7 @@ class PesagemController extends Controller
         }
 
         $corpo = ['modo' => $modo, 'lote_id' => $dados['lote_id'] ?? null, 'data' => $dia, 'chave_idempotencia' => $dados['chave_idempotencia']]
-            + ($modo === 'curral' ? ['pesagens' => $dados['pesagens'] ?? []] : ['peso_total' => $dados['peso_total'], 'quantidade' => $dados['quantidade']]);
+            + ($modo === 'curral' ? ['pesagens' => $dados['pesagens'] ?? [], 'terminado_em' => $dados['terminado_em'] ?? null] : ['peso_total' => $dados['peso_total'], 'quantidade' => $dados['quantidade']]);
 
         $resultado = $pesagens->registrarSessao($request->user()->id, (int) $dados['fazenda_id'], $corpo);
 

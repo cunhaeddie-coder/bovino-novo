@@ -24,8 +24,9 @@ use Tests\TestCase;
  *  - se a rota recebe um registro da dona (no caminho, pelo 'tipo', ou no corpo, com 'registro_no_corpo' => true),
  *    a pessoa de fora chama de novo com o mesmo pedido (com os registros da dona), mas com a fazenda dela, e recebe a
  *    recusa igual ou o "não encontrado" do próprio registro (INV-029), sem as frases de acesso de antes, também sem efeito;
- *  - cada linha diz o 'acesso': 'operar' (dono e gerente) ou 'dono'. Na linha 'operar' quem passa é o gerente da fazenda da
- *    dona; na linha 'dono' o gerente chama primeiro e recebe a recusa igual, sem efeito, e depois a dona passa (2xx).
+ *  - cada linha diz o 'acesso': 'operar' (dono e gerente), 'campo' (dono, gerente e vaqueiro; a tela de campo, LVQ3) ou 'dono'. Na linha 'operar' quem passa é o gerente da fazenda da
+ *    dona; na linha 'campo' o gerente também passa; na linha 'dono' o gerente chama primeiro e recebe a recusa igual, sem efeito, e depois a dona passa (2xx).
+ *    O vaqueiro (LVQ3) recebe a recusa igual, sem efeito, em toda linha 'operar' e 'dono', e passa em toda 'campo'.
  *    Passar com o mesmo pedido prova que a recusa de cima foi de acesso, não de validação.
  * A recusa igual do id de registro do corpo (a dona manda o id de outra fazenda e o que não existe) é do `RegistroNoCorpoTest`; aqui,
  * a guarda de que toda chave `*_id` do pedido está declarada em `ids_no_corpo` (ou em `PUBLICOS_NO_CORPO`).
@@ -45,7 +46,7 @@ class TodasAsRotasTest extends TestCase
     use MontaElenco, RefreshDatabase;
 
     /** A lista única dos arquivos de rotas: o `RegistroInexistenteTest` e o `RegistroNoCorpoTest` a usam. Arquivo novo entra aqui, e nos três de uma vez. */
-    public const ARQUIVOS = ['Leituras', 'Dinheiro', 'Rebanho', 'Campo', 'Negocios', 'Equipe'];
+    public const ARQUIVOS = ['Leituras', 'Dinheiro', 'Rebanho', 'Campo', 'Negocios', 'Equipe', 'TelaDeCampo'];
 
     /** Com login, mas sem fazenda no pedido: cada uma com o motivo de ficar fora da tabela de acesso. */
     private const FORA_DA_TABELA = [
@@ -124,6 +125,8 @@ class TodasAsRotasTest extends TestCase
 
     private const EMAIL_GERENTE = 'gerente@elenco-rotas.test';
 
+    private const EMAIL_VAQUEIRO = 'vaqueiro@elenco-rotas.test';
+
     /** @var array<string,string> o token de cada pessoa: o login do site fecha a sessão anterior e tem limite de tentativas */
     private array $tokens = [];
 
@@ -133,6 +136,11 @@ class TodasAsRotasTest extends TestCase
     private int $gerentePassou = 0;
 
     private int $gerenteRecusado = 0;
+
+    /** Quantas linhas o vaqueiro passou (as de campo) e quantas ele foi recusado (as de operar e de dono). */
+    private int $vaqueiroPassou = 0;
+
+    private int $vaqueiroRecusado = 0;
 
     /** @return array{linhas: list<array<string,mixed>>, registros: array<string,\Closure>, a_preencher: list<string>} */
     private function arquivosDeLinhas(): array
@@ -206,9 +214,9 @@ class TodasAsRotasTest extends TestCase
 
         $semAcesso = array_values(array_map(
             fn (array $l) => $l['metodo'].' '.$l['caminho'],
-            array_filter($dados['linhas'], fn (array $l) => ! in_array($l['acesso'] ?? null, ['operar', 'dono'], true)),
+            array_filter($dados['linhas'], fn (array $l) => ! in_array($l['acesso'] ?? null, ['operar', 'campo', 'dono'], true)),
         ));
-        $this->assertSame([], $semAcesso, "linha sem o 'acesso' ('operar' ou 'dono'): diga quem passa na rota (DA12)");
+        $this->assertSame([], $semAcesso, "linha sem o 'acesso' ('operar', 'campo' ou 'dono'): diga quem passa na rota (DA12)");
 
         $semLinha = array_values(array_diff($rotas['com_login'], $linhas, $aPreencher, array_keys(self::FORA_DA_TABELA)));
         $this->assertSame([], $semLinha, 'rota nova com login sem linha no teste de acesso (Rotas/*.php) nem motivo para ficar fora');
@@ -251,6 +259,9 @@ class TodasAsRotasTest extends TestCase
         // Sinal positivo do gerente: cada linha conferida ou passou com ele (operar) ou o recusou (dono); as duas têm de existir.
         $this->assertGreaterThan(0, $this->gerentePassou, 'o gerente não passou em nenhuma linha de operar');
         $this->assertGreaterThan(0, $this->gerenteRecusado, 'o gerente não foi recusado em nenhuma linha de dono');
+        // O vaqueiro (LVQ3): recusado em toda linha de operar e de dono, e passa em toda de campo.
+        $this->assertGreaterThan(0, $this->vaqueiroRecusado, 'o vaqueiro não foi recusado em nenhuma linha');
+        $this->assertSame($conferidas, $this->vaqueiroPassou + $this->vaqueiroRecusado, 'as linhas em que o vaqueiro passou e as em que foi recusado devem somar as conferidas');
         $this->assertSame($conferidas, $this->gerentePassou + $this->gerenteRecusado, 'as linhas em que o gerente passou e as em que foi recusado devem somar as conferidas');
         $this->assertSame(
             count(array_filter($dados['linhas'], fn (array $l) => $l['pendente'] === null && $l['acesso'] === 'dono')),
@@ -268,10 +279,15 @@ class TodasAsRotasTest extends TestCase
         $this->elencoDoProdutor('Gerente da Dona', self::EMAIL_GERENTE, 'Fazenda do Gerente', 'SP', '11144477735');
         $gerente = $this->donoId;
         $this->tokens[self::EMAIL_GERENTE] = Usuario::findOrFail($gerente)->createToken('elenco')->plainTextToken;
+        $this->elencoDoProdutor('Vaqueiro da Dona', self::EMAIL_VAQUEIRO, 'Fazenda do Vaqueiro', 'MG', '12345678909');
+        $vaqueiro = $this->donoId;
+        $this->tokens[self::EMAIL_VAQUEIRO] = Usuario::findOrFail($vaqueiro)->createToken('elenco')->plainTextToken;
         $this->elencoDoProdutor('Dona do Elenco', self::EMAIL_DONA, 'Fazenda da Dona', 'MT', '52998224725');
         $this->tokens[self::EMAIL_DONA] = Usuario::findOrFail($this->donoId)->createToken('elenco')->plainTextToken;
         // O gerente da fazenda da dona, com o papel criado direto (como no `AcessoTest`).
         Papel::create(['usuario_id' => $gerente, 'fazenda_id' => $this->fazendaId, 'papel' => 'gerente']);
+        // O vaqueiro da fazenda da dona (LVQ1): passa só nas linhas de campo.
+        Papel::create(['usuario_id' => $vaqueiro, 'fazenda_id' => $this->fazendaId, 'papel' => 'vaqueiro']);
 
         // A dona tem o plano que libera Inteligência de Mercado: sem ele a própria dona seria recusada (recusa de plano, não de acesso).
         Feature::for(Fazenda::findOrFail($this->fazendaId))->activate(IntelligenciaMercadoService::FEATURE);
@@ -319,10 +335,25 @@ class TodasAsRotasTest extends TestCase
 
             $this->quem = self::EMAIL_DONA;
         } else {
-            // Numa rota de operar quem passa é o gerente, não a dona (F6): rota de operar que não passa com ele é achado.
+            // Numa rota de operar ou de campo quem passa é o gerente, não a dona (F6): rota que não passa com ele é achado.
             $this->quem = self::EMAIL_GERENTE;
             $this->gerentePassou++;
         }
+
+        // 2c) o vaqueiro (LVQ3): recusa igual em toda linha de operar e de dono, sem efeito; passa nas de campo.
+        $quemPassa = $this->quem;
+        $this->quem = self::EMAIL_VAQUEIRO;
+        if ($linha['acesso'] === 'campo') {
+            $resposta = $this->enviar($linha, $uri, $pedido, $fazendaDaLinha);
+            $this->assertTrue($resposta->isSuccessful(), "{$nome}: o vaqueiro deveria passar na linha de campo, veio {$resposta->getStatusCode()}: ".$resposta->getContent());
+            $this->vaqueiroPassou++;
+        } else {
+            $efeitos = Efeitos::de(fn () => $this->enviar($linha, $uri, $pedido, $fazendaDaLinha));
+            $this->assertRecusaIgual($efeitos->retorno, "{$nome}: o vaqueiro numa ação de {$linha['acesso']}");
+            $efeitos->nadaNovo("{$nome}: o vaqueiro numa ação de {$linha['acesso']}");
+            $this->vaqueiroRecusado++;
+        }
+        $this->quem = $quemPassa;
 
         // 3) quem pode, com o mesmo pedido, passa: prova que as recusas de cima foram de acesso, não de validação.
         $resposta = $this->enviar($linha, $uri, $pedido, $fazendaDaLinha);

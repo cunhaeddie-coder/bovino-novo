@@ -48,7 +48,7 @@ class ConviteController extends Controller
         ], [
             'nome' => ['required', 'string', 'min:2', 'max:80'],
             'email' => ['required', 'string'],
-            'papel' => ['required', Rule::in(['dono', 'gerente'])],
+            'papel' => ['required', Rule::in(['dono', 'gerente', 'vaqueiro'])],
             'chave_idempotencia' => ['required', 'string', 'max:80'],
         ], [
             'nome.*' => 'Informe um nome de 2 a 80 letras.',

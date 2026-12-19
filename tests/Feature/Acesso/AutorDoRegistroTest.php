@@ -10,6 +10,8 @@ use App\Models\Insumo;
 use App\Models\Lote;
 use App\Models\Papel;
 use App\Models\Usuario;
+use App\Services\Campo\EnvioDoCampoService;
+use App\Services\Campo\ValidacaoService;
 use App\Services\CompraInsumoService;
 use App\Services\CompraService;
 use App\Services\ConfiguracaoPlataformaService;
@@ -524,5 +526,40 @@ class AutorDoRegistroTest extends TestCase
         $linha = collect($this->pedir('GET', '/api/funcionarios')->assertOk()->json('funcionarios'))->firstWhere('id', $funcionario->id);
         $this->assertSame('Beto Gerente', $linha['registrado_por']);
         $this->assertSame(['em' => '2026-09-20', 'por' => 'Ana Dona'], $linha['desligado']);
+    }
+
+    public function test_o_envio_do_campo_grava_o_vaqueiro_no_recebimento_e_o_gerente_em_cada_resolucao(): void
+    {
+        $vaqueiro = Usuario::create(['nome' => 'José Pereira', 'email' => 'jose@autor.test']);
+        Papel::create(['usuario_id' => $vaqueiro->id, 'fazenda_id' => $this->fazenda, 'papel' => 'vaqueiro']);
+        $campo = app(EnvioDoCampoService::class);
+        $validacao = app(ValidacaoService::class);
+        $a = $this->animal(3141.00);
+
+        $pesagem = null;
+        $this->gravaOAutor(function () use (&$pesagem, $campo, $vaqueiro, $a) {
+            $pesagem = $campo->receber($vaqueiro->id, $this->fazenda, [
+                'tipo' => 'pesagem', 'chave_idempotencia' => 'autor-campo-pesagem', 'dia' => '2026-09-10', 'pesagens' => [['animal_id' => $a->id, 'peso' => 377.5]],
+            ])['envio'];
+        }, $vaqueiro, 'envio_recebido');
+        $relato = null;
+        $this->gravaOAutor(function () use (&$relato, $campo, $vaqueiro) {
+            $relato = $campo->receber($vaqueiro->id, $this->fazenda, [
+                'tipo' => 'ocorrencia', 'chave_idempotencia' => 'autor-campo-relato', 'dia' => '2026-09-10', 'alvo_tipo' => 'outro', 'texto' => 'Cerca caída',
+            ])['envio'];
+        }, $vaqueiro, 'envio_recebido');
+
+        // A sessão e a pesagem ficam com quem pesou (o vaqueiro); a validação, com o gerente, que validou.
+        $marca = $this->marca();
+        $validacao->validar($this->gerente->id, $this->fazenda, $pesagem->id);
+        $novos = $this->eventosDepoisDe($marca)->groupBy('tipo');
+        $this->assertSame([$this->gerente->id], $novos['envio_validado']->pluck('usuario_id')->all(), 'a validação é de quem validou');
+        $this->assertSame([$vaqueiro->id], $novos['pesagem_registrada']->pluck('usuario_id')->all(), 'o evento da pesagem é de quem pesou');
+        $this->assertSame($vaqueiro->id, (int) DB::table('sessoes_pesagem')->value('usuario_id'));
+        $this->assertSame($this->gerente->id, (int) DB::table('sessoes_pesagem')->value('validado_por'));
+
+        $this->gravaOAutor(fn () => $validacao->guardarComoRelato($this->gerente->id, $this->fazenda, $relato->id), $this->gerente, 'envio_relato');
+        $this->gravaOAutor(fn () => $validacao->voltarParaAValidar($this->gerente->id, $this->fazenda, $relato->id), $this->gerente, 'envio_reaberto');
+        $this->gravaOAutor(fn () => $validacao->descartar($this->gerente->id, $this->fazenda, $relato->id, 'Já consertada'), $this->gerente, 'envio_descartado');
     }
 }

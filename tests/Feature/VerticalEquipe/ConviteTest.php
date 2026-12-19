@@ -172,7 +172,7 @@ class ConviteTest extends TestCase
     {
         $this->como($this->ana);
 
-        foreach ([['papel' => 'vaqueiro'], ['email' => 'isto-nao-e-email'], ['nome' => ''], ['chave_idempotencia' => '']] as $troca) {
+        foreach ([['papel' => 'peao'], ['email' => 'isto-nao-e-email'], ['nome' => ''], ['chave_idempotencia' => '']] as $troca) {
             Efeitos::de(fn () => $this->convidar(troca: $troca)->assertStatus(422))->nadaNovo(json_encode($troca));
         }
         Mail::assertNothingSent();
@@ -184,7 +184,7 @@ class ConviteTest extends TestCase
         $casos = [
             'nome' => [['nome' => ''], 'Informe um nome de 2 a 80 letras.'],
             'email' => [['email' => 'isto-nao-e-email'], 'Informe um e-mail válido.'],
-            'papel' => [['papel' => 'vaqueiro'], 'Escolha o papel.'],
+            'papel' => [['papel' => 'peao'], 'Escolha o papel.'],
             'chave_idempotencia' => [['chave_idempotencia' => ''], 'Pedido inválido. Recarregue a página e tente de novo.'],
         ];
 

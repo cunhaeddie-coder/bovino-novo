@@ -39,6 +39,8 @@ class FazendaService
 
     public const NOME_NAO_CONFERE = 'Digite o nome da fazenda para confirmar.';
 
+    public const CONTA_DE_VAQUEIRO_NAO_CRIA = 'Esta conta é de vaqueiro e não cria fazenda. Crie a fazenda com outro e-mail.';
+
     public const GERENTE_NAO_CRIA = 'Esta conta é de gerente da %s e não cria fazenda. Para cadastrar a sua fazenda, crie uma conta de produtor com outro e-mail.';
 
     public static function fraseDoGerente(string $nomeDaFazenda): string
@@ -56,6 +58,15 @@ class FazendaService
     {
         $papeis = Papel::ativos()->where('usuario_id', $usuarioId)->where('papel', 'gerente')
             ->when($exceto !== null, fn ($q) => $q->where('fazenda_id', '!=', $exceto))
+            ->whereIn('fazenda_id', Fazenda::naoApagadas()->select('id'))->with('fazenda')->get();
+
+        return $papeis->isEmpty() ? null : (string) $papeis->map(fn (Papel $p) => $p->fazenda->nomeNaFrase())->sort()->first();
+    }
+
+    /** O nome na frase da primeira fazenda (por nome) onde a conta é vaqueiro ativo, ou `null` (LVQ2, VC2 = A). */
+    public function fazendaOndeEVaqueiro(int $usuarioId): ?string
+    {
+        $papeis = Papel::ativos()->where('usuario_id', $usuarioId)->where('papel', 'vaqueiro')
             ->whereIn('fazenda_id', Fazenda::naoApagadas()->select('id'))->with('fazenda')->get();
 
         return $papeis->isEmpty() ? null : (string) $papeis->map(fn (Papel $p) => $p->fazenda->nomeNaFrase())->sort()->first();
@@ -92,6 +103,11 @@ class FazendaService
         // FM7 = A: a conta de motorista não cria fazenda; a recusa vem antes de contar no limite.
         if ($exigirEmailConfirmado && app(MotoristaService::class)->ehMotorista($usuario->id)) {
             throw new DomainException(MotoristaService::CONTA_DE_MOTORISTA_NAO_CRIA);
+        }
+
+        // VC2 = A: a conta de vaqueiro não cria fazenda (uma conta, um papel).
+        if ($exigirEmailConfirmado && $this->fazendaOndeEVaqueiro($usuario->id) !== null) {
+            throw new DomainException(self::CONTA_DE_VAQUEIRO_NAO_CRIA);
         }
 
         // O limite é do pedido de gente (a ferramenta da agência não passa por ele) e conta aqui, antes da transação.
@@ -159,6 +175,10 @@ class FazendaService
                 // FM7 = A: a conta de motorista não cria fazenda (uma conta, um papel).
                 if (app(MotoristaService::class)->ehMotorista($usuario->id)) {
                     throw new DomainException(MotoristaService::CONTA_DE_MOTORISTA_NAO_CRIA);
+                }
+                // VC2 = A: a conta de vaqueiro não cria fazenda.
+                if ($this->fazendaOndeEVaqueiro($usuario->id) !== null) {
+                    throw new DomainException(self::CONTA_DE_VAQUEIRO_NAO_CRIA);
                 }
             }
 

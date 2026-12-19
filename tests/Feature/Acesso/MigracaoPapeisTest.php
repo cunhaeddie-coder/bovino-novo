@@ -103,7 +103,7 @@ class MigracaoPapeisTest extends TestCase
         $base = ['usuario_id' => $ana->id, 'fazenda_id' => $fazenda->id];
 
         $recusas = [
-            'papel fora da lista' => $base + ['papel' => 'vaqueiro'],
+            'papel fora da lista' => $base + ['papel' => 'peao'],
             'ativo false' => $base + ['papel' => 'dono', 'ativo' => false],
             'encerrado com ativo' => $base + ['papel' => 'dono', 'encerrado_em' => now()],
             'ativo nulo sem data' => $base + ['papel' => 'dono', 'ativo' => null],
@@ -129,7 +129,7 @@ class MigracaoPapeisTest extends TestCase
     {
         $papel = Papel::create(['usuario_id' => $this->pessoa('Ana')->id, 'fazenda_id' => $this->fazenda('Boa Vista')->id, 'papel' => 'gerente']);
 
-        $this->assertThrows(fn () => $papel->fresh()->update(['papel' => 'vaqueiro']), LogicException::class);
+        $this->assertThrows(fn () => $papel->fresh()->update(['papel' => 'peao']), LogicException::class);
         $this->assertThrows(fn () => $papel->fresh()->update(['encerrado_em' => now()]), LogicException::class);
 
         $papel->fresh()->update(['ativo' => null, 'encerrado_em' => now(), 'motivo_encerramento' => 'tirado']);
@@ -187,19 +187,19 @@ class MigracaoPapeisTest extends TestCase
         $ana = $this->pessoa('Ana');
         $fazenda = $this->fazenda('Boa Vista');
         $migracao->down();
-        DB::table('papeis')->insert(['usuario_id' => $ana->id, 'fazenda_id' => $fazenda->id, 'papel' => 'vaqueiro', 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('papeis')->insert(['usuario_id' => $ana->id, 'fazenda_id' => $fazenda->id, 'papel' => 'peao', 'created_at' => now(), 'updated_at' => now()]);
 
         try {
             $migracao->up();
             $this->fail('a conferência devia parar a migração');
         } catch (RuntimeException $e) {
-            $this->assertStringContainsString('vaqueiro', $e->getMessage());
+            $this->assertStringContainsString('peao', $e->getMessage());
             $this->assertStringContainsString('nada foi mudado', $e->getMessage());
         }
         $this->assertFalse(Schema::hasColumn('papeis', 'ativo'));
         $this->assertFalse(Schema::hasColumn('fazendas', 'apagada_em'));
         $this->assertFalse(Schema::hasColumn('eventos_dominio', 'usuario_id'));
-        $this->assertSame('vaqueiro', DB::table('papeis')->value('papel'));
+        $this->assertSame('peao', DB::table('papeis')->value('papel'));
     }
 
     public function test_a_conferencia_para_sem_mudar_nada_quando_a_mesma_pessoa_tem_duas_linhas_na_mesma_fazenda(): void

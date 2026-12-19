@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Animal;
 use App\Models\Morte;
 use App\Models\Papel;
+use App\Services\Campo\EnvioDoCampoService;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
 use App\Support\Rebanho\PresencaNoRebanho;
@@ -53,7 +54,7 @@ class MorteService
      * guarda o lote e o piquete. Só ativo, no rebanho no dia, não depois de hoje. Desfazer: `Desfazer\DesfazerMorteService` (a morte) e
      * `VoltaAoRebanhoService` (o sumiço).
      */
-    public function registrar(int $usuarioId, int $fazendaId, array $animalIds, string $causa, string $dataMorte, string $chaveIdempotencia, string $tipo = 'morte', ?string $observacao = null, ?string $causaOutra = null): array
+    public function registrar(int $usuarioId, int $fazendaId, array $animalIds, string $causa, string $dataMorte, string $chaveIdempotencia, string $tipo = 'morte', ?string $observacao = null, ?string $causaOutra = null, ?int $envioId = null): array
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
@@ -79,7 +80,8 @@ class MorteService
         }
 
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $causa, $tipo, $observacao, $dataSaida, $chaveIdempotencia) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $causa, $tipo, $observacao, $dataSaida, $chaveIdempotencia, $envioId, $hoje) {
+                $envio = $envioId !== null ? app(EnvioDoCampoService::class)->travarParaLancar($fazendaId, $envioId, $hoje) : null;
                 // DAp15, regra 1: os animais travados só pela chave, em ordem de id; a fazenda e o `status` se
                 // conferem em PHP, nas linhas travadas (que vêm atuais). Sem filtro de `status` na consulta (M1).
                 $linhas = app(Travas::class)->animais(array_map('intval', $animalIds));
@@ -130,6 +132,10 @@ class MorteService
                     'tipo' => $tipo, 'morte_id' => $morte->id,
                     'animal_ids' => array_values($animalIds), 'causa' => $causa,
                 ], $usuarioId);
+
+                if ($envio !== null) {
+                    app(EnvioDoCampoService::class)->marcarLancado($envio, 'morte', (int) $morte->id, $usuarioId);
+                }
 
                 return ['reenvio_detectado' => false, 'morte' => $morte];
             });

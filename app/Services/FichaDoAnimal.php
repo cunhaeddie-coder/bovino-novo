@@ -16,6 +16,7 @@ use App\Models\ReclassificacaoCategoria;
 use App\Models\ReclassificacaoFinalidade;
 use App\Models\Troca;
 use App\Models\Usuario;
+use App\Services\Campo\RelatosDoAlvo;
 use App\Support\HojeDaFazenda;
 use App\Support\Rebanho\Desfeitos;
 use App\Support\Rebanho\DiaDoNascimento;
@@ -47,6 +48,8 @@ class FichaDoAnimal
             $this->itensDoAnimal($animal),
             $this->compraDesfeita($animal),
             $this->vendaAnulada($animal),
+            // Pacote 7 (VC6 = A): o relato do campo guardado sobre este animal, com o `_id` do envio para a ordem.
+            array_map(fn (array $r) => $r + ['_id' => $r['envio_id']], RelatosDoAlvo::de($fazendaId, 'animal', $animalId)),
         ));
 
         // E4-A2.08 (LC2.24, RB5): o histórico de antes segue a cadeia de transferências (A, B, C), marcado com a fazenda de cada

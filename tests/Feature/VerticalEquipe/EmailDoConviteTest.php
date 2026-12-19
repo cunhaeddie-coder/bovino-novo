@@ -73,4 +73,17 @@ class EmailDoConviteTest extends TestCase
 
         $this->email('gerente', 'AC')->assertSeeInText('O convite vale até 16/12/2026');
     }
+
+    /** FEQ1: o convite de vaqueiro traz a frase do vaqueiro no lugar da do gerente. */
+    public function test_o_convite_de_vaqueiro_traz_a_frase_da_feq1(): void
+    {
+        $email = $this->email('vaqueiro', nome: 'José Pereira');
+
+        foreach (['assertSeeInHtml', 'assertSeeInText'] as $confere) {
+            $email->$confere('Olá, José. Ana Ribeiro convidou você para a equipe da Fazenda Boa Esperança, no Bovino, como vaqueiro.');
+            $email->$confere('Como vaqueiro, você pesa no curral e conta o que viu no campo, mesmo sem sinal. O produtor ou o gerente confere o que você manda antes de entrar.');
+        }
+        $email->assertDontSeeInText('você registra e consulta toda a operação da fazenda');
+        $email->assertDontSeeInText('também cuida da equipe');
+    }
 }
