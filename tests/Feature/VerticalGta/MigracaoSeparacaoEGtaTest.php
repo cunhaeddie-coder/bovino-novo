@@ -178,6 +178,22 @@ class MigracaoSeparacaoEGtaTest extends TestCase
         $this->assertSame(3, DB::table('separacoes_venda')->count());
     }
 
+    public function test_o_down_para_com_o_valor_final_preenchido_e_desce_quando_ele_some(): void
+    {
+        $fazenda = $this->fazenda();
+        $concluida = $this->separacao($fazenda, 'sep-valor-final');
+
+        DB::table('separacoes_venda')->where('id', $concluida)->update(['valor_final' => 38500.50]);
+        $this->assertStringContainsString('valor final', $this->recusaDescer());
+        $this->assertTrue(Schema::hasColumn('separacoes_venda', 'valor_final'));
+        $this->assertEqualsWithDelta(38500.50, (float) DB::table('separacoes_venda')->where('id', $concluida)->value('valor_final'), 0.001);
+
+        // O controle: sem o valor final, a descida passa.
+        DB::table('separacoes_venda')->where('id', $concluida)->update(['valor_final' => null]);
+        $this->migracao()->down();
+        $this->assertFalse(Schema::hasColumn('separacoes_venda', 'valor_final'));
+    }
+
     public function test_o_down_para_com_um_desfazer_dos_tipos_novos(): void
     {
         $fazenda = $this->fazenda();

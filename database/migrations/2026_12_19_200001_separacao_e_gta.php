@@ -36,6 +36,7 @@ return new class extends Migration
         $separacoesCanceladas = DB::table('separacoes_venda')->whereNotNull('cancelada_em')->count();
         $comComprador = DB::table('separacoes_venda')->whereNotNull('comprador')->count();
         $viraramGta = DB::table('separacoes_venda')->whereNotNull('gta_id')->count();
+        $comValorFinal = DB::table('separacoes_venda')->whereNotNull('valor_final')->count();
         $desfazeres = DB::table('desfazeres')->whereIn('tipo', self::TIPOS_NOVOS)->count();
 
         $motivos = [];
@@ -47,6 +48,9 @@ return new class extends Migration
         }
         if ($viraramGta > 0) {
             $motivos[] = "{$viraramGta} separação(ões) que virou(aram) GTA";
+        }
+        if ($comValorFinal > 0) {
+            $motivos[] = "{$comValorFinal} separação(ões) concluída(s) com o valor final";
         }
         if ($desfazeres > 0) {
             $motivos[] = "{$desfazeres} desfazer(es) de GTA ou de separação";

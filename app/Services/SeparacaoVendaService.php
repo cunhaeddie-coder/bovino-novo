@@ -239,6 +239,11 @@ class SeparacaoVendaService
             return DB::transaction(function () use ($usuarioId, $separacaoId, $fazendaId, $motivo, $chaveIdempotencia, $hoje) {
                 $separacao = SeparacaoVenda::lockForUpdate()->findOrFail($separacaoId);
 
+                // Dois pedidos com a mesma chave ao mesmo tempo: o que esperou a trava acha o evento do primeiro e é o reenvio.
+                if ($this->eventoDaChave($fazendaId, $chaveIdempotencia, 'separacao_venda_cancelada', $separacaoId) !== null) {
+                    return ['reenvio_detectado' => true, 'separacao' => $separacao];
+                }
+
                 if ($separacao->status !== 'aberta') {
                     throw new DomainException(match ($separacao->status) {
                         'cancelada' => 'Esta separação já foi cancelada em '.Carbon::createFromFormat('!Y-m-d', $hoje->diaDe($separacao->cancelada_em))->format('d/m/Y').'.',

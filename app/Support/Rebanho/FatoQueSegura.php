@@ -170,7 +170,7 @@ final class FatoQueSegura
                 'reclassificacao_finalidade' => fn () => $this->reclassificacao('reclassificacao_finalidade', 'reclassificacoes_finalidade', $fazendas, $ids, $desde),
                 'venda' => fn () => $this->venda($fazendas, $ids, $desde),
                 'separacao_venda' => fn () => $this->deVarios('separacao_venda', 'separacoes_venda', 'data_separacao', $fazendas, $ids, $desde, fn ($q) => $q->where('status', 'aberta')),
-                'gta' => fn () => $this->deVarios('gta', 'gtas', 'data_emissao', $fazendas, $ids, $desde, fn ($q) => $q->whereIn('status', ['emitida', 'concluida'])),
+                'gta' => fn () => $this->gta($fazendas, $ids, $desde),
                 'morte' => fn () => $this->morte($fazendas, $ids, $desde),
                 'sumico' => fn () => $this->sumico($fazendas, $ids, $desde),
                 'transferencia' => fn () => $this->transferencia($ids, $desde),
@@ -383,6 +383,22 @@ final class FatoQueSegura
             ->get(['id', 'fazenda_id', 'animal_ids', 'created_at as dia']);
 
         return $this->primeiroComAnimal($tipo, $linhas, $ids, fn ($l) => $this->horario((int) $l->fazenda_id)->diaDe($l->dia), $desde);
+    }
+
+    /**
+     * A GTA emitida segura pelo dia da emissão; a concluída, pelo dia da venda que ela fez (a conclusão pode cair dias depois da
+     * emissão, e é nela que a GTA passa a valer para o fato). Como a venda da GTA não segura sozinha (LSV7), é esta linha que segura.
+     */
+    private function gta(array $fazendas, array $ids, string $desde): ?array
+    {
+        $dia = 'case when gtas.status = \'concluida\' and vendas.data_venda is not null then vendas.data_venda else gtas.data_emissao end';
+        $linhas = DB::table('gtas')->leftJoin('vendas', 'vendas.id', '=', 'gtas.venda_id')
+            ->whereIn('gtas.fazenda_id', $fazendas)->whereIn('gtas.status', ['emitida', 'concluida'])
+            ->whereRaw("{$dia} >= ?", [$desde])
+            ->orderByRaw($dia)->orderBy('gtas.id')
+            ->get(['gtas.id as id', 'gtas.animal_ids as animal_ids', DB::raw("{$dia} as dia")]);
+
+        return $this->primeiroComAnimal('gta', $linhas, $ids, fn ($l) => substr((string) $l->dia, 0, 10), $desde);
     }
 
     private function venda(array $fazendas, array $ids, string $desde): ?array

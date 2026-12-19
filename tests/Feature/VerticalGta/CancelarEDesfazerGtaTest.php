@@ -105,6 +105,39 @@ class CancelarEDesfazerGtaTest extends TestCase
         $this->recusado(fn () => $this->concluir($gta));
     }
 
+    public function test_o_cancelar_que_esperou_a_trava_com_a_mesma_chave_e_o_reenvio_e_nao_a_recusa_de_ja_cancelada(): void
+    {
+        [$gta] = $this->gta();
+        $this->gtas()->cancelar($this->bruno, $gta->id, 'duplicada', 'canc-corrida');
+
+        // O reenvio em sequência. A corrida de verdade (o segundo pedido espera a trava e acha o evento do primeiro dentro da transação)
+        // é a mesma conferência feita sob a trava; ela só se prova com dois processos (MySQL).
+        $r = $this->gtas()->cancelar($this->bruno, $gta->id, 'duplicada', 'canc-corrida');
+        $this->assertTrue($r['reenvio_detectado']);
+
+        // O controle: outra chave cai na recusa de "já cancelada".
+        $this->recusado(fn () => $this->gtas()->cancelar($this->bruno, $gta->id, 'duplicada', 'canc-outra'), 'Esta GTA já foi cancelada em '.$this->br($this->hoje()).'.');
+        $this->assertCount(1, $this->eventos('gta_cancelada'));
+    }
+
+    public function test_a_gta_concluida_dias_depois_da_emissao_segura_o_desfazer_do_fato_do_meio(): void
+    {
+        [$gta, $ids] = $this->gta('gta-meio', $this->dia(-9));
+        $this->concluir($gta, $this->dia(-5));
+
+        // Um fato de 3 dias depois da emissão e antes da conclusão: a GTA ainda não valia nele; um fato de antes da emissão também não é segurado.
+        $this->assertNull(FatoQueSegura::primeiro($ids, $this->dia(-4)));
+        $fato = FatoQueSegura::primeiro($ids, $this->dia(-6));
+        $this->assertSame('gta', $fato['tipo'], 'a GTA concluída segura o fato anterior à conclusão, mesmo depois da emissão');
+        $this->assertSame($this->dia(-5), $fato['data']);
+        $this->assertSame("Não dá para desfazer: o boi nº {$ids[0]} foi vendido pela GTA de ".$this->br($this->dia(-9)).'. Desfaça a conclusão da GTA antes.', FraseDoFato::de($fato), 'a frase mostra o dia da emissão (-9), não o da conclusão (-5)');
+
+        // O controle: sem a conclusão (GTA emitida e não concluída), segura pelo dia da emissão.
+        [$aberta, $idsAbertos] = $this->gta('gta-aberta-meio', $this->dia(-8));
+        $this->assertSame($this->dia(-8), FatoQueSegura::primeiro($idsAbertos, $this->dia(-10))['data']);
+        $this->assertNull(FatoQueSegura::primeiro($idsAbertos, $this->dia(-7)));
+    }
+
     public function test_a_gta_concluida_nao_se_cancela_e_manda_desfazer_a_conclusao(): void
     {
         [$gta] = $this->gta();

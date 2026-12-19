@@ -253,6 +253,12 @@ class GtaService
         return DB::transaction(function () use ($usuarioId, $gtaId, $fazendaId, $motivo, $chaveIdempotencia, $hoje) {
             $gta = Gta::lockForUpdate()->findOrFail($gtaId);
 
+            // Dois pedidos com a mesma chave ao mesmo tempo: o que esperou a trava acha o evento do primeiro e é o reenvio (200).
+            $evento = EventoDominio::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia.':evento')->first();
+            if ($evento !== null && $evento->tipo === 'gta_cancelada' && (int) ($evento->payload['gta_id'] ?? 0) === $gtaId) {
+                return ['reenvio_detectado' => true, 'gta' => $gta];
+            }
+
             if ($gta->status !== 'emitida') {
                 throw new DomainException(match ($gta->status) {
                     'cancelada' => 'Esta GTA já foi cancelada em '.Carbon::createFromFormat('!Y-m-d', $hoje->diaDe($gta->cancelada_em))->format('d/m/Y').'.',
