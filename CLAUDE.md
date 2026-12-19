@@ -76,7 +76,7 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
 - A suíte de tela inteira roda na CI de cada PR, não no computador local. No local, ela roda inteira só quando a CI não consegue conferir.
   - **Exceção à regra da agência de 02/12/2026**, que pede a suíte lenta inteira no local antes do PR.
   - **No local, durante a tarefa** (produtor, 19/12/2026: tirar a espera do implementador), rodam só os arquivos de tela criados ou mudados, num tamanho só: o `computador`, ou o `celular` quando o conserto é do celular. O outro tamanho e os arquivos vizinhos, mesmo quando a mudança mexe numa peça comum, ficam para a CI do PR, e o que ela achar volta como conserto. O lint, o `npm run unidade`, os tipos e o build continuam inteiros antes do PR.
-  - **O vídeo** de cada teste de tela fica só quando ele falha (`retain-on-failure`, 19/12/2026). O rastro e a foto da falha continuam.
+  - **Sem vídeo** nos testes de tela (`video: "off"`, produtor, 19/12/2026): o `retain-on-failure` gravava todo teste e só apagava depois, sem ganhar tempo. O rastro e a foto da falha continuam.
   - A CI do site testa contra o branch da API de mesmo nome (B0), e contra a `main` quando ele não existe: o branch do site e o da API de um mesmo item têm o mesmo nome. O merge da API apaga o branch dela no GitHub, senão a CI do site continua usando o branch velho (decisão do produtor, 08/12/2026). Depois do merge da API, a CI do site roda de novo, já contra a `main`, antes do merge do site.
 - Falha que some ao repetir:
   1. antes de repetir, copiar para fora do projeto a pasta de cada falha em `test-results/` (foto, `error-context.md`, `trace.zip`);
@@ -142,7 +142,7 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
   - `npm run lint`, `npm run unidade` e `npm run build`. A CI roda os três, e o `unidade` traz regras do código que o lint não pega (a DSr1: nome de horário só em `lib/horario.ts`). Ele ficou de fora do PR #45 e quebrou a CI (09/12/2026).
   - `npm run typecheck`: num worktree novo, só passa depois de um `npm run build`, que gera os tipos.
   - Testes de tela: ver `e2e/LEIA-ME.md`. Num worktree, usar `E2E_PASTA_API`, `E2E_PORTA_API`, `E2E_PORTA_WEB` e `E2E_DB_DATABASE` próprios. Uma suíte por vez em cada banco e porta, com o MySQL do Laragon de pé.
-  - Na CI, a suíte de tela roda em dois trabalhos ao mesmo tempo, `e2e (computador)` e `e2e (celular)`, no MySQL 8.0.46.
+  - Na CI, a suíte de tela roda em quatro trabalhos ao mesmo tempo: os dois tamanhos, cada um em duas partes (`produtor` e `proprias`, `e2e/partes.ts` do site), cada trabalho com o seu MySQL 8.0.46 (produtor, 19/12/2026; PR #73 do site). Um arquivo de tela novo cai na `proprias` e usa uma fazenda própria; se depender do que outro arquivo deixou na fazenda do produtor, entra na lista da `produtor`.
 - **MySQL de verdade:** no `bovino-lab`, com um banco próprio por spike e `CACHE_STORE=database`, como na homologação. A CI da API roda as mesmas provas (R3).
 - **Fim de linha:** o site e o laboratório usam `core.autocrlf=true`. Lá, o disco tem CRLF de propósito: conferir o CR no que entrou no commit (`git show HEAD:<arquivo>`), não no disco.
 
