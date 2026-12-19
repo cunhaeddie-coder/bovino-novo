@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Desfazer;
 
 use App\Http\Controllers\Controller;
 use App\Services\Desfazer\DesfazerContratacaoFreteService;
+use App\Services\LeiturasDoFrete;
 use Illuminate\Http\Request;
 
 /**
@@ -11,7 +12,7 @@ use Illuminate\Http\Request;
  */
 class DesfazerContratacaoFreteController extends Controller
 {
-    public function __construct(private readonly DesfazerContratacaoFreteService $desfazedor) {}
+    public function __construct(private readonly DesfazerContratacaoFreteService $desfazedor, private readonly LeiturasDoFrete $leituras) {}
 
     public function desfazer(Request $request, int $ordemFrete)
     {
@@ -25,8 +26,8 @@ class DesfazerContratacaoFreteController extends Controller
 
         return response()->json([
             'reenvio_detectado' => $resultado['reenvio_detectado'],
-            'desfazer' => $resultado['desfazer'],
-            'ordem_frete' => $resultado['ordem_frete'],
+            'desfazer' => ['id' => $resultado['desfazer']->id, 'tipo' => $resultado['desfazer']->tipo, 'chave_idempotencia' => $resultado['desfazer']->chave_idempotencia, 'motivo' => $resultado['desfazer']->motivo],
+            'ordem_frete' => $this->leituras->umaDaFazenda($resultado['ordem_frete']),
         ], $resultado['reenvio_detectado'] ? 200 : 201);
     }
 }

@@ -70,7 +70,7 @@ class OrdemFreteController extends Controller
 
         return response()->json([
             'reenvio_detectado' => $resultado['reenvio_detectado'],
-            'ordem_frete' => $resultado['ordem_frete'],
+            'ordem_frete' => $this->leituras->umaDaFazenda($resultado['ordem_frete']),
         ], $resultado['reenvio_detectado'] ? 200 : 201);
     }
 
@@ -85,8 +85,8 @@ class OrdemFreteController extends Controller
 
         return response()->json([
             'reenvio_detectado' => $resultado['reenvio_detectado'],
-            'ordem_frete' => $resultado['ordem_frete'],
-            'proposta' => $resultado['proposta'],
+            'ordem_frete' => $this->leituras->umaDaFazenda($resultado['ordem_frete']),
+            'proposta' => ['id' => $resultado['proposta']->id, 'valor' => $resultado['proposta']->valor_proposto, 'status' => $resultado['proposta']->status],
         ]);
     }
 
@@ -94,7 +94,7 @@ class OrdemFreteController extends Controller
     {
         $resultado = $this->ordens->cancelar($request->user()->id, $ordemFrete);
 
-        return response()->json(['reenvio_detectado' => $resultado['reenvio_detectado'], 'ordem_frete' => $resultado['ordem_frete']]);
+        return response()->json(['reenvio_detectado' => $resultado['reenvio_detectado'], 'ordem_frete' => $this->leituras->umaDaFazenda($resultado['ordem_frete'])]);
     }
 
     public function concluir(Request $request, int $ordemFrete)
@@ -103,6 +103,6 @@ class OrdemFreteController extends Controller
 
         $resultado = $this->ordens->concluir($request->user()->id, $ordemFrete, $dados['data'] ?? null);
 
-        return response()->json(['reenvio_detectado' => $resultado['reenvio_detectado'], 'ordem_frete' => $resultado['ordem_frete']]);
+        return response()->json(['reenvio_detectado' => $resultado['reenvio_detectado'], 'ordem_frete' => $this->leituras->umaDaFazenda($resultado['ordem_frete'])]);
     }
 }

@@ -124,6 +124,16 @@ class LeiturasDoFrete
         })->values()->all();
     }
 
+    /**
+     * Um pedido no formato da leitura da fazenda: é o que toda resposta da fazenda no frete devolve, nunca o modelo cru.
+     *
+     * @return array<string, mixed>
+     */
+    public function umaDaFazenda(OrdemFrete $ordem): array
+    {
+        return $this->daFazenda((int) $ordem->fazenda_id, $ordem->newCollection([OrdemFrete::findOrFail($ordem->id)]))[0];
+    }
+
     /** @return array<string, mixed>|null o cadastro da própria conta; nulo se não é motorista */
     public function cadastro(int $usuarioId): ?array
     {

@@ -54,7 +54,7 @@ class FreteLogisticaHttpTest extends TestCase
         $resposta->assertStatus(201);
         $resposta->assertJsonPath('ordem_frete.status', 'aguardando_lance');
         $resposta->assertJsonPath('ordem_frete.cabecas', 38);
-        $resposta->assertJsonPath('ordem_frete.destino_nome', 'Frigorífico Pantanal');
+        $resposta->assertJsonPath('ordem_frete.destino.nome', 'Frigorífico Pantanal');
     }
 
     public function test_pedido_sem_os_campos_obrigatorios_e_recusado_e_nada_nasce(): void
@@ -99,7 +99,7 @@ class FreteLogisticaHttpTest extends TestCase
 
         $resposta->assertOk();
         $resposta->assertJsonPath('ordem_frete.status', 'concluida');
-        $resposta->assertJsonPath('ordem_frete.feito_em', $dia);
+        $resposta->assertJsonPath('ordem_frete.feito.dia', $dia);
     }
 
     public function test_a_contratacao_direta_e_a_lista_de_motoristas_sairam_fm1(): void
