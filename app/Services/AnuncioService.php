@@ -7,6 +7,7 @@ use App\Models\Anuncio;
 use App\Models\Fazenda;
 use App\Models\Kyc;
 use App\Services\Rebanho\PendenciasDoRebanho;
+use App\Support\Rebanho\ReservaDeVenda;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -61,6 +62,10 @@ class AnuncioService
         if ($validos->count() !== count($animalIds)) {
             throw new DomainException('Anúncio só aceita animais ativos da própria Fazenda: um ou mais animais pedidos são de outra Fazenda ou já saíram do rebanho.');
         }
+
+        // DE18 (SV2 = A): o animal separado para venda ou na GTA emitida não se anuncia. Lê sem trava, como a conferência acima (o
+        // anúncio não trava os animais); quem confirma a venda confere de novo, sob a trava, no núcleo da venda (LSV6).
+        ReservaDeVenda::conferir($validos);
 
         // VP3 = A (DCV13): o animal com o custo pendente não se anuncia. Lê sem trava, como a conferência acima; o que ficar
         // pendente depois é pego na confirmação do vendedor (DCV14, DCV15).

@@ -516,7 +516,16 @@ class DetalheNegocioService
             ->whereIn('negociacoes.venda_id', $raizes)
             ->pluck('fazendas.nome', 'negociacoes.venda_id')->all();
         $gtas = DB::table('gtas')->where('fazenda_id', $fazendaId)->whereIn('venda_id', $raizes)->pluck('destino', 'venda_id')->all();
-        $separacoes = DB::table('separacoes_venda')->where('fazenda_id', $fazendaId)->whereIn('venda_id', $raizes)->pluck('venda_id')->flip();
+        // E4-A5.04 (LSV8): a GTA reaberta zera o `venda_id`; a venda que o desfazer da conclusão anulou continua no canal "gta". O
+        // `desfazeres` (tipo `gta_conclusao`) guarda a venda de antes no `detalhe`.
+        foreach (DB::table('desfazeres')->where('fazenda_id', $fazendaId)->where('tipo', 'gta_conclusao')->get(['registro_id', 'detalhe']) as $d) {
+            $vendaDeAntes = (int) (json_decode((string) $d->detalhe, true)['venda_id'] ?? 0);
+            if (in_array($vendaDeAntes, $raizes, true)) {
+                $gtas[$vendaDeAntes] ??= (string) DB::table('gtas')->where('id', $d->registro_id)->value('destino');
+            }
+        }
+        // SV6 = A: a separação com o nome de quem compra, como o Marketplace.
+        $separacoes = DB::table('separacoes_venda')->where('fazenda_id', $fazendaId)->whereIn('venda_id', $raizes)->get(['venda_id', 'comprador'])->keyBy('venda_id');
 
         // Pagamento em animal: a chave da raiz aponta para uma parcela da
         // mesma fazenda, liquidada em espécie com um animal que está na venda.
@@ -554,6 +563,7 @@ class DetalheNegocioService
                 $o['destino'] = $gtas[$raiz];
             } elseif ($separacoes->has($raiz)) {
                 $o['canal'] = 'separacao';
+                $o['comprador'] = $separacoes->get($raiz)->comprador;
             } elseif (isset($contas[$raiz])) {
                 $o['canal'] = 'pagamento_em_animal';
                 $o['conta'] = $contas[$raiz];

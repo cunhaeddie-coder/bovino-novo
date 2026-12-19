@@ -116,7 +116,10 @@ final class FraseDoFato
             'reclassificacao_finalidade' => "{$r} mudou de finalidade em {$dia}. Desfaça a mudança antes.",
             'venda' => "{$r} foi vendid{$o} em {$dia}. Anule a venda antes.",
             'separacao_venda' => "{$r} está separad{$o} para venda desde {$dia}. Cancele a separação antes.",
-            'gta' => "{$r} está na GTA de {$dia}. Cancele a GTA antes.",
+            // LSV7 (FGT1): a GTA concluída vendeu o animal, e a concluída não se cancela: manda desfazer a conclusão.
+            'gta' => DB::table('gtas')->where('id', $fato['id'])->value('status') === 'concluida'
+                ? "{$r} foi vendid{$o} pela GTA de {$dia}. Desfaça a conclusão da GTA antes."
+                : "{$r} está na GTA de {$dia}. Cancele a GTA antes.",
             'morte' => "{$r} morreu em {$dia}. Desfaça a morte antes.",
             'sumico' => "{$r} sumiu em {$dia}. Registre a volta ".($o === 'a' ? 'dela' : 'dele').' antes.',
             'transferencia' => "{$r} foi transferid{$o} em {$dia}. Desfaça a transferência antes.",

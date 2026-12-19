@@ -18,7 +18,7 @@ class Desfazer extends Model
     public const UPDATED_AT = null;
 
     /** Cada pacote seguinte acrescenta os seus. @var list<string> */
-    public const TIPOS = ['compra', 'pagamento', 'venda', 'evento_saude', 'consumo_insumo', 'nascimento', 'desmama', 'morte', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'transferencia', 'troca', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'producao_leiteira', 'arrendamento', 'arrendamento_encerramento', 'sessao_pesagem', 'lote_operacao', 'conversao_insumo'];
+    public const TIPOS = ['compra', 'pagamento', 'venda', 'evento_saude', 'consumo_insumo', 'nascimento', 'desmama', 'morte', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'transferencia', 'troca', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'producao_leiteira', 'arrendamento', 'arrendamento_encerramento', 'sessao_pesagem', 'lote_operacao', 'conversao_insumo', 'gta_conclusao', 'gta_cancelamento', 'separacao_cancelamento'];
 
     protected $table = 'desfazeres';
 
@@ -73,6 +73,8 @@ class Desfazer extends Model
             'sessao_pesagem' => DB::table('sessoes_pesagem')->where('id', $registroId)->value('fazenda_id'),
             'lote_operacao' => DB::table('lote_operacoes')->where('id', $registroId)->value('fazenda_id'),
             'conversao_insumo' => DB::table('conversoes_insumo')->where('id', $registroId)->value('fazenda_id'),
+            'gta_conclusao', 'gta_cancelamento' => DB::table('gtas')->where('id', $registroId)->value('fazenda_id'),
+            'separacao_cancelamento' => DB::table('separacoes_venda')->where('id', $registroId)->value('fazenda_id'),
         };
 
         return $fazenda === null ? null : (int) $fazenda;

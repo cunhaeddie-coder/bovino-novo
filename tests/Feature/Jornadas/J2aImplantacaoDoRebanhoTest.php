@@ -309,7 +309,7 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
         Efeitos::de(fn () => $this->acao('/api/gtas', [
             'animal_ids' => [$garrotes[1], $garrotes[2]], 'destino' => 'Frigorífico Rio Verde, GO', 'valor_bruto' => 5900.00,
             'data_emissao' => '2026-06-20 08:00:00', 'chave_idempotencia' => 'gta-1',
-        ])->assertCreated())->exatamente(['gtas' => 1], [], '2a.13 emitir a GTA');
+        ])->assertCreated())->exatamente(['gtas' => 1], ['gta_emitida'], '2a.13 emitir a GTA');
         $gta = DB::table('gtas')->value('id');
         Efeitos::de(fn () => $this->acao("/api/gtas/{$gta}/concluir", [])->assertOk())
             ->exatamente([

@@ -26,6 +26,8 @@ class RotuloDoAnimal
         'reprodutor' => ['reprodutor', 'reprodutores'],
     ];
 
+    private const PLURAIS = ['boi' => 'bois', 'touro' => 'touros', 'jovem' => 'jovens', 'adulto' => 'adultos', 'reprodutor' => 'reprodutores'];
+
     private const FEMININOS = ['bezerra', 'novilha', 'vaca'];
 
     public static function de(?string $sexo, ?string $categoria, int $id, bool $inicioDeFrase = false): string
@@ -36,6 +38,23 @@ class RotuloDoAnimal
         $rotulo = $nome === null ? "{$artigo} nº {$id}" : "{$artigo} {$nome} nº {$id}";
 
         return $inicioDeFrase ? mb_strtoupper(mb_substr($rotulo, 0, 1)).mb_substr($rotulo, 1) : $rotulo;
+    }
+
+    /** O grupo na frase: "22 bois", "15 novilhas"; com sexos ou categorias diferentes, "38 animais". */
+    public static function grupo(array $animais): string
+    {
+        $n = count($animais);
+        $nomes = [];
+        foreach ($animais as $animal) {
+            $nomes[self::nome($animal->sexo ?? null, $animal->categoria ?? null) ?? ''] = true;
+        }
+        if (count($nomes) !== 1 || array_key_first($nomes) === '') {
+            return $n === 1 ? '1 animal' : "{$n} animais";
+        }
+        $nome = (string) array_key_first($nomes);
+        $plural = self::PLURAIS[$nome] ?? $nome.'s';
+
+        return $n === 1 ? "1 {$nome}" : "{$n} {$plural}";
     }
 
     /** O plural da categoria, para "Só há 3 jovens no lote." (PG11). */

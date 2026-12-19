@@ -56,10 +56,12 @@ class ChaveDeReenvioTest extends TestCase
         return Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => $custo, 'status' => 'ativo']);
     }
 
-    private function vendaDireta(array $animais, float $valor, string $chave): Venda
+    /** $reservaExceto: a venda "achada" pela chave da GTA nasce com os animais dela reservados (pacote 5): passa com o `exceto` da própria GTA. */
+    private function vendaDireta(array $animais, float $valor, string $chave, array $reservaExceto = []): Venda
     {
-        return app(VendaService::class)->registrar(
-            $this->usuario, $this->fazenda, array_map(fn ($a) => $a->id, $animais), $valor, '2026-12-01 10:00:00', $chave
+        return app(VendaService::class)->registrarSemAcesso(
+            $this->usuario, $this->fazenda, array_map(fn ($a) => $a->id, $animais), $valor, '2026-12-01 10:00:00', $chave,
+            null, null, true, $reservaExceto
         )['venda'];
     }
 
@@ -151,7 +153,7 @@ class ChaveDeReenvioTest extends TestCase
     {
         $animal = $this->animal(2100);
         $gta = $this->gta([$animal], 7300, 'gta-embarque-32');
-        $this->vendaDireta([$animal], 5200, 'gta-embarque-32:venda');
+        $this->vendaDireta([$animal], 5200, 'gta-embarque-32:venda', ['gta' => $gta->id]);
 
         $this->expectException(DomainException::class);
         app(GtaService::class)->concluir($this->usuario, $gta->id);
@@ -161,7 +163,7 @@ class ChaveDeReenvioTest extends TestCase
     {
         $animal = $this->animal(2100);
         $gta = $this->gta([$animal], 7300, 'gta-embarque-33');
-        $propria = $this->vendaDireta([$animal], 7300, 'gta-embarque-33:venda');
+        $propria = $this->vendaDireta([$animal], 7300, 'gta-embarque-33:venda', ['gta' => $gta->id]);
 
         $resultado = app(GtaService::class)->concluir($this->usuario, $gta->id);
 

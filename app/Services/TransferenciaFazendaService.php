@@ -11,6 +11,7 @@ use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
 use App\Support\Rebanho\Identificacao;
 use App\Support\Rebanho\PresencaNoRebanho;
+use App\Support\Rebanho\ReservaDeVenda;
 use App\Support\Rebanho\SaidaDoRebanho;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -143,6 +144,9 @@ class TransferenciaFazendaService
                 if ($animaisOrigem->contains(fn (Animal $a) => $a->lote_id !== null && ! isset($lotes[(int) $a->lote_id]))) {
                     throw new DomainException('Um ou mais animais mudaram de lote durante o pedido: nenhum efeito foi aplicado.');
                 }
+
+                // DE18 (SV2 = A): o animal separado para venda ou na GTA emitida não sai pela transferência.
+                ReservaDeVenda::conferir($animaisOrigem->map(fn (Animal $a) => (object) $a->getAttributes()));
 
                 // INV-072, do lado da saída: o dia antes da chegada ou antes de um fato já lançado é recusado, sem efeito.
                 PresencaNoRebanho::conferirSaida($animaisOrigem->map(fn (Animal $a) => (object) $a->getAttributes()), $dia);

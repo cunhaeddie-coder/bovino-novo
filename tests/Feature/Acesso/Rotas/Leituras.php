@@ -6,8 +6,10 @@ use App\Models\Insumo;
 use App\Models\Lote;
 use App\Services\CompraInsumoService;
 use App\Services\CompraService;
+use App\Services\GtaService;
 use App\Services\PesagemService;
 use App\Services\PiqueteService;
+use App\Services\SeparacaoVendaService;
 use App\Services\VendaService;
 use Tests\Feature\Acesso\Cenario;
 
@@ -56,6 +58,12 @@ return [
 
             return (int) Animal::where('fazenda_id', $c->fazendaDaDona)->orderBy('id')->value('id');
         },
+        'gta_para_ler' => fn (Cenario $c): int => app(GtaService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, [Animal::create(['fazenda_id' => $c->fazendaDaDona, 'lote_id' => null, 'custo_aquisicao' => 1850.00, 'status' => 'ativo'])->id], 'Frigorífico da Leitura', 1, 6100.00, '2026-09-30 00:00:00', 'gta-para-ler',
+        )['gta']->id,
+        'separacao_para_ler' => fn (Cenario $c): int => app(SeparacaoVendaService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, [Animal::create(['fazenda_id' => $c->fazendaDaDona, 'lote_id' => null, 'custo_aquisicao' => 1960.00, 'status' => 'ativo'])->id], 6200.00, '2026-09-29 00:00:00', 'sep-para-ler',
+        )['separacao']->id,
         'venda' => function (Cenario $c): int {
             $animal = Animal::create(['fazenda_id' => $c->fazendaDaDona, 'lote_id' => null, 'custo_aquisicao' => 900.00, 'status' => 'ativo'])->id;
 
@@ -99,6 +107,7 @@ return [
         $linha('api/fornecedores'),
         $linha('api/funcionarios'),
         $linha('api/gtas'),
+        $linha('api/separacoes-venda'),
         $linha('api/incendios'),
         $linha('api/insumos'),
         $linha('api/inteligencia-mercado/cotacoes'),
@@ -129,5 +138,7 @@ return [
         $linha('api/pesagens/{sessao}', 'sessao_pesagem'),
         $linha('api/piquetes/{piquete}', 'piquete'),
         $linha('api/vendas/{venda}', 'venda'),
+        $linha('api/gtas/{gta}', 'gta_para_ler'),
+        $linha('api/separacoes-venda/{separacao}', 'separacao_para_ler'),
     ],
 ];

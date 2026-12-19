@@ -12,7 +12,7 @@ class Gta extends Model
 
     protected $fillable = [
         'fazenda_id', 'animal_ids', 'destino', 'quantidade_declarada', 'valor_bruto',
-        'status', 'data_emissao', 'data_conclusao', 'venda_id', 'chave_idempotencia',
+        'status', 'data_emissao', 'data_conclusao', 'venda_id', 'chave_idempotencia', 'cancelada_em', 'motivo_cancelamento',
     ];
 
     protected $casts = [
@@ -20,6 +20,7 @@ class Gta extends Model
         'valor_bruto' => 'decimal:2',
         'data_emissao' => 'datetime',
         'data_conclusao' => 'datetime',
+        'cancelada_em' => 'datetime',
     ];
 
     protected static function booted(): void
@@ -44,21 +45,38 @@ class Gta extends Model
             }
         };
 
-        // SCHEMA-CONTRATO-GTA.md §7 — terminal a partir de status=concluida,
-        // não desde a criação (diferente de ConsumoInsumo — GTA tem
-        // lifecycle emitida->concluida, a própria conclusão precisa poder
-        // gravar nesta linha).
+        // SCHEMA-CONTRATO-GTA.md §7, mudada no pacote 5 (DE18, LSV2): a concluída tem uma única saída, a volta a `emitida` com
+        // `venda_id` e `data_conclusao` nulos (só o `DesfazerConclusaoGtaService` a faz); a cancelada, uma única saída, a volta a
+        // `emitida` com o cancelamento apagado (só o `DesfazerCancelamentoGtaService`). Fora isso, as duas são terminais.
         $regraTerminal = function (self $gta) {
-            if ($gta->getOriginal('status') === 'concluida') {
+            $antes = $gta->getOriginal('status');
+            if (! in_array($antes, ['concluida', 'cancelada'], true)) {
+                return;
+            }
+
+            $soEstes = $antes === 'concluida' ? ['status', 'venda_id', 'data_conclusao'] : ['status', 'cancelada_em', 'motivo_cancelamento'];
+            $volta = $gta->status === 'emitida'
+                && $gta->venda_id === null && $gta->data_conclusao === null && $gta->cancelada_em === null && $gta->motivo_cancelamento === null
+                && array_diff(array_keys($gta->getDirty()), array_merge($soEstes, ['updated_at'])) === [];
+
+            if (! $volta) {
                 throw new LogicException(
-                    'Gta com status=concluida é terminal — nenhuma alteração é permitida.'
+                    "Gta com status={$antes} é terminal — nenhuma alteração é permitida (só a volta a emitida pelo desfazer)."
                 );
+            }
+        };
+
+        // A cancelada tem o instante do cancelamento.
+        $regraCancelamento = function (self $gta) {
+            if ($gta->status === 'cancelada' && $gta->cancelada_em === null) {
+                throw new LogicException('Gta só pode ter status=cancelada quando cancelada_em estiver preenchido.');
             }
         };
 
         static::creating($regraQuantidade);
         static::creating($regraConclusao);
         static::updating($regraConclusao);
+        static::updating($regraCancelamento);
         static::updating($regraTerminal);
     }
 
