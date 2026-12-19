@@ -15,13 +15,21 @@ class OrdemFrete extends Model
     protected $fillable = [
         'fazenda_id', 'status', 'motorista_id', 'valor_frete', 'chave_idempotencia',
         'aceita_em', 'concluida_em', 'cancelada_em',
+        'origem_cidade', 'origem_uf', 'destino_cidade', 'destino_uf', 'destino_nome', 'cabecas', 'sexo', 'categoria',
+        'data_desejada', 'observacao', 'feito_em', 'embarque', 'telefone_contato',
     ];
+
+    /** Ligada só pelo `DesfazerContratacaoFreteService`: a única saída de `aceita` é `cancelada` (a contratação desfeita, FM2 = A). */
+    public static bool $desfazendoContratacao = false;
 
     protected $casts = [
         'valor_frete' => 'decimal:2',
         'aceita_em' => 'datetime',
         'concluida_em' => 'datetime',
         'cancelada_em' => 'datetime',
+        'data_desejada' => 'date:Y-m-d',
+        'feito_em' => 'date:Y-m-d',
+        'cabecas' => 'integer',
     ];
 
     protected static function booted(): void
@@ -50,7 +58,15 @@ class OrdemFrete extends Model
             }
         };
 
+        // FM2 = A (INV-044): o pedido contratado não se cancela, mas a contratação se desfaz; o pedido feito não volta.
+        $regraDesfazer = function (self $ordem) {
+            if ($ordem->getOriginal('status') === 'aceita' && $ordem->status === 'cancelada' && ! self::$desfazendoContratacao) {
+                throw new LogicException('OrdemFrete aceita só sai para cancelada pelo desfazer da contratação.');
+            }
+        };
+
         static::creating($regraConsistencia);
+        static::updating($regraDesfazer);
         static::updating($regraConsistencia);
         static::updating($regraTerminal);
     }

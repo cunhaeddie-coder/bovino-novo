@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Motorista extends Model
 {
-    protected $fillable = ['usuario_id', 'fazenda_id', 'documento', 'status', 'aprovado_em', 'aprovado_por'];
+    protected $fillable = ['usuario_id', 'fazenda_id', 'documento', 'status', 'aprovado_em', 'aprovado_por', 'cnh', 'placa', 'telefone', 'cidade', 'uf', 'motivo_reprovacao'];
 
     protected $casts = [
         'aprovado_em' => 'datetime',

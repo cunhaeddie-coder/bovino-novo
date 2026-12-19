@@ -37,6 +37,17 @@ final class HojeDaFazenda
         return new self($fuso);
     }
 
+    /**
+     * O menor "hoje" entre os fusos do Brasil, "AAAA-MM-DD": o corte grosso das consultas que olham fazendas de vários estados
+     * (os fretes abertos, LFR7). Cada linha lida se confere depois pelo `HojeDaFazenda` da própria fazenda.
+     */
+    public static function menorDiaDoBrasil(): string
+    {
+        $fusos = array_unique([...array_values(HorarioDaFazenda::POR_ESTADO), ...HorarioDaFazenda::AMAZONAS]);
+
+        return min(array_map(fn (string $fuso) => now($fuso)->format('Y-m-d'), $fusos));
+    }
+
     public function fuso(): string
     {
         return $this->fuso;

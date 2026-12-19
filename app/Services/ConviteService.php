@@ -257,6 +257,10 @@ class ConviteService
         if (Papel::ativos()->where('usuario_id', $usuario->id)->where('fazenda_id', $convite->fazenda_id)->exists()) {
             throw new DomainException('Você já faz parte da equipe desta fazenda.');
         }
+        // FM7 = A: a conta de motorista não entra na equipe de uma fazenda. O convite segue aberto para outro e-mail.
+        if (app(MotoristaService::class)->ehMotorista($usuario->id)) {
+            throw new DomainException(MotoristaService::CONTA_DE_MOTORISTA_NAO_ENTRA);
+        }
         // AL8: quem é dono de fazenda não entra como gerente com o mesmo login. O convite segue aberto para outra conta.
         if ($convite->papel === 'gerente' && ($donoDe = $this->fazendaOndeEDono($usuario->id)) !== null) {
             throw new DomainException("Esta conta é dona da {$donoDe} e não entra como gerente em outra fazenda. Aceite o convite com outro e-mail.");

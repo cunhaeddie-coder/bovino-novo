@@ -57,6 +57,18 @@ class RotuloDoAnimal
         return $n === 1 ? "1 {$nome}" : "{$n} {$plural}";
     }
 
+    /** O grupo de um pedido de frete: "38 bois", "22 novilhas"; sem sexo ou categoria (misturados), "38 animais". */
+    public static function grupoDe(int $quantos, ?string $sexo, ?string $categoria): string
+    {
+        $nome = $sexo === null || $categoria === null ? null : self::nome($sexo, $categoria);
+        if ($nome === null) {
+            return $quantos === 1 ? '1 animal' : "{$quantos} animais";
+        }
+        $plural = self::PLURAIS[$nome] ?? $nome.'s';
+
+        return $quantos === 1 ? "1 {$nome}" : "{$quantos} {$plural}";
+    }
+
     /** O plural da categoria, para "Só há 3 jovens no lote." (PG11). */
     public static function pluralDaCategoria(string $categoria): string
     {

@@ -7,6 +7,7 @@ use App\Models\Convite;
 use App\Models\EventoConta;
 use App\Models\EventoDominio;
 use App\Models\Fazenda;
+use App\Models\Motorista;
 use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\Travas;
@@ -662,5 +663,21 @@ class AceitarConviteTest extends TestCase
 
         $this->como($bruno)->aceitar($token)->assertStatus(422)->assertJsonPath('mensagem', 'Esta conta é de gerente da Fazenda Boa Esperança e não entra como produtor em outra fazenda. Aceite o convite com outro e-mail.');
         $this->assertSame('pendente', $convite->fresh()->situacao);
+    }
+
+    /** FM7 = A: a conta de motorista não entra na equipe de uma fazenda; o convite segue aberto para outro e-mail. */
+    public function test_a_conta_de_motorista_nao_aceita_convite_e_o_convite_continua_pendente(): void
+    {
+        $carlos = $this->gente('Carlos Frota', 'carlos.frota@exemplo.test');
+        Motorista::create(['usuario_id' => $carlos->id, 'documento' => '52998224725', 'status' => 'aprovado']);
+        $token = $this->tokenNovo();
+        $convite = $this->conviteGravado($this->fazenda, $this->ana, 'carlos.frota@exemplo.test', $token);
+
+        $efeitos = Efeitos::de(fn () => $this->como($carlos)->aceitar($token));
+        $efeitos->nadaNovo('aceitar o convite sendo motorista');
+        $efeitos->retorno->assertStatus(422)->assertJsonPath('mensagem', 'Esta conta é de motorista e não entra na equipe de uma fazenda. Aceite o convite com outro e-mail.');
+
+        $this->assertSame('pendente', $convite->fresh()->situacao);
+        $this->assertSame(0, Papel::where('usuario_id', $carlos->id)->count());
     }
 }

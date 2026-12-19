@@ -62,7 +62,23 @@ $negociar = function (Cenario $c, bool $donaVende, float $preco, string $chave, 
     return $negociacao;
 };
 
-$ordemAguardando = fn (Cenario $c, string $chave): int => app(OrdemFreteService::class)->solicitar($c->donaId, $c->fazendaDaDona, $chave)['ordem_frete']->id;
+// O pedido de frete completo (FFR1), com a data daqui a 20 dias; `$troca` muda o que a linha quiser.
+$pedidoDeFrete = fn (array $troca = []): array => $troca + [
+    'origem_cidade' => 'Corguinho', 'origem_uf' => 'MS', 'destino_cidade' => 'Campo Grande', 'destino_uf' => 'MS',
+    'destino_nome' => 'Frigorífico Pantanal', 'cabecas' => 38, 'sexo' => 'macho', 'categoria' => 'adulto',
+    'data_desejada' => now()->addDays(20)->format('Y-m-d'), 'embarque' => 'Curral da MS-080, km 32',
+    'telefone_contato' => '(67) 99812-3456', 'observacao' => 'Embarque às 5h',
+];
+
+$ordemAguardando = fn (Cenario $c, string $chave) => app(OrdemFreteService::class)->solicitar($c->donaId, $c->fazendaDaDona, $chave, $pedidoDeFrete())['ordem_frete']->id;
+
+$contratado = fn (string $chave, float $valor, string $chaveDoLance): Closure => function (Cenario $c) use ($chave, $valor, $chaveDoLance, $pedidoDeFrete): int {
+    $motorista = Motorista::findOrFail($c->registro('frete_motorista'));
+    $ordem = app(OrdemFreteService::class)->solicitar($c->donaId, $c->fazendaDaDona, $chave, $pedidoDeFrete())['ordem_frete'];
+    $lance = app(PropostaFreteService::class)->darLance($motorista->usuario_id, $ordem->id, $valor, $chaveDoLance)['proposta'];
+
+    return app(PropostaFreteService::class)->aceitarProposta($c->donaId, $ordem->id, $lance->id, '2026-12-20')['ordem_frete']->id;
+};
 
 $funcionario = fn (Cenario $c, float $salario, string $chave): int => app(FuncionarioService::class)->contratar(
     $c->donaId, $c->fazendaDaDona, 'Funcionário '.$chave, 'Peão', $salario, '2026-03-01', $chave,
@@ -132,16 +148,19 @@ return [
         'frete_motorista' => function (Cenario $c): int {
             $admin = Usuario::create(['nome' => 'Administrador do Elenco', 'eh_administrador' => true]);
             app(ConfiguracaoPlataformaService::class)->definirComissaoFrete($admin->id, 10.0);
-            $usuario = Usuario::create(['nome' => 'Motorista do Elenco']);
-            $motorista = app(MotoristaService::class)->cadastrar($usuario->id, '000.000.000-00');
+            $usuario = Usuario::create(['nome' => 'Motorista do Elenco', 'email' => 'motorista@elenco-rotas.test']);
+            $usuario->forceFill(['email_confirmado_em' => now()])->save();
+            $motorista = app(MotoristaService::class)->cadastrar($usuario->id, [
+                'documento' => '52998224725', 'cnh' => '12345678901', 'placa' => 'ABC1D23', 'telefone' => '67991234567', 'cidade' => 'Campo Grande', 'uf' => 'MS',
+            ]);
 
-            return app(MotoristaService::class)->aprovar($admin->id, $motorista->id)->id;
+            return app(MotoristaService::class)->aprovar($motorista->id)->id;
         },
         'frete_cancelar' => fn (Cenario $c): int => $ordemAguardando($c, 'frete-cancelar'),
         'frete_com_proposta' => function (Cenario $c) use ($ordemAguardando): int {
             $motorista = Motorista::findOrFail($c->registro('frete_motorista'));
             $ordem = $ordemAguardando($c, 'frete-aceitar-proposta');
-            app(PropostaFreteService::class)->darLance($motorista->usuario_id, $ordem, 870.00);
+            app(PropostaFreteService::class)->darLance($motorista->usuario_id, $ordem, 870.00, 'lance-elenco-1');
 
             return $ordem;
         },
@@ -149,13 +168,13 @@ return [
         'frete_proposta' => function (Cenario $c) use ($ordemAguardando): int {
             $motorista = Motorista::findOrFail($c->registro('frete_motorista'));
             $ordem = $ordemAguardando($c, 'frete-proposta-no-corpo');
-            app(PropostaFreteService::class)->darLance($motorista->usuario_id, $ordem, 840.00);
+            app(PropostaFreteService::class)->darLance($motorista->usuario_id, $ordem, 840.00, 'lance-elenco-2');
 
             return (int) PropostaFrete::where('ordem_frete_id', $ordem)->value('id');
         },
-        'frete_aceita' => fn (Cenario $c): int => app(OrdemFreteService::class)->contratarDireto(
-            $c->donaId, $c->fazendaDaDona, $c->registro('frete_motorista'), 910.00, 'frete-concluir', '2026-12-20',
-        )['ordem_frete']->id,
+        // Um pedido contratado pelo lance: o `$lance` de cada tipo tem chave e valor próprios (R3).
+        'frete_aceita' => $contratado('frete-concluir', 910.00, 'lance-elenco-3'),
+        'frete_a_desfazer' => $contratado('frete-desfazer', 925.00, 'lance-elenco-4'),
         'arr_fornecedor' => fn (Cenario $c): int => Fornecedor::create(['nome' => 'Dono da Terra do Elenco', 'fazenda_dona_id' => $c->fazendaDaDona])->id,
         'arrendamento' => fn (Cenario $c): int => app(ArrendamentoService::class)->registrar(
             $c->donaId, $c->fazendaDaDona, $c->registro('arr_fornecedor'), 2400.00, 'mensal', '2026-01-01', '2026-06-01', 'arr-parcela',
@@ -234,16 +253,7 @@ return [
         ]],
         ['metodo' => 'POST', 'caminho' => 'api/separacoes-venda/{separacao}/cancelar', 'fazenda' => 'corpo', 'tipo' => 'separacao_a_cancelar', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => ['motivo' => 'O comprador desistiu', 'chave_idempotencia' => $c->chave('separacao-cancelar')]],
         ['metodo' => 'POST', 'caminho' => 'api/separacoes-venda/{separacao}/desfazer-cancelamento', 'fazenda' => 'corpo', 'tipo' => 'separacao_cancelada', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => ['chave_idempotencia' => $c->chave('separacao-desfazer-cancelamento')]],
-        ['metodo' => 'POST', 'caminho' => 'api/ordens-frete', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => false, 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => ['chave_idempotencia' => $c->chave('frete')]],
-        [
-            'metodo' => 'POST', 'caminho' => 'api/ordens-frete/contratar-direto', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => false, 'pendente' => null, 'acesso' => 'operar',
-            'pedido' => fn (Cenario $c): array => [
-                'motorista_id' => $c->registro('frete_motorista'),
-                'valor_frete' => 950.00,
-                'vencimento' => '2026-12-31',
-                'chave_idempotencia' => $c->chave('frete-direto'),
-            ],
-        ],
+        ['metodo' => 'POST', 'caminho' => 'api/ordens-frete', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => false, 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => $pedidoDeFrete(['chave_idempotencia' => $c->chave('frete'), 'cabecas' => 41, 'embarque' => 'Retiro do Cedro, porteira azul'])],
         [
             'metodo' => 'POST', 'caminho' => 'api/ordens-frete/{ordemFrete}/aceitar-proposta', 'ids_no_corpo' => ['proposta_id' => 'frete_proposta'], 'fazenda' => 'corpo', 'tipo' => 'frete_com_proposta', 'pendente' => null, 'acesso' => 'operar',
             'pedido' => fn (Cenario $c): array => [
@@ -252,7 +262,9 @@ return [
             ],
         ],
         ['metodo' => 'POST', 'caminho' => 'api/ordens-frete/{ordemFrete}/cancelar', 'fazenda' => 'corpo', 'tipo' => 'frete_cancelar', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => []],
-        ['metodo' => 'POST', 'caminho' => 'api/ordens-frete/{ordemFrete}/concluir', 'fazenda' => 'corpo', 'tipo' => 'frete_aceita', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => []],
+        ['metodo' => 'POST', 'caminho' => 'api/ordens-frete/{ordemFrete}/concluir', 'fazenda' => 'corpo', 'tipo' => 'frete_aceita', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => ['data' => now()->format('Y-m-d')]],
+        // FM2 = A: desfazer a contratação do frete (tipo `frete_contratacao`).
+        ['metodo' => 'POST', 'caminho' => 'api/ordens-frete/{ordemFrete}/desfazer-contratacao', 'fazenda' => 'corpo', 'tipo' => 'frete_a_desfazer', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => ['motivo' => 'O caminhão quebrou', 'chave_idempotencia' => $c->chave('frete-desfazer')]],
         [
             'metodo' => 'POST', 'caminho' => 'api/arrendamentos', 'ids_no_corpo' => ['fornecedor_id' => 'arr_fornecedor'], 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null, 'acesso' => 'operar',
             'pedido' => fn (Cenario $c): array => [

@@ -69,6 +69,20 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
+        // Pacote 6 (DE15): o lance do motorista (30 por hora por conta) e o cadastro "Sou motorista" (5 por hora por conta).
+        RateLimiter::for('lance-frete', function (Request $request) {
+            return Limit::perHour(30)->by('lance-frete|'.$request->user()?->getAuthIdentifier())
+                ->response(fn (Request $request, array $headers) => response()->json([
+                    'mensagem' => 'Muitos lances em pouco tempo. Tente de novo mais tarde.',
+                ], 429, $headers));
+        });
+        RateLimiter::for('cadastro-motorista', function (Request $request) {
+            return Limit::perHour(5)->by('cadastro-motorista|'.$request->user()?->getAuthIdentifier())
+                ->response(fn (Request $request, array $headers) => response()->json([
+                    'mensagem' => 'Muitos envios do cadastro em pouco tempo. Tente de novo mais tarde.',
+                ], 429, $headers));
+        });
+
         // DA5 (item 2): "Esqueci minha senha", 3 a cada 15 minutos por e-mail e 10 por hora por endereço.
         RateLimiter::for('esqueci-senha', function (Request $request) {
             $email = mb_strtolower(trim((string) $request->input('email')));

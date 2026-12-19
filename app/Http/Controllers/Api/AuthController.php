@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Api\Concerns\AbreSessaoDoSite;
 use App\Http\Controllers\Controller;
+use App\Models\Motorista;
 use App\Services\Acesso;
 use App\Services\AuthService;
 use App\Services\TermosService;
@@ -65,6 +66,11 @@ class AuthController extends Controller
             'usuario' => $request->user()->carregarPapeisAtivos(),
             // DA11: as fazendas da pessoa, para o seletor do site (papel ativo, fazenda não apagada).
             'fazendas' => $acesso->fazendasDe($request->user()->id),
+            // DE15: a conta de motorista (sem fazenda): o site a manda para `/motorista`, e não para `/criar-fazenda`.
+            'motorista' => ($motorista = Motorista::where('usuario_id', $request->user()->id)->first()) === null ? null : [
+                'status' => $motorista->status,
+                'motivo_reprovacao' => $motorista->status === 'reprovado' ? $motorista->motivo_reprovacao : null,
+            ],
             // DA8: o site manda a pessoa para o aceite quando a versão atual ainda não foi aceita.
             'termos_pendentes' => $this->termos->pendente($request->user()),
         ]);

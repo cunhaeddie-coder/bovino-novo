@@ -21,11 +21,12 @@ use App\Services\ConfiguracaoPlataformaService;
 use App\Services\ConsumoInsumoService;
 use App\Services\EventoSaudeService;
 use App\Services\GtaService;
-use App\Services\MotoristaService;
 use App\Services\NegociacaoService;
+use App\Services\PropostaFreteService;
 use App\Services\SeparacaoVendaService;
 use App\Services\VendaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\MontaFrete;
 use Tests\TestCase;
 
 /**
@@ -36,7 +37,7 @@ use Tests\TestCase;
  */
 class ProvasTransversaisTest extends TestCase
 {
-    use RefreshDatabase;
+    use MontaFrete, RefreshDatabase;
 
     /**
      * INV-003 — o mesmo cenário (3 de um lote de 10 animais que custou
@@ -99,13 +100,14 @@ class ProvasTransversaisTest extends TestCase
 
         $administrador = Usuario::create(['nome' => 'Admin', 'eh_administrador' => true])->id;
         app(ConfiguracaoPlataformaService::class)->definirComissaoFrete($administrador, 10.0);
-        $motorista = app(MotoristaService::class)->cadastrar(Usuario::create(['nome' => 'Motorista Carlos'])->id, '000.000.000-00');
-        app(MotoristaService::class)->aprovar($administrador, $motorista->id);
+        $motorista = $this->motoristaAprovado('Motorista Carlos');
+        $ordem = $this->pedirFrete($usuario->id, $fazenda, 'frete-1');
+        $lance = app(PropostaFreteService::class)->darLance($motorista->usuario_id, $ordem->id, 1000, 'lance-1')['proposta'];
 
-        $contrato = $this->withHeader('Authorization', "Bearer {$token}")->postJson('/api/ordens-frete/contratar-direto', [
-            'fazenda_id' => $fazenda, 'motorista_id' => $motorista->id, 'valor_frete' => 1000, 'vencimento' => '2026-12-31', 'chave_idempotencia' => 'frete-1',
+        $contrato = $this->withHeader('Authorization', "Bearer {$token}")->postJson("/api/ordens-frete/{$ordem->id}/aceitar-proposta", [
+            'proposta_id' => $lance->id, 'vencimento' => '2026-12-31',
         ]);
-        $contrato->assertStatus(201);
+        $contrato->assertStatus(200);
         $this->assertSame(1, ComissaoPlataforma::count(), 'a_comissao_existe');
 
         $lista = $this->withHeader('Authorization', "Bearer {$token}")->getJson("/api/ordens-frete?fazenda_id={$fazenda}");

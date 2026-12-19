@@ -12,13 +12,19 @@ use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\CompraInsumoService;
 use App\Services\CompraService;
+use App\Services\ConfiguracaoPlataformaService;
 use App\Services\Desfazer\DesfazerCancelamentoGtaService;
 use App\Services\Desfazer\DesfazerCancelamentoSeparacaoService;
 use App\Services\Desfazer\DesfazerConclusaoGtaService;
+use App\Services\Desfazer\DesfazerContratacaoFreteService;
+use App\Services\FuncionarioService;
 use App\Services\GtaService;
+use App\Services\MotoristaService;
+use App\Services\OrdemFreteService;
 use App\Services\Pastagem\MovimentoPastagemService;
 use App\Services\PesagemService;
 use App\Services\PiqueteService;
+use App\Services\PropostaFreteService;
 use App\Services\SeparacaoVendaService;
 use App\Services\VendaService;
 use Closure;
@@ -464,5 +470,59 @@ class AutorDoRegistroTest extends TestCase
         });
         $acao();
         $this->assertTrue($apagou, "a ação devia gravar em {$tabela}");
+    }
+
+    // --- o frete do pacote 6 e a contratação de funcionário
+
+    public function test_o_frete_do_pacote_seis_grava_a_pessoa_do_gerente_e_o_lance_a_do_motorista(): void
+    {
+        $g = $this->gerente->id;
+        app(ConfiguracaoPlataformaService::class)->definirComissaoFrete(Usuario::create(['nome' => 'Admin do Frete', 'eh_administrador' => true])->id, 10.0);
+        $conta = Usuario::create(['nome' => 'Carlos Frota', 'email' => 'carlos@autor.test']);
+        $conta->forceFill(['email_confirmado_em' => now()])->save();
+        $m = app(MotoristaService::class)->cadastrar($conta->id, [
+            'documento' => '52998224725', 'cnh' => '12345678901', 'placa' => 'ABC1D23', 'telefone' => '67991234567', 'cidade' => 'Campo Grande', 'uf' => 'MS',
+        ]);
+        app(MotoristaService::class)->aprovar($m->id);
+        $pedido = ['origem_cidade' => 'Corguinho', 'origem_uf' => 'MS', 'destino_cidade' => 'Campo Grande', 'destino_uf' => 'MS', 'cabecas' => 38, 'sexo' => 'macho',
+            'categoria' => 'adulto', 'data_desejada' => now()->addDays(8)->format('Y-m-d'), 'embarque' => 'Curral da MS-080', 'telefone_contato' => '67998123456'];
+        $ordens = app(OrdemFreteService::class);
+        $lances = app(PropostaFreteService::class);
+
+        $ordem = null;
+        $this->gravaOAutor(function () use (&$ordem, $ordens, $g, $pedido) {
+            $ordem = $ordens->solicitar($g, $this->fazenda, 'autor-frete', $pedido)['ordem_frete'];
+        }, $this->gerente, 'ordem_frete_solicitada');
+
+        // O lance é do motorista, não da fazenda: o evento leva a conta dele.
+        $lance = null;
+        $this->gravaOAutor(function () use (&$lance, $lances, $conta, $ordem) {
+            $lance = $lances->darLance($conta->id, $ordem->id, 5480.00, 'autor-lance')['proposta'];
+        }, $conta, 'lance_frete_dado');
+        $this->gravaOAutor(fn () => $lances->retirar($conta->id, $lance->id), $conta, 'lance_frete_retirado');
+
+        $segundo = $lances->darLance($conta->id, $ordem->id, 5120.00, 'autor-lance-2')['proposta'];
+        $this->gravaOAutor(fn () => $lances->aceitarProposta($g, $ordem->id, $segundo->id, '2027-01-20'), $this->gerente, 'ordem_frete_aceita');
+        $this->gravaOAutor(fn () => app(DesfazerContratacaoFreteService::class)->desfazer($g, $this->fazenda, $ordem->id, 'autor-frete-desfazer', 'O caminhão quebrou'), $this->gerente, 'ordem_frete_contratacao_desfeita');
+        $this->assertSame(1, DB::table('desfazeres')->where('usuario_id', $g)->where('tipo', 'frete_contratacao')->count());
+
+        $outra = $ordens->solicitar($g, $this->fazenda, 'autor-frete-2', $pedido)['ordem_frete'];
+        $this->gravaOAutor(fn () => $ordens->cancelar($g, $outra->id), $this->gerente, 'ordem_frete_cancelada');
+    }
+
+    public function test_a_contratacao_do_funcionario_grava_o_dia_e_a_pessoa_que_contratou_e_a_que_desligou(): void
+    {
+        $servico = app(FuncionarioService::class);
+
+        $funcionario = null;
+        $this->gravaOAutor(function () use (&$funcionario, $servico) {
+            $funcionario = $servico->contratar($this->gerente->id, $this->fazenda, 'Joaquim Peão', 'Peão', 2310.00, '2026-09-10 08:00:00', 'autor-func')['funcionario'];
+        }, $this->gerente);
+        $this->assertSame('2026-09-10 00:00:00', $funcionario->fresh()->data_contratacao->format('Y-m-d H:i:s'));
+
+        $this->gravaOAutor(fn () => $servico->desligar($this->dona->id, $funcionario->id, '2026-09-20'), $this->dona);
+        $linha = collect($this->pedir('GET', '/api/funcionarios')->assertOk()->json('funcionarios'))->firstWhere('id', $funcionario->id);
+        $this->assertSame('Beto Gerente', $linha['registrado_por']);
+        $this->assertSame(['em' => '2026-09-20', 'por' => 'Ana Dona'], $linha['desligado']);
     }
 }

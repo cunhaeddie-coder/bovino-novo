@@ -3,12 +3,14 @@
 namespace Tests\Feature\VerticalFreteLogistica;
 
 use App\Models\ComissaoPlataforma;
+use App\Models\EventoConta;
 use App\Models\EventoDominio;
 use App\Models\Fazenda;
 use App\Models\Motorista;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\OrdemFrete;
 use App\Models\Papel;
+use App\Models\PropostaFrete;
 use App\Models\Usuario;
 use App\Services\ConfiguracaoPlataformaService;
 use App\Services\MotoristaService;
@@ -16,17 +18,18 @@ use App\Services\OrdemFreteService;
 use App\Services\PropostaFreteService;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\MontaFrete;
 use Tests\TestCase;
 
 /**
  * Teste de domínio do Vertical 22 (Frete/Logística) — nasce de
  * VERTICAL-FRETE-LOGISTICA.md e SCHEMA-CONTRATO-FRETE-LOGISTICA.md.
- * Reproduz LAB-FA-027 (leilão + contratação direta) e LAB-FA-029 (comissão,
- * mecanismo sólido).
+ * Reproduz LAB-FA-027 (leilão) e LAB-FA-029 (comissão, mecanismo sólido). Pacote 6: todo frete nasce de um pedido (FM1 = A), e o
+ * motorista se cadastra sozinho e a agência aprova (DE15).
  */
 class FreteDominioTest extends TestCase
 {
-    use RefreshDatabase;
+    use MontaFrete, RefreshDatabase;
 
     private MotoristaService $motoristas;
 
@@ -56,61 +59,41 @@ class FreteDominioTest extends TestCase
         $this->administradorId = Usuario::create(['nome' => 'Admin', 'eh_administrador' => true])->id;
     }
 
-    private function criarMotoristaAprovado(?int $fazendaId = null): Motorista
+    private function criarMotoristaAprovado(): Motorista
     {
-        $usuario = Usuario::create(['nome' => 'Motorista '.uniqid()]);
-        $motorista = $this->motoristas->cadastrar($usuario->id, '000.000.000-00', $fazendaId);
-
-        return $this->motoristas->aprovar($this->administradorId, $motorista->id);
+        return $this->motoristaAprovado();
     }
 
     // ── MotoristaService ────────────────────────────────────────────────
 
     public function test_motorista_nasce_pendente(): void
     {
-        $usuario = Usuario::create(['nome' => 'M']);
-        $motorista = $this->motoristas->cadastrar($usuario->id, '111');
+        $motorista = $this->motoristaPendente();
 
         $this->assertSame('pendente', $motorista->status);
     }
 
-    public function test_documento_vazio_e_recusado(): void
+    public function test_aprovar_motorista_grava_status_sem_administrador_e_o_historico_pela_agencia(): void
     {
-        $usuario = Usuario::create(['nome' => 'M']);
+        $motorista = $this->motoristaPendente();
 
-        $this->expectException(DomainException::class);
-        $this->motoristas->cadastrar($usuario->id, '   ');
-    }
-
-    public function test_aprovar_motorista_exige_administrador(): void
-    {
-        $usuario = Usuario::create(['nome' => 'M']);
-        $motorista = $this->motoristas->cadastrar($usuario->id, '111');
-
-        $this->expectException(DomainException::class);
-        $this->motoristas->aprovar($this->usuarioId, $motorista->id); // não é administrador
-    }
-
-    public function test_aprovar_motorista_grava_status_e_quem_aprovou(): void
-    {
-        $usuario = Usuario::create(['nome' => 'M']);
-        $motorista = $this->motoristas->cadastrar($usuario->id, '111');
-
-        $aprovado = $this->motoristas->aprovar($this->administradorId, $motorista->id);
+        $aprovado = $this->motoristas->aprovar($motorista->id);
 
         $this->assertSame('aprovado', $aprovado->status);
-        $this->assertSame($this->administradorId, $aprovado->aprovado_por);
+        $this->assertNull($aprovado->aprovado_por);
         $this->assertNotNull($aprovado->aprovado_em);
+        $evento = EventoConta::where('usuario_id', $motorista->usuario_id)->where('tipo', 'motorista_aprovado')->sole();
+        $this->assertNull($evento->autor_id, 'pela agência');
     }
 
-    public function test_reprovar_motorista_muda_status(): void
+    public function test_reprovar_motorista_muda_status_e_guarda_o_motivo(): void
     {
-        $usuario = Usuario::create(['nome' => 'M']);
-        $motorista = $this->motoristas->cadastrar($usuario->id, '111');
+        $motorista = $this->motoristaPendente();
 
-        $reprovado = $this->motoristas->reprovar($this->administradorId, $motorista->id);
+        $reprovado = $this->motoristas->reprovar($motorista->id, 'O número da CNH não confere.');
 
         $this->assertSame('reprovado', $reprovado->status);
+        $this->assertSame('O número da CNH não confere.', $reprovado->motivo_reprovacao);
     }
 
     // ── ConfiguracaoPlataformaService ───────────────────────────────────
@@ -141,9 +124,19 @@ class FreteDominioTest extends TestCase
 
     // ── OrdemFreteService — solicitar / leilão ──────────────────────────
 
+    private function pedir(string $chave, array $troca = []): OrdemFrete
+    {
+        return $this->pedirFrete($this->usuarioId, $this->fazendaId, $chave, $troca);
+    }
+
+    private function lance(Motorista $motorista, OrdemFrete $ordem, float $valor, ?string $chave = null): PropostaFrete
+    {
+        return $this->propostas->darLance($motorista->usuario_id, $ordem->id, $valor, $chave ?? 'lance-'.uniqid())['proposta'];
+    }
+
     public function test_solicitar_cria_ordem_aguardando_lance(): void
     {
-        $resultado = $this->ordens->solicitar($this->usuarioId, $this->fazendaId, 'ordem-1');
+        $resultado = $this->ordens->solicitar($this->usuarioId, $this->fazendaId, 'ordem-1', $this->pedidoDeFrete());
 
         $this->assertFalse($resultado['reenvio_detectado']);
         $this->assertSame('aguardando_lance', $resultado['ordem_frete']->status);
@@ -151,8 +144,8 @@ class FreteDominioTest extends TestCase
 
     public function test_solicitar_e_idempotente_por_chave(): void
     {
-        $r1 = $this->ordens->solicitar($this->usuarioId, $this->fazendaId, 'ordem-dup');
-        $r2 = $this->ordens->solicitar($this->usuarioId, $this->fazendaId, 'ordem-dup');
+        $r1 = $this->ordens->solicitar($this->usuarioId, $this->fazendaId, 'ordem-dup', $this->pedidoDeFrete());
+        $r2 = $this->ordens->solicitar($this->usuarioId, $this->fazendaId, 'ordem-dup', $this->pedidoDeFrete());
 
         $this->assertFalse($r1['reenvio_detectado']);
         $this->assertTrue($r2['reenvio_detectado']);
@@ -163,7 +156,7 @@ class FreteDominioTest extends TestCase
     public function test_solicitar_chave_vazia_e_recusada(): void
     {
         $this->expectException(DomainException::class);
-        $this->ordens->solicitar($this->usuarioId, $this->fazendaId, '');
+        $this->ordens->solicitar($this->usuarioId, $this->fazendaId, '', $this->pedidoDeFrete());
     }
 
     public function test_solicitar_sem_relacao_com_fazenda_e_recusado(): void
@@ -171,36 +164,37 @@ class FreteDominioTest extends TestCase
         $outraFazenda = Fazenda::create(['nome' => 'Outra']);
 
         $this->expectException(DomainException::class);
-        $this->ordens->solicitar($this->usuarioId, $outraFazenda->id, 'ordem-x');
+        $this->ordens->solicitar($this->usuarioId, $outraFazenda->id, 'ordem-x', $this->pedidoDeFrete());
     }
 
     // ── PropostaFreteService — leilão ────────────────────────────────────
 
     public function test_dar_lance_exige_motorista_aprovado_inv042(): void
     {
-        $ordem = $this->ordens->solicitar($this->usuarioId, $this->fazendaId, 'ordem-lance')['ordem_frete'];
-        $usuarioMotorista = Usuario::create(['nome' => 'Motorista pendente']);
-        $this->motoristas->cadastrar($usuarioMotorista->id, '222'); // nunca aprovado
+        $ordem = $this->pedir('ordem-lance');
+        $pendente = $this->motoristaPendente(); // nunca aprovado
 
         $this->expectException(DomainException::class);
-        $this->propostas->darLance($usuarioMotorista->id, $ordem->id, 5000);
+        $this->expectExceptionMessage('Seu cadastro de motorista ainda não foi aprovado.');
+        $this->propostas->darLance($pendente->usuario_id, $ordem->id, 5000, 'lance-pendente');
     }
 
     public function test_dar_lance_so_funciona_em_ordem_aguardando_lance(): void
     {
         $motorista = $this->criarMotoristaAprovado();
-        $ordem = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 3000, 'ordem-ja-aceita', '2026-12-31')['ordem_frete'];
+        $ordem = $this->freteContratado($this->usuarioId, $this->fazendaId, $motorista, 3000, 'ordem-ja-aceita');
 
         $outroMotorista = $this->criarMotoristaAprovado();
         $this->expectException(DomainException::class);
-        $this->propostas->darLance($outroMotorista->usuario_id, $ordem->id, 2500);
+        $this->expectExceptionMessage('Este pedido não está mais aberto.');
+        $this->propostas->darLance($outroMotorista->usuario_id, $ordem->id, 2500, 'lance-tarde');
     }
 
     public function test_aceitar_proposta_grava_motorista_e_valor_na_ordem(): void
     {
-        $ordem = $this->ordens->solicitar($this->usuarioId, $this->fazendaId, 'ordem-aceite')['ordem_frete'];
+        $ordem = $this->pedir('ordem-aceite');
         $motorista = $this->criarMotoristaAprovado();
-        $proposta = $this->propostas->darLance($motorista->usuario_id, $ordem->id, 4200);
+        $proposta = $this->lance($motorista, $ordem, 4200);
 
         $resultado = $this->propostas->aceitarProposta($this->usuarioId, $ordem->id, $proposta->id, '2026-12-31');
 
@@ -212,11 +206,11 @@ class FreteDominioTest extends TestCase
 
     public function test_aceitar_proposta_recusa_as_demais_propostas_pendentes(): void
     {
-        $ordem = $this->ordens->solicitar($this->usuarioId, $this->fazendaId, 'ordem-varias-propostas')['ordem_frete'];
+        $ordem = $this->pedir('ordem-varias-propostas');
         $m1 = $this->criarMotoristaAprovado();
         $m2 = $this->criarMotoristaAprovado();
-        $p1 = $this->propostas->darLance($m1->usuario_id, $ordem->id, 4000);
-        $p2 = $this->propostas->darLance($m2->usuario_id, $ordem->id, 3800);
+        $p1 = $this->lance($m1, $ordem, 4000);
+        $p2 = $this->lance($m2, $ordem, 3800);
 
         $this->propostas->aceitarProposta($this->usuarioId, $ordem->id, $p1->id, '2026-12-31');
 
@@ -225,9 +219,9 @@ class FreteDominioTest extends TestCase
 
     public function test_aceitar_proposta_cria_obrigacao_financeira_e_comissao(): void
     {
-        $ordem = $this->ordens->solicitar($this->usuarioId, $this->fazendaId, 'ordem-financeiro')['ordem_frete'];
+        $ordem = $this->pedir('ordem-financeiro');
         $motorista = $this->criarMotoristaAprovado();
-        $proposta = $this->propostas->darLance($motorista->usuario_id, $ordem->id, 5000);
+        $proposta = $this->lance($motorista, $ordem, 5000);
 
         $resultado = $this->propostas->aceitarProposta($this->usuarioId, $ordem->id, $proposta->id, '2026-12-31');
 
@@ -248,65 +242,19 @@ class FreteDominioTest extends TestCase
     /** INV-043 — editar a comissão global não recalcula uma ComissaoPlataforma já congelada. */
     public function test_editar_comissao_global_nao_afeta_ordem_ja_aceita_inv043(): void
     {
-        $ordem = $this->ordens->solicitar($this->usuarioId, $this->fazendaId, 'ordem-congelada')['ordem_frete'];
-        $motorista = $this->criarMotoristaAprovado();
-        $proposta = $this->propostas->darLance($motorista->usuario_id, $ordem->id, 1000);
-        $resultado = $this->propostas->aceitarProposta($this->usuarioId, $ordem->id, $proposta->id, '2026-12-31');
+        $ordem = $this->freteContratado($this->usuarioId, $this->fazendaId, $this->criarMotoristaAprovado(), 1000, 'ordem-congelada');
 
         $this->config->definirComissaoFrete($this->administradorId, 25); // muda de 10% pra 25%
 
-        $comissao = ComissaoPlataforma::where('ordem_frete_id', $resultado['ordem_frete']->id)->first();
+        $comissao = ComissaoPlataforma::where('ordem_frete_id', $ordem->id)->first();
         $this->assertEqualsWithDelta(10.0, (float) $comissao->percentual_aplicado, 0.01, 'percentual continua congelado em 10, nunca recalculado pra 25');
-    }
-
-    // ── OrdemFreteService — contratação direta (LAB-FA-027) ─────────────
-
-    public function test_contratar_direto_exige_motorista_aprovado_inv042(): void
-    {
-        $usuarioMotorista = Usuario::create(['nome' => 'Pendente']);
-        $motorista = $this->motoristas->cadastrar($usuarioMotorista->id, '333');
-
-        $this->expectException(DomainException::class);
-        $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'direto-1', '2026-12-31');
-    }
-
-    public function test_contratar_direto_cria_ordem_ja_aceita(): void
-    {
-        $motorista = $this->criarMotoristaAprovado();
-
-        $resultado = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'direto-2', '2026-12-31');
-
-        $this->assertFalse($resultado['reenvio_detectado']);
-        $this->assertSame('aceita', $resultado['ordem_frete']->status);
-        $this->assertSame($motorista->id, $resultado['ordem_frete']->motorista_id);
-        $this->assertNotNull(ObrigacaoFinanceira::where('ordem_frete_id', $resultado['ordem_frete']->id)->first());
-        $this->assertNotNull(ComissaoPlataforma::where('ordem_frete_id', $resultado['ordem_frete']->id)->first());
-    }
-
-    public function test_contratar_direto_e_idempotente_por_chave(): void
-    {
-        $motorista = $this->criarMotoristaAprovado();
-
-        $r1 = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'direto-dup', '2026-12-31');
-        $r2 = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'direto-dup', '2026-12-31');
-
-        $this->assertTrue($r2['reenvio_detectado']);
-        $this->assertSame(1, ObrigacaoFinanceira::where('ordem_frete_id', $r1['ordem_frete']->id)->count());
-    }
-
-    public function test_contratar_direto_valor_nao_positivo_e_recusado(): void
-    {
-        $motorista = $this->criarMotoristaAprovado();
-
-        $this->expectException(DomainException::class);
-        $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 0, 'direto-3', '2026-12-31');
     }
 
     // ── OrdemFreteService — cancelamento (INV-044) e conclusão ──────────
 
     public function test_cancelar_ordem_aguardando_lance_funciona(): void
     {
-        $ordem = $this->ordens->solicitar($this->usuarioId, $this->fazendaId, 'ordem-cancelar')['ordem_frete'];
+        $ordem = $this->pedir('ordem-cancelar');
 
         $resultado = $this->ordens->cancelar($this->usuarioId, $ordem->id);
 
@@ -316,27 +264,26 @@ class FreteDominioTest extends TestCase
 
     public function test_cancelar_recusa_propostas_pendentes(): void
     {
-        $ordem = $this->ordens->solicitar($this->usuarioId, $this->fazendaId, 'ordem-cancelar-propostas')['ordem_frete'];
-        $motorista = $this->criarMotoristaAprovado();
-        $proposta = $this->propostas->darLance($motorista->usuario_id, $ordem->id, 3000);
+        $ordem = $this->pedir('ordem-cancelar-propostas');
+        $proposta = $this->lance($this->criarMotoristaAprovado(), $ordem, 3000);
 
         $this->ordens->cancelar($this->usuarioId, $ordem->id);
 
         $this->assertSame('recusada', $proposta->fresh()->status);
     }
 
-    public function test_cancelar_depois_do_aceite_e_recusado_inv044(): void
+    public function test_cancelar_depois_do_aceite_e_recusado_inv044_com_a_frase_aprovada(): void
     {
-        $motorista = $this->criarMotoristaAprovado();
-        $ordem = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'ordem-nao-cancela', '2026-12-31')['ordem_frete'];
+        $ordem = $this->freteContratado($this->usuarioId, $this->fazendaId, $this->criarMotoristaAprovado(), 5000, 'ordem-nao-cancela');
 
         $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('Este pedido já tem motorista contratado e não se cancela. Se o frete não vai acontecer, use "Desfazer a contratação".');
         $this->ordens->cancelar($this->usuarioId, $ordem->id);
     }
 
     public function test_concluir_exige_status_aceita(): void
     {
-        $ordem = $this->ordens->solicitar($this->usuarioId, $this->fazendaId, 'ordem-nao-concluida')['ordem_frete'];
+        $ordem = $this->pedir('ordem-nao-concluida');
 
         $this->expectException(DomainException::class);
         $this->ordens->concluir($this->usuarioId, $ordem->id);
@@ -344,8 +291,7 @@ class FreteDominioTest extends TestCase
 
     public function test_concluir_a_partir_de_aceita_funciona(): void
     {
-        $motorista = $this->criarMotoristaAprovado();
-        $ordem = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'ordem-concluir', '2026-12-31')['ordem_frete'];
+        $ordem = $this->freteContratado($this->usuarioId, $this->fazendaId, $this->criarMotoristaAprovado(), 5000, 'ordem-concluir');
 
         $resultado = $this->ordens->concluir($this->usuarioId, $ordem->id);
 
@@ -353,15 +299,15 @@ class FreteDominioTest extends TestCase
         $this->assertNotNull($resultado['ordem_frete']->concluida_em);
     }
 
-    // ── Motorista com vínculo de Fazenda opcional ───────────────────────
+    // ── O motorista não tem vínculo de fazenda (FM7 = A) ────────────────
 
-    public function test_motorista_com_vinculo_de_fazenda_pode_ser_contratado_por_outra_fazenda(): void
+    public function test_motorista_sem_fazenda_e_contratado_por_qualquer_fazenda(): void
     {
-        $outraFazenda = Fazenda::create(['nome' => 'Outra Fazenda']);
-        $motorista = $this->criarMotoristaAprovado($outraFazenda->id); // vínculo com Fazenda diferente da contratante
+        $motorista = $this->criarMotoristaAprovado();
 
-        $resultado = $this->ordens->contratarDireto($this->usuarioId, $this->fazendaId, $motorista->id, 5000, 'ordem-vinculo-nao-restringe', '2026-12-31');
+        $ordem = $this->freteContratado($this->usuarioId, $this->fazendaId, $motorista, 5000, 'ordem-sem-vinculo');
 
-        $this->assertSame('aceita', $resultado['ordem_frete']->status);
+        $this->assertSame('aceita', $ordem->status);
+        $this->assertNull($motorista->fresh()->fazenda_id);
     }
 }

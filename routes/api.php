@@ -15,9 +15,7 @@ use App\Http\Controllers\Api\InsumoController;
 use App\Http\Controllers\Api\IntelligenciaMercadoController;
 use App\Http\Controllers\Api\LoteController;
 use App\Http\Controllers\Api\MarcacaoCioController;
-use App\Http\Controllers\Api\MotoristaController;
 use App\Http\Controllers\Api\NegociacaoController;
-use App\Http\Controllers\Api\OrdemFreteController;
 use App\Http\Controllers\Api\PatrimonioInicialController;
 use App\Http\Controllers\Api\ProducaoLeiteiraController;
 use App\Http\Controllers\Api\ProtocoloReprodutivoController;
@@ -74,15 +72,6 @@ Route::middleware(['auth:sanctum', ExigeTermosAceitos::class, RecusaChaveDeReenv
     Route::get('/incendios', [IncendioController::class, 'index']);
     Route::post('/incendios', [IncendioController::class, 'store']);
 
-    Route::get('/motoristas', [MotoristaController::class, 'index']);
-
-    Route::get('/ordens-frete', [OrdemFreteController::class, 'index']);
-    Route::post('/ordens-frete', [OrdemFreteController::class, 'solicitar']);
-    Route::post('/ordens-frete/contratar-direto', [OrdemFreteController::class, 'contratarDireto']);
-    Route::post('/ordens-frete/{ordemFrete}/aceitar-proposta', [OrdemFreteController::class, 'aceitarProposta']);
-    Route::post('/ordens-frete/{ordemFrete}/cancelar', [OrdemFreteController::class, 'cancelar']);
-    Route::post('/ordens-frete/{ordemFrete}/concluir', [OrdemFreteController::class, 'concluir']);
-
     Route::get('/funcionarios', [FuncionarioController::class, 'index']);
     Route::post('/funcionarios', [FuncionarioController::class, 'store']);
     Route::post('/funcionarios/{funcionario}/desligar', [FuncionarioController::class, 'desligar']);
@@ -130,6 +119,8 @@ Route::middleware(['auth:sanctum', ExigeTermosAceitos::class, RecusaChaveDeReenv
     require __DIR__.'/desfazer.php';
     require __DIR__.'/separacao-e-gta.php';
     require __DIR__.'/arrendamento.php';
+    require __DIR__.'/frete.php';
+    require __DIR__.'/motorista.php';
     require __DIR__.'/painel.php';
     require __DIR__.'/configuracoes.php';
     require __DIR__.'/piquetes.php';

@@ -115,6 +115,7 @@ return [
         $linha('api/marcacoes-cio'),
         $linha('api/negociacoes'),
         $linha('api/ordens-frete'),
+        $linha('api/ordens-frete/{ordemFrete}', 'frete_aceita'),
         $linha('api/pagos-e-recebidos'),
         $linha('api/painel'),
         $linha('api/pastagem/avisos'),

@@ -11,7 +11,7 @@ use App\Models\ObrigacaoFinanceira;
 class OrigemDaConta
 {
     /** Relações da forma de pagamento que `de()` lê (para o `with`, sem N+1). */
-    public const RELACOES = ['obrigacaoFinanceira.venda.original', 'obrigacaoFinanceira.venda.animais', 'obrigacaoFinanceira.compra.fornecedor', 'obrigacaoFinanceira.compra.itens', 'obrigacaoFinanceira.compra.desfeita', 'obrigacaoFinanceira.desfazer.compra.fornecedor', 'obrigacaoFinanceira.compraInsumo.fornecedor', 'obrigacaoFinanceira.compraInsumo.desfeita', 'obrigacaoFinanceira.compraInsumo.itens', 'obrigacaoFinanceira.compraInsumoDesfeita.compraInsumo.fornecedor', 'obrigacaoFinanceira.parcelaArrendamento.arrendamento.fornecedor', 'obrigacaoFinanceira.parcelaArrendamento.arrendamento.desfeita'];
+    public const RELACOES = ['obrigacaoFinanceira.venda.original', 'obrigacaoFinanceira.venda.animais', 'obrigacaoFinanceira.compra.fornecedor', 'obrigacaoFinanceira.compra.itens', 'obrigacaoFinanceira.compra.desfeita', 'obrigacaoFinanceira.desfazer.compra.fornecedor', 'obrigacaoFinanceira.compraInsumo.fornecedor', 'obrigacaoFinanceira.compraInsumo.desfeita', 'obrigacaoFinanceira.compraInsumo.itens', 'obrigacaoFinanceira.compraInsumoDesfeita.compraInsumo.fornecedor', 'obrigacaoFinanceira.parcelaArrendamento.arrendamento.fornecedor', 'obrigacaoFinanceira.parcelaArrendamento.arrendamento.desfeita', 'obrigacaoFinanceira.ordemFrete.motorista.usuario'];
 
     /** @return array<string, mixed> */
     public function de(ObrigacaoFinanceira $obrigacao): array
@@ -28,7 +28,8 @@ class OrigemDaConta
             $obrigacao->folha_pagamento_id !== null => ['tipo' => 'folha', 'id' => $obrigacao->folha_pagamento_id] + $base,
             // E4-A3.04 (PAc3): o `id` é o do contrato, como na compra e na venda (antes era o da parcela).
             $obrigacao->parcela_arrendamento_id !== null => ['tipo' => 'arrendamento', 'id' => $obrigacao->parcelaArrendamento->arrendamento_id, 'outra_parte' => $obrigacao->parcelaArrendamento->arrendamento->fornecedor?->nome, 'desfeita' => $obrigacao->parcelaArrendamento->arrendamento->desfeita !== null] + $base,
-            $obrigacao->ordem_frete_id !== null => ['tipo' => 'frete', 'id' => $obrigacao->ordem_frete_id] + $base,
+            // LFR9: o nome do motorista, como a venda diz o comprador; a comissão da plataforma nunca entra (INV-045).
+            $obrigacao->ordem_frete_id !== null => ['tipo' => 'frete', 'id' => $obrigacao->ordem_frete_id, 'outra_parte' => $obrigacao->ordemFrete->motorista?->usuario?->nome] + $base,
             default => ['tipo' => 'acerto', 'id' => $obrigacao->item_acerto_rescisao_id] + $base,
         };
     }

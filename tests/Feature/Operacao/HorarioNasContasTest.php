@@ -9,14 +9,12 @@ use App\Services\ArrendamentoService;
 use App\Services\ConfiguracaoPlataformaService;
 use App\Services\FolhaPagamentoService;
 use App\Services\FuncionarioService;
-use App\Services\MotoristaService;
-use App\Services\OrdemFreteService;
 use App\Services\Painel\PainelDaFazenda;
-use App\Services\PropostaFreteService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Concerns\MontaFrete;
 use Tests\Concerns\TresHorarios;
 use Tests\Concerns\VigiaOHorarioForaDaTransacao;
 use Tests\TestCase;
@@ -28,6 +26,7 @@ use Tests\TestCase;
  */
 class HorarioNasContasTest extends TestCase
 {
+    use MontaFrete;
     use RefreshDatabase;
     use TresHorarios;
     use VigiaOHorarioForaDaTransacao;
@@ -117,43 +116,30 @@ class HorarioNasContasTest extends TestCase
         }
     }
 
-    private function motoristaAprovado(): Usuario
+    private function comissaoDoFrete(): void
     {
         $admin = Usuario::create(['nome' => 'Admin', 'eh_administrador' => true]);
         app(ConfiguracaoPlataformaService::class)->definirComissaoFrete($admin->id, 10.0);
-        $usuario = Usuario::create(['nome' => 'Carlos']);
-        $motorista = app(MotoristaService::class)->cadastrar($usuario->id, 'CNH 1');
-        app(MotoristaService::class)->aprovar($admin->id, $motorista->id);
-
-        return $usuario;
     }
 
     #[DataProvider('osQuatroRelogios')]
-    public function test_o_frete_aceito_nasce_com_o_dia_da_fazenda_pelos_dois_caminhos(string $relogio, string $goias, string $ms, string $acre): void
+    public function test_o_frete_aceito_nasce_com_o_dia_da_fazenda_com_dois_pedidos_por_fazenda(string $relogio, string $goias, string $ms, string $acre): void
     {
         $f = $this->tresFazendas();
         $esperados = $this->esperados($relogio, $goias, $ms, $acre);
+        $this->comissaoDoFrete();
         $motorista = $this->motoristaAprovado();
-        $motoristaId = $motorista->motorista->id ?? DB::table('motoristas')->where('usuario_id', $motorista->id)->value('id');
-        $diretos = ['goias' => 1237.50, 'ms' => 2410.10, 'acre' => 865.35];
-        $propostas = ['goias' => 1501.20, 'ms' => 3302.45, 'acre' => 700.05];
+        $primeiros = ['goias' => 1237.50, 'ms' => 2410.10, 'acre' => 865.35];
+        $segundos = ['goias' => 1501.20, 'ms' => 3302.45, 'acre' => 700.05];
 
-        foreach ($diretos as $chave => $valor) {
-            $dono = $f['donos'][$chave]->id;
-            $ordem = app(OrdemFreteService::class)->contratarDireto($dono, $f[$chave]->id, $motoristaId, $valor, "direto-{$chave}", '2026-12-30')['ordem_frete'];
-            $forma = DB::table('formas_pagamento')->where('nome', "Frete #{$ordem->id}")->first();
-            $this->assertEquals($valor, (float) $forma->valor);
-            $this->assertSame($esperados[$chave], $this->dia($forma->data), "frete direto da fazenda {$chave}");
-        }
-
-        foreach ($propostas as $chave => $valor) {
-            $dono = $f['donos'][$chave]->id;
-            $ordem = app(OrdemFreteService::class)->solicitar($dono, $f[$chave]->id, "leilao-{$chave}")['ordem_frete'];
-            $proposta = app(PropostaFreteService::class)->darLance($motorista->id, $ordem->id, $valor);
-            app(PropostaFreteService::class)->aceitarProposta($dono, $ordem->id, $proposta->id, '2026-12-30');
-            $forma = DB::table('formas_pagamento')->where('nome', "Frete #{$ordem->id}")->first();
-            $this->assertEquals($valor, (float) $forma->valor);
-            $this->assertSame($esperados[$chave], $this->dia($forma->data), "frete por proposta da fazenda {$chave}");
+        foreach ([['primeiro', $primeiros], ['segundo', $segundos]] as [$rodada, $valores]) {
+            foreach ($valores as $chave => $valor) {
+                $dono = $f['donos'][$chave]->id;
+                $ordem = $this->freteContratado($dono, $f[$chave]->id, $motorista, $valor, "{$rodada}-{$chave}", '2026-12-30');
+                $forma = DB::table('formas_pagamento')->where('nome', "Frete #{$ordem->id}")->first();
+                $this->assertEquals($valor, (float) $forma->valor);
+                $this->assertSame($esperados[$chave], $this->dia($forma->data), "frete {$rodada} da fazenda {$chave}");
+            }
         }
     }
 

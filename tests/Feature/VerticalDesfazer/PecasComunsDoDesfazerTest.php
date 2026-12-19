@@ -58,7 +58,7 @@ class PecasComunsDoDesfazerTest extends TestCase
         $c = $this->comprarGarrotes();
         $linha = Desfazer::create(['fazenda_id' => $this->fazenda, 'tipo' => 'compra', 'registro_id' => $c['compra'], 'ocorrencia' => 1, 'usuario_id' => $this->usuarioId, 'chave_idempotencia' => 'k-1', 'detalhe' => ['animal_ids' => $c['animais']]]);
 
-        $this->assertSame(['compra', 'pagamento', 'venda', 'evento_saude', 'consumo_insumo', 'nascimento', 'desmama', 'morte', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'transferencia', 'troca', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'producao_leiteira', 'arrendamento', 'arrendamento_encerramento', 'sessao_pesagem', 'lote_operacao', 'conversao_insumo', 'gta_conclusao', 'gta_cancelamento', 'separacao_cancelamento'], Desfazer::TIPOS);
+        $this->assertSame(['compra', 'pagamento', 'venda', 'evento_saude', 'consumo_insumo', 'nascimento', 'desmama', 'morte', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'transferencia', 'troca', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'producao_leiteira', 'arrendamento', 'arrendamento_encerramento', 'sessao_pesagem', 'lote_operacao', 'conversao_insumo', 'gta_conclusao', 'gta_cancelamento', 'separacao_cancelamento', 'frete_contratacao'], Desfazer::TIPOS);
         $this->assertSame($c['animais'], $linha->fresh()->detalhe['animal_ids']);
         $this->assertThrows(fn () => $linha->update(['motivo' => 'outro']), LogicException::class);
         $this->assertThrows(fn () => $linha->delete(), LogicException::class);
