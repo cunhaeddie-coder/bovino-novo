@@ -9,6 +9,7 @@ use App\Models\AceiteTermos;
 use App\Models\EventoConta;
 use App\Models\Fazenda;
 use App\Models\LinkDaConta;
+use App\Models\Motorista;
 use App\Models\PedidoExclusao;
 use App\Models\Usuario;
 use App\Rules\SenhaNova;
@@ -210,7 +211,7 @@ class MinhaContaService
             $fazendas = $conta->papeis()->with('fazenda')->orderBy('id')->get()
                 ->filter(fn ($papel) => $papel->fazenda !== null)
                 ->map(fn ($papel) => $papel->fazenda->nome.' ('.mb_strtolower(Genero::papel($papel->papel, $conta->genero)).')')->values()->all();
-            $this->enviar(config('bovino.email.suporte') ?: null, new PedidoDeExclusao($conta, $pedido, $fazendas));
+            $this->enviar(config('bovino.email.suporte') ?: null, new PedidoDeExclusao($conta, $pedido, $fazendas, Motorista::where('usuario_id', $conta->id)->exists()));
         }
 
         return [
@@ -292,6 +293,11 @@ class MinhaContaService
             'email_trocado' => 'E-mail trocado de '.($dados['antes'] ?? '').' para '.($dados['depois'] ?? ''),
             'sessoes_encerradas' => 'Saiu dos outros aparelhos ('.($dados['quantos'] ?? 0).')',
             'exclusao_de_dados_pedida' => 'Pedido de exclusão dos dados enviado',
+            // Pacote 6 (FMO1): o histórico do motorista; o que a equipe faz sai "pela equipe Bovino".
+            'motorista_cadastrado' => 'Cadastro de motorista enviado',
+            'motorista_aprovado' => 'Cadastro de motorista aprovado pela equipe Bovino',
+            'motorista_reprovado' => 'Cadastro de motorista não aprovado pela equipe Bovino: '.($dados['motivo'] ?? ''),
+            'motorista_cadastro_reenviado' => 'Cadastro de motorista enviado de novo',
             default => $evento->tipo,
         };
     }

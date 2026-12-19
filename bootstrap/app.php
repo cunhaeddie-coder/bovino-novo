@@ -4,6 +4,7 @@ use App\Exceptions\FazendaNaoEncontrada;
 use App\Exceptions\PedeConfirmacao;
 use App\Exceptions\RecusaPorFato;
 use App\Http\Middleware\LimiteAtomico;
+use App\Http\Middleware\MotoristaAprovado;
 use App\Http\Middleware\ProxyDaCloudflare;
 use App\Http\Middleware\SessaoComPrazoAbsoluto;
 use Illuminate\Auth\Middleware\Authenticate;
@@ -38,7 +39,8 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // DA5b: o `throttle` conta antes de conferir. O alias() troca a lista inteira de apelidos próprios:
         // quem precisar de outro apelido o acrescenta nesta mesma chamada.
-        $middleware->alias(['throttle' => LimiteAtomico::class]);
+        // `motorista.aprovado` (DE15): as rotas de lance e de pedidos só para o motorista aprovado.
+        $middleware->alias(['throttle' => LimiteAtomico::class, 'motorista.aprovado' => MotoristaAprovado::class]);
 
         $middleware->statefulApi();
         $middleware->appendToGroup('api', SessaoComPrazoAbsoluto::class);

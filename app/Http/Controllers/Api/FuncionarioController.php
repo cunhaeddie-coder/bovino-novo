@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\EventoDominio;
 use App\Models\Funcionario;
+use App\Models\Usuario;
 use App\Services\Acesso;
 use App\Services\FuncionarioService;
 use Illuminate\Http\Request;
@@ -27,7 +29,17 @@ class FuncionarioController extends Controller
             ->orderBy('nome')
             ->get();
 
-        return response()->json(['funcionarios' => $funcionarios]);
+        // LFR8: quem contratou e quem desligou, lidos do evento do próprio registro (a chave do fato + ':evento').
+        $eventos = EventoDominio::where('fazenda_id', $dados['fazenda_id'])
+            ->whereIn('chave_idempotencia', $funcionarios->flatMap(fn (Funcionario $f) => [$f->chave_idempotencia.':evento', $f->chave_idempotencia.':desligamento:evento'])->all())
+            ->pluck('usuario_id', 'chave_idempotencia');
+        $nomes = Usuario::whereIn('id', $eventos->filter()->unique()->all())->pluck('nome', 'id');
+        $por = fn (string $chave): ?string => isset($eventos[$chave]) ? ($nomes[$eventos[$chave]] ?? null) : null;
+
+        return response()->json(['funcionarios' => $funcionarios->map(fn (Funcionario $f) => $f->toArray() + [
+            'registrado_por' => $por($f->chave_idempotencia.':evento'),
+            'desligado' => $f->status === 'desligado' ? ['em' => $f->data_desligamento?->format('Y-m-d'), 'por' => $por($f->chave_idempotencia.':desligamento:evento')] : null,
+        ])->values()]);
     }
 
     public function store(Request $request)
@@ -37,7 +49,8 @@ class FuncionarioController extends Controller
             'nome' => ['required', 'string'],
             'cargo' => ['nullable', 'string'],
             'salario' => ['required', 'numeric'],
-            'data_contratacao' => ['required', 'string'],
+            // LFR8: o dia, com ou sem hora (o site de hoje manda "AAAA-MM-DD 08:00:00"); a API grava o dia.
+            'data_contratacao' => ['required', 'date_format:Y-m-d,Y-m-d H:i:s'],
             'chave_idempotencia' => ['required', 'string'],
         ]);
 

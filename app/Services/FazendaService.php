@@ -89,6 +89,11 @@ class FazendaService
             throw new DomainException(self::fraseDoGerente($fazendaDoGerente));
         }
 
+        // FM7 = A: a conta de motorista não cria fazenda; a recusa vem antes de contar no limite.
+        if ($exigirEmailConfirmado && app(MotoristaService::class)->ehMotorista($usuario->id)) {
+            throw new DomainException(MotoristaService::CONTA_DE_MOTORISTA_NAO_CRIA);
+        }
+
         // O limite é do pedido de gente (a ferramenta da agência não passa por ele) e conta aqui, antes da transação.
         $contou = $exigirEmailConfirmado;
         if ($contou) {
@@ -150,6 +155,10 @@ class FazendaService
                 app(Travas::class)->conta($usuario->id);
                 if (($fazendaDoGerente = $this->fazendaOndeEGerente($usuario->id)) !== null) {
                     throw new DomainException(self::fraseDoGerente($fazendaDoGerente));
+                }
+                // FM7 = A: a conta de motorista não cria fazenda (uma conta, um papel).
+                if (app(MotoristaService::class)->ehMotorista($usuario->id)) {
+                    throw new DomainException(MotoristaService::CONTA_DE_MOTORISTA_NAO_CRIA);
                 }
             }
 

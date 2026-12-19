@@ -9,11 +9,11 @@ use App\Models\Usuario;
 use App\Services\ConfiguracaoPlataformaService;
 use App\Services\FolhaPagamentoService;
 use App\Services\FormaPagamentoService;
-use App\Services\MotoristaService;
 use App\Services\TransferenciaFazendaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Tests\Concerns\MontaFrete;
 use Tests\Feature\VerticalMovimentoPastagem\Concerns\PreparaMovimento;
 use Tests\TestCase;
 
@@ -25,6 +25,7 @@ use Tests\TestCase;
  */
 class HojeDaFazendaTest extends TestCase
 {
+    use MontaFrete;
     use PreparaMovimento;
     use RefreshDatabase;
 
@@ -134,13 +135,10 @@ class HojeDaFazendaTest extends TestCase
 
         $admin = Usuario::create(['nome' => 'Admin', 'eh_administrador' => true]);
         app(ConfiguracaoPlataformaService::class)->definirComissaoFrete($admin->id, 10.0);
-        $motorista = app(MotoristaService::class)->cadastrar(Usuario::create(['nome' => 'Carlos'])->id, 'CNH 1');
-        $motorista = app(MotoristaService::class)->aprovar($admin->id, $motorista->id);
+        $motorista = $this->motoristaAprovado('Carlos');
+        $dono = Papel::where('fazenda_id', $this->fazenda)->where('papel', 'dono')->value('usuario_id');
 
-        $this->como($this->token)->postJson('/api/ordens-frete/contratar-direto', [
-            'fazenda_id' => $this->fazenda, 'motorista_id' => $motorista->id, 'valor_frete' => 1237.50,
-            'vencimento' => '2026-12-20', 'chave_idempotencia' => 'fr-hoje-1',
-        ])->assertCreated();
+        $this->freteContratado((int) $dono, $this->fazenda, $motorista, 1237.50, 'fr-hoje-1', '2026-12-20');
 
         $frete = DB::table('formas_pagamento')->where('nome', 'like', 'Frete #%')->first();
         $this->assertSame('2026-12-07', $this->dia($frete->data));

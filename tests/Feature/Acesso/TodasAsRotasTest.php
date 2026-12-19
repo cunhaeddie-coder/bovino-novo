@@ -64,7 +64,15 @@ class TodasAsRotasTest extends TestCase
         'POST api/fazendas' => 'cria a fazenda de quem pede: não recebe fazenda; o documento de outra conta é recusado no `TitularNoCadastroTest` (DA10)',
         'POST api/convites/aceitar' => 'o token do convite, só para o e-mail da própria conta (`AceitarConviteTest`)',
         'GET api/animais/racas' => 'catálogo de raças, igual para todos: não tem dado de fazenda',
-        'GET api/motoristas' => 'catálogo de motoristas aprovados da plataforma: não tem dado de fazenda',
+        // DE15: as rotas do motorista (conta sem fazenda). Quem confere é o `MotoristaAprovado` e o `RotasDoMotoristaTest`; a leitura
+        // dos dados da fazenda é do `MotoristaSemDadoDaFazendaTest`.
+        'GET api/motorista' => 'motorista: sem fazenda no pedido; lê só o próprio cadastro (RotasDoMotoristaTest)',
+        'POST api/motorista/cadastro' => 'motorista: sem fazenda no pedido; cadastra só a própria conta, que não tem papel de fazenda (CadastroDoMotoristaTest)',
+        'GET api/motorista/fretes-abertos' => 'motorista: sem fazenda no pedido; só o `MotoristaAprovado` passa, e a resposta não traz dado da fazenda (MotoristaSemDadoDaFazendaTest)',
+        'POST api/motorista/fretes-abertos/{ordemFrete}/lances' => 'motorista: sem fazenda no pedido; só o `MotoristaAprovado` passa, e o pedido que não existe e o que fechou recebem a mesma recusa (RotasDoMotoristaTest)',
+        'GET api/motorista/lances' => 'motorista: sem fazenda no pedido; lê só os lances da própria conta (RotasDoMotoristaTest)',
+        'POST api/motorista/lances/{proposta}/retirar' => 'motorista: sem fazenda no pedido; retira só o lance da própria conta (LancesDoMotoristaTest)',
+        'GET api/motorista/fretes/{ordemFrete}' => 'motorista: sem fazenda no pedido; só o frete em que ele foi contratado, e o de outro motorista recebe a mesma recusa (MotoristaSemDadoDaFazendaTest)',
     ];
 
     /** Sem login: cada uma com o motivo. Rota pública nova também precisa entrar aqui (e ser lida por alguém). */
@@ -104,7 +112,6 @@ class TodasAsRotasTest extends TestCase
      */
     private const PUBLICOS_NO_CORPO = [
         'anuncio_id' => 'o anúncio é vitrine pública: qualquer fazenda com KYC o vê',
-        'motorista_id' => 'o motorista é aprovado pela plataforma e igual para todas as fazendas',
         'fazenda_compradora_id' => 'é a fazenda do pedido: passa pelo `Acesso` como o `fazenda_id`',
     ];
 

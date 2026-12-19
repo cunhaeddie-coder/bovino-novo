@@ -3,26 +3,23 @@
 namespace Tests\Feature\VerticalFreteLogistica;
 
 use App\Models\Fazenda;
-use App\Models\Motorista;
 use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\AuthService;
 use App\Services\ConfiguracaoPlataformaService;
-use App\Services\MotoristaService;
 use App\Services\PropostaFreteService;
+use App\Support\HojeDaFazenda;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\MontaFrete;
 use Tests\TestCase;
 
 /**
- * Primeira exposição HTTP real do módulo Frete/Logística (wireframe
- * aprovado 16/09/2026). Nenhuma regra de domínio nova: os Controllers são
- * thin wrappers sobre os Services já provados (Vertical 22). Escopo desta
- * rodada: só o lado Fazenda — "dar lance" (lado Motorista) fica fora,
- * decisão via AskUserQuestion (30/09/2026).
+ * A exposição HTTP do lado da fazenda (wireframe de 16/09/2026, FR1 e desenho 20). Nenhuma regra de domínio: os Controllers são thin
+ * wrappers sobre os Services. Pacote 6: o pedido vem completo, a contratação direta e a lista de motoristas saíram (FM1 = A).
  */
 class FreteLogisticaHttpTest extends TestCase
 {
-    use RefreshDatabase;
+    use MontaFrete, RefreshDatabase;
 
     private string $token;
 
@@ -45,52 +42,33 @@ class FreteLogisticaHttpTest extends TestCase
         return $this->withHeader('Authorization', "Bearer {$this->token}");
     }
 
-    private function motoristaAprovado(): Motorista
+    private function pedido(string $chave, array $troca = []): array
     {
-        $administrador = Usuario::where('eh_administrador', true)->firstOrFail();
-        $usuarioMotorista = Usuario::create(['nome' => 'Motorista Carlos']);
-        $motorista = app(MotoristaService::class)->cadastrar($usuarioMotorista->id, '000.000.000-00');
-
-        return app(MotoristaService::class)->aprovar($administrador->id, $motorista->id);
+        return ['fazenda_id' => $this->fazenda, 'chave_idempotencia' => $chave] + $this->pedidoDeFrete($troca);
     }
 
     public function test_solicitar_ordem_de_frete_via_http_retorna_201(): void
     {
-        $resposta = $this->auth()->postJson('/api/ordens-frete', [
-            'fazenda_id' => $this->fazenda,
-            'chave_idempotencia' => 'frete-http-1',
-        ]);
+        $resposta = $this->auth()->postJson('/api/ordens-frete', $this->pedido('frete-http-1'));
 
         $resposta->assertStatus(201);
         $resposta->assertJsonPath('ordem_frete.status', 'aguardando_lance');
+        $resposta->assertJsonPath('ordem_frete.cabecas', 38);
+        $resposta->assertJsonPath('ordem_frete.destino.nome', 'Frigorífico Pantanal');
     }
 
-    public function test_contratar_direto_via_http_gera_obrigacao_e_comissao(): void
+    public function test_pedido_sem_os_campos_obrigatorios_e_recusado_e_nada_nasce(): void
     {
-        $motorista = $this->motoristaAprovado();
+        $this->auth()->postJson('/api/ordens-frete', ['fazenda_id' => $this->fazenda, 'chave_idempotencia' => 'frete-http-vazio'])->assertStatus(422);
 
-        $resposta = $this->auth()->postJson('/api/ordens-frete/contratar-direto', [
-            'fazenda_id' => $this->fazenda,
-            'motorista_id' => $motorista->id,
-            'valor_frete' => 1000,
-            'vencimento' => '2026-12-31',
-            'chave_idempotencia' => 'frete-http-2',
-        ]);
-
-        $resposta->assertStatus(201);
-        $resposta->assertJsonPath('ordem_frete.status', 'aceita');
-        $resposta->assertJsonPath('ordem_frete.motorista_id', $motorista->id);
+        $this->assertDatabaseCount('ordens_frete', 0);
     }
 
     public function test_aceitar_proposta_via_http(): void
     {
         $motorista = $this->motoristaAprovado();
-        $ordemId = $this->auth()->postJson('/api/ordens-frete', [
-            'fazenda_id' => $this->fazenda,
-            'chave_idempotencia' => 'frete-http-3',
-        ])->json('ordem_frete.id');
-
-        $propostaId = app(PropostaFreteService::class)->darLance($motorista->usuario_id, $ordemId, 800)->id;
+        $ordemId = $this->auth()->postJson('/api/ordens-frete', $this->pedido('frete-http-3'))->json('ordem_frete.id');
+        $propostaId = app(PropostaFreteService::class)->darLance($motorista->usuario_id, $ordemId, 800, 'lance-http-3')['proposta']->id;
 
         $resposta = $this->auth()->postJson("/api/ordens-frete/{$ordemId}/aceitar-proposta", [
             'proposta_id' => $propostaId,
@@ -99,14 +77,12 @@ class FreteLogisticaHttpTest extends TestCase
 
         $resposta->assertStatus(200);
         $resposta->assertJsonPath('ordem_frete.status', 'aceita');
+        $resposta->assertJsonPath('reenvio_detectado', false);
     }
 
     public function test_cancelar_ordem_de_frete_via_http(): void
     {
-        $ordemId = $this->auth()->postJson('/api/ordens-frete', [
-            'fazenda_id' => $this->fazenda,
-            'chave_idempotencia' => 'frete-http-4',
-        ])->json('ordem_frete.id');
+        $ordemId = $this->auth()->postJson('/api/ordens-frete', $this->pedido('frete-http-4'))->json('ordem_frete.id');
 
         $resposta = $this->auth()->postJson("/api/ordens-frete/{$ordemId}/cancelar");
 
@@ -114,14 +90,26 @@ class FreteLogisticaHttpTest extends TestCase
         $resposta->assertJsonPath('ordem_frete.status', 'cancelada');
     }
 
-    public function test_listar_motoristas_aprovados_via_http(): void
+    public function test_concluir_com_o_dia_feito_em(): void
     {
-        $this->motoristaAprovado();
+        $ordem = $this->freteContratado(Usuario::where('email', 'jose@fazenda.com')->value('id'), $this->fazenda, $this->motoristaAprovado(), 4900.00, 'frete-http-5');
+        $dia = HojeDaFazenda::de($this->fazenda)->data();
 
-        $resposta = $this->auth()->getJson('/api/motoristas');
+        $resposta = $this->auth()->postJson("/api/ordens-frete/{$ordem->id}/concluir", ['data' => $dia]);
 
-        $resposta->assertStatus(200);
-        $this->assertCount(1, $resposta->json('motoristas'));
+        $resposta->assertOk();
+        $resposta->assertJsonPath('ordem_frete.status', 'concluida');
+        $resposta->assertJsonPath('ordem_frete.feito.dia', $dia);
+    }
+
+    public function test_a_contratacao_direta_e_a_lista_de_motoristas_sairam_fm1(): void
+    {
+        $motorista = $this->motoristaAprovado();
+
+        $this->auth()->postJson('/api/ordens-frete/contratar-direto', [
+            'fazenda_id' => $this->fazenda, 'motorista_id' => $motorista->id, 'valor_frete' => 1000, 'vencimento' => '2026-12-31', 'chave_idempotencia' => 'direto',
+        ])->assertStatus(404);
+        $this->auth()->getJson('/api/motoristas')->assertStatus(404);
     }
 
     public function test_solicitar_ordem_sem_token_retorna_401(): void

@@ -9,11 +9,12 @@ class ComissaoPlataforma extends Model
 {
     protected $table = 'comissoes_plataforma';
 
-    protected $fillable = ['ordem_frete_id', 'valor_comissao', 'percentual_aplicado'];
+    protected $fillable = ['ordem_frete_id', 'valor_comissao', 'percentual_aplicado', 'cancelada_em'];
 
     protected $casts = [
         'valor_comissao' => 'decimal:2',
         'percentual_aplicado' => 'decimal:2',
+        'cancelada_em' => 'datetime',
     ];
 
     // INV-045 - dado exclusivo de Administrador, nunca acessivel por

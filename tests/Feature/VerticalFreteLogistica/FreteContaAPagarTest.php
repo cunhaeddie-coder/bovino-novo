@@ -6,7 +6,6 @@ use App\Models\Fazenda;
 use App\Models\FormaPagamento;
 use App\Models\Kyc;
 use App\Models\Lancamento;
-use App\Models\Motorista;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\OrdemFrete;
 use App\Models\Papel;
@@ -14,20 +13,20 @@ use App\Models\Titular;
 use App\Models\Usuario;
 use App\Services\AuthService;
 use App\Services\ConfiguracaoPlataformaService;
-use App\Services\MotoristaService;
 use App\Services\OutboxService;
 use App\Services\PropostaFreteService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\MontaFrete;
 use Tests\TestCase;
 
 /**
  * A4 (conferência de 30/11/2026, decisão do produtor "no aceite, com
- * vencimento"): o frete contratado, direto ou por proposta, nasce como conta
+ * vencimento"): o frete contratado pelo lance nasce como conta
  * a pagar com o vencimento informado; liquidada, chega à Carteira.
  */
 class FreteContaAPagarTest extends TestCase
 {
-    use RefreshDatabase;
+    use MontaFrete, RefreshDatabase;
 
     private string $token;
 
@@ -54,22 +53,18 @@ class FreteContaAPagarTest extends TestCase
         return $this->withHeader('Authorization', "Bearer {$this->token}");
     }
 
-    private function motoristaAprovado(): Motorista
+    private function pedido(string $chave): array
     {
-        $admin = Usuario::where('eh_administrador', true)->firstOrFail();
-        $m = app(MotoristaService::class)->cadastrar(Usuario::create(['nome' => 'Carlos'])->id, 'CNH 1');
-
-        return app(MotoristaService::class)->aprovar($admin->id, $m->id);
+        return ['fazenda_id' => $this->fazenda, 'chave_idempotencia' => $chave] + $this->pedidoDeFrete();
     }
 
-    public function test_contratar_direto_cria_parcela_pendente_com_o_vencimento_informado(): void
+    public function test_contratar_pelo_lance_cria_parcela_pendente_com_o_vencimento_informado(): void
     {
         $motorista = $this->motoristaAprovado();
+        $ordemId = $this->auth()->postJson('/api/ordens-frete', $this->pedido('fr-a4-1'))->json('ordem_frete.id');
+        $propostaId = app(PropostaFreteService::class)->darLance($motorista->usuario_id, $ordemId, 1237.50, 'lance-a4-1')['proposta']->id;
 
-        $this->auth()->postJson('/api/ordens-frete/contratar-direto', [
-            'fazenda_id' => $this->fazenda, 'motorista_id' => $motorista->id, 'valor_frete' => 1237.50,
-            'vencimento' => '2026-12-15', 'chave_idempotencia' => 'fr-a4-1',
-        ])->assertCreated();
+        $this->auth()->postJson("/api/ordens-frete/{$ordemId}/aceitar-proposta", ['proposta_id' => $propostaId, 'vencimento' => '2026-12-15'])->assertOk();
 
         $obrigacao = ObrigacaoFinanceira::whereNotNull('ordem_frete_id')->sole();
         $forma = FormaPagamento::where('obrigacao_financeira_id', $obrigacao->id)->sole();
@@ -81,15 +76,16 @@ class FreteContaAPagarTest extends TestCase
 
         $pendentes = $this->auth()->getJson("/api/formas-pagamento?fazenda_id={$this->fazenda}&status=pendente")->json('formas_pagamento');
         $this->assertCount(1, $pendentes);
+        // LFR9: a linha do frete diz o nome do motorista, como a venda diz o comprador; a comissão nunca aparece (INV-045).
+        $this->assertSame($motorista->usuario->nome, $pendentes[0]['origem']['outra_parte']);
+        $this->assertStringNotContainsString('comissao', mb_strtolower($this->auth()->getJson("/api/formas-pagamento?fazenda_id={$this->fazenda}&status=pendente")->getContent()));
     }
 
-    public function test_aceitar_proposta_cria_parcela_pendente_e_liquidada_chega_a_carteira(): void
+    public function test_liquidada_a_conta_do_frete_chega_a_carteira(): void
     {
         $motorista = $this->motoristaAprovado();
-        $ordemId = $this->auth()->postJson('/api/ordens-frete', [
-            'fazenda_id' => $this->fazenda, 'chave_idempotencia' => 'fr-a4-2',
-        ])->json('ordem_frete.id');
-        $propostaId = app(PropostaFreteService::class)->darLance($motorista->usuario_id, $ordemId, 860.00)->id;
+        $ordemId = $this->auth()->postJson('/api/ordens-frete', $this->pedido('fr-a4-2'))->json('ordem_frete.id');
+        $propostaId = app(PropostaFreteService::class)->darLance($motorista->usuario_id, $ordemId, 860.00, 'lance-a4-2')['proposta']->id;
 
         $this->auth()->postJson("/api/ordens-frete/{$ordemId}/aceitar-proposta", [
             'proposta_id' => $propostaId, 'vencimento' => '2027-01-10',
@@ -109,19 +105,11 @@ class FreteContaAPagarTest extends TestCase
         $this->assertSame('860.00', number_format((float) $lancamento->valor, 2, '.', ''));
     }
 
-    public function test_sem_vencimento_as_duas_rotas_recusam_e_nada_nasce(): void
+    public function test_sem_vencimento_a_contratacao_recusa_e_nada_nasce(): void
     {
         $motorista = $this->motoristaAprovado();
-
-        $this->auth()->postJson('/api/ordens-frete/contratar-direto', [
-            'fazenda_id' => $this->fazenda, 'motorista_id' => $motorista->id, 'valor_frete' => 1237.50,
-            'chave_idempotencia' => 'fr-a4-3',
-        ])->assertStatus(422);
-
-        $ordemId = $this->auth()->postJson('/api/ordens-frete', [
-            'fazenda_id' => $this->fazenda, 'chave_idempotencia' => 'fr-a4-4',
-        ])->json('ordem_frete.id');
-        $propostaId = app(PropostaFreteService::class)->darLance($motorista->usuario_id, $ordemId, 860.00)->id;
+        $ordemId = $this->auth()->postJson('/api/ordens-frete', $this->pedido('fr-a4-4'))->json('ordem_frete.id');
+        $propostaId = app(PropostaFreteService::class)->darLance($motorista->usuario_id, $ordemId, 860.00, 'lance-a4-4')['proposta']->id;
         $this->auth()->postJson("/api/ordens-frete/{$ordemId}/aceitar-proposta", ['proposta_id' => $propostaId])
             ->assertStatus(422);
 

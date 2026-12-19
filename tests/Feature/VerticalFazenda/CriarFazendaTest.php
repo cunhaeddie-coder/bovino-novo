@@ -4,6 +4,7 @@ namespace Tests\Feature\VerticalFazenda;
 
 use App\Models\EventoDominio;
 use App\Models\Fazenda;
+use App\Models\Motorista;
 use App\Models\Papel;
 use App\Models\Titular;
 use App\Models\Usuario;
@@ -272,5 +273,21 @@ class CriarFazendaTest extends TestCase
             ->assertStatus(422)
             ->assertJsonPath('mensagem', 'Esta conta é de gerente da Fazenda Sítio Lua e não cria fazenda. Para cadastrar a sua fazenda, crie uma conta de produtor com outro e-mail.');
         $this->assertSame(1, Fazenda::count());
+    }
+
+    /** FM7 = A: uma conta, um papel. A conta de motorista não cria fazenda, e nada nasce. */
+    public function test_a_conta_de_motorista_nao_cria_fazenda(): void
+    {
+        $carlos = $this->pessoa('carlos@frota.test');
+        Motorista::create(['usuario_id' => $carlos->id, 'documento' => '52998224725', 'status' => 'aprovado']);
+        Sanctum::actingAs($carlos, ['*']);
+
+        $this->postJson('/api/fazendas', $this->corpo(['chave_idempotencia' => 'chave-motorista']))
+            ->assertStatus(422)->assertJsonPath('mensagem', 'Esta conta é de motorista e não cria fazenda. Crie a fazenda com outro e-mail.');
+
+        $this->assertSame(0, Fazenda::count());
+        $this->assertSame(0, Papel::count());
+        $this->assertSame(0, Titular::count());
+        $this->assertSame(0, EventoDominio::where('tipo', 'fazenda_criada')->count());
     }
 }

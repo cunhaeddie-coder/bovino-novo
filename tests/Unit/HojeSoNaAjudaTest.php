@@ -19,7 +19,7 @@ use PHPUnit\Framework\TestCase;
  */
 class HojeSoNaAjudaTest extends TestCase
 {
-    private const SEM_A_FAZENDA = '/HojeDaFazenda::(?!de\()\w+\s*\(/';
+    private const SEM_A_FAZENDA = '/HojeDaFazenda::(?!de\(|menorDiaDoBrasil\()\w+\s*\(/';
 
     private const PROIBIDOS = [
         '/(?:Carbon|CarbonImmutable)::today\(/',

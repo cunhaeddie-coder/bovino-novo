@@ -64,6 +64,13 @@ class FuncionarioService
             throw new DomainException('Funcionario exige nome.');
         }
 
+        // INV-008 (LFR8): o dia da contratação, sem a hora, e nunca depois de hoje (no horário da fazenda).
+        $dia = Carbon::parse($dataContratacao)->format('Y-m-d');
+        if ($dia > HojeDaFazenda::de($fazendaId)->data()) {
+            throw new DomainException('A data não pode ser depois de hoje.');
+        }
+        $dataContratacao = $dia.' 00:00:00';
+
         try {
             return DB::transaction(function () use ($usuarioId, $fazendaId, $nome, $cargo, $salario, $dataContratacao, $chaveIdempotencia) {
                 $funcionario = Funcionario::create([

@@ -5,6 +5,7 @@
 use App\Http\Controllers\Api\ConfirmacaoPrenhezController;
 use App\Http\Controllers\Api\Desfazer\DesfazerArrendamentoController;
 use App\Http\Controllers\Api\Desfazer\DesfazerCompraController;
+use App\Http\Controllers\Api\Desfazer\DesfazerContratacaoFreteController;
 use App\Http\Controllers\Api\Desfazer\DesfazerEncerramentoArrendamentoController;
 use App\Http\Controllers\Api\Desfazer\DesfazerEventoSaudeController;
 use App\Http\Controllers\Api\Desfazer\DesfazerPagamentoController;
@@ -18,6 +19,7 @@ Route::post('/compras/{compra}/desfazer', [DesfazerCompraController::class, 'des
 Route::post('/formas-pagamento/{forma}/desfazer-pagamento', [DesfazerPagamentoController::class, 'desfazer'])->whereNumber('forma');
 Route::post('/arrendamentos/{arrendamento}/desfazer', [DesfazerArrendamentoController::class, 'desfazer'])->whereNumber('arrendamento');
 Route::post('/encerramentos-arrendamento/{encerramento}/desfazer', [DesfazerEncerramentoArrendamentoController::class, 'desfazer'])->whereNumber('encerramento');
+Route::post('/ordens-frete/{ordemFrete}/desfazer-contratacao', [DesfazerContratacaoFreteController::class, 'desfazer'])->whereNumber('ordemFrete');
 Route::post('/vendas/{venda}/anular', [VendaController::class, 'anular'])->whereNumber('venda');
 Route::post('/eventos-saude/{evento}/desfazer', [DesfazerEventoSaudeController::class, 'desfazer'])->whereNumber('evento');
 
