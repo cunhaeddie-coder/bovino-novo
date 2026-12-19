@@ -201,6 +201,8 @@ class AutorDoRegistroTest extends TestCase
         $this->gravaOAutor(function () use (&$separacao, $sepService, $g, $novo) {
             $separacao = $sepService->registrar($g, $this->fazenda, [$novo(2110.00), $novo(2225.00)], 9300.00, '2026-09-20 00:00:00', 'autor-sep', 'Maria Souza')['separacao'];
         }, $this->gerente, 'separacao_venda_registrada');
+        // A leitura mostra o nome de quem separou ("Separadas em ... por Bruno"): o evento da separação leva o gerente.
+        $this->assertSame('Beto Gerente', $this->pedir('GET', "/api/separacoes-venda/{$separacao->id}")->assertOk()->json('separacao.separada_por'));
         $this->gravaOAutor(fn () => $sepService->concluir($g, $separacao->id, '2026-09-25', [$separacao->animal_ids[0]], 4400.50, 'autor-sep-concluir'), $this->gerente, 'separacao_venda_concluida');
 
         $cancelavel = $sepService->registrar($g, $this->fazenda, [$novo(2330.00)], 4100.00, '2026-09-20 00:00:00', 'autor-sep-2')['separacao'];

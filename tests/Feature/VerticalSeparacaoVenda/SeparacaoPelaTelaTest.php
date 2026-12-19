@@ -296,6 +296,57 @@ class SeparacaoPelaTelaTest extends TestCase
         $this->recusado(fn () => $this->servico()->concluir($this->bruno, $separacao->id, $this->dia(-1), $ids, 8000.00, 'c-cancelada'));
     }
 
+    public function test_a_leitura_traz_quem_separou_e_quem_emitiu_a_gta(): void
+    {
+        $ids = $this->novilhas(3);
+        $separacao = $this->separar($ids, 9000.00);
+        $gta = app(GtaService::class)->registrar($this->bruno, $this->fazenda, [$this->animal(['sexo' => 'macho', 'categoria' => 'adulto'])->id], 'Frigorífico Pantanal', 1, 4100.00, $this->dia(-1).' 00:00:00', 'gta-quem');
+
+        $lista = $this->auth()->getJson("/api/separacoes-venda?fazenda_id={$this->fazenda}")->assertOk()->json('separacoes');
+        $this->assertSame('Bruno Costa', $lista[0]['separada_por']);
+        $this->assertSame('Bruno Costa', $this->auth()->getJson("/api/separacoes-venda/{$separacao->id}")->assertOk()->json('separacao.separada_por'));
+        $this->assertSame('Bruno Costa', $this->auth()->getJson("/api/gtas/{$gta['gta']->id}")->assertOk()->json('gta.emitida_por'));
+        $this->assertSame('Bruno Costa', $this->auth()->getJson("/api/gtas?fazenda_id={$this->fazenda}")->assertOk()->json('gtas.0.emitida_por'));
+    }
+
+    public function test_a_ficha_do_animal_traz_a_reserva_no_mesmo_formato_da_lista(): void
+    {
+        $ids = $this->novilhas(2);
+        $livre = $this->animal()->id;
+        $this->separar([$ids[0]], 4400.00, $this->dia(-9), 'João Pereira');
+
+        $lista = collect($this->auth()->getJson("/api/animais?fazenda_id={$this->fazenda}")->assertOk()->json('animais'))->keyBy('id');
+        $ficha = $this->auth()->getJson("/api/animais/{$ids[0]}?fazenda_id={$this->fazenda}")->assertOk()->json('animal.reserva');
+
+        $this->assertSame($lista[$ids[0]]['reserva'], $ficha);
+        $this->assertSame(['tipo' => 'separacao', 'id' => SeparacaoVenda::firstOrFail()->id, 'desde' => $this->dia(-9), 'destino' => 'João Pereira'], $ficha);
+        $this->assertNull($this->auth()->getJson("/api/animais/{$livre}?fazenda_id={$this->fazenda}")->assertOk()->json('animal.reserva'));
+        $this->assertNull($this->auth()->getJson("/api/animais/{$ids[1]}?fazenda_id={$this->fazenda}")->assertOk()->json('animal.reserva'));
+    }
+
+    public function test_a_venda_corrigida_duas_vezes_continua_apontando_para_a_separacao_de_origem(): void
+    {
+        $ids = $this->novilhas(3);
+        $separacao = $this->separar($ids, 41250.00, $this->dia(-9), 'João Pereira');
+        $this->servico()->concluir($this->bruno, $separacao->id, $this->dia(-3), $ids, 38500.50, 'c-origem');
+        $raiz = Venda::findOrFail($separacao->fresh()->venda_id);
+        $v2 = app(VendaService::class)->corrigir($this->bruno, $raiz->id, $ids, 37900.25, 'corrige-1')['venda'];
+        $v3 = app(VendaService::class)->corrigir($this->bruno, $v2->id, $ids, 36800.75, 'corrige-2')['venda'];
+
+        $esperada = ['id' => $separacao->id, 'data_separacao' => $this->dia(-9), 'comprador' => 'João Pereira', 'valor_combinado' => '41250.00'];
+        $lista = collect($this->auth()->getJson("/api/vendas?fazenda_id={$this->fazenda}")->assertOk()->json('vendas'))->keyBy('id');
+        // A lista traz só a versão atual; o detalhe abre qualquer versão da cadeia.
+        $this->assertSame('separacao', $lista[$v3->id]['canal']);
+        $this->assertSame($esperada, $lista[$v3->id]['separacao'], 'a lista, na versão atual');
+        foreach ([$raiz->id, $v2->id, $v3->id] as $id) {
+            $this->assertSame($esperada, $this->auth()->getJson("/api/vendas/{$id}?fazenda_id={$this->fazenda}")->assertOk()->json('venda.origem.separacao'), "o detalhe, venda {$id}");
+        }
+
+        // O controle: a venda direta não tem separação de origem.
+        $direta = $this->vender($this->animal()->id);
+        $this->assertNull($this->auth()->getJson("/api/vendas/{$direta}?fazenda_id={$this->fazenda}")->assertOk()->json('venda.origem.separacao'));
+    }
+
     public function test_o_canal_da_venda_traz_o_comprador_da_separacao(): void
     {
         $ids = $this->novilhas(3);
@@ -369,5 +420,10 @@ class SeparacaoPelaTelaTest extends TestCase
         $this->recusado(fn () => $this->servico()->concluir($this->bruno, $separacao->id, $this->dia(-1), $ids, 5000.00, 'c-virou'));
         $this->assertInstanceOf(Gta::class, $gta);
         $this->assertSame(0, DB::table('vendas')->count());
+    }
+
+    private function vender(int $animal): int
+    {
+        return app(VendaService::class)->registrar($this->bruno, $this->fazenda, [$animal], 3300.00, $this->hoje().' 08:00:00', 'venda-direta-origem')['venda']->id;
     }
 }

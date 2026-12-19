@@ -19,6 +19,7 @@ use App\Models\Usuario;
 use App\Support\HojeDaFazenda;
 use App\Support\Rebanho\Desfeitos;
 use App\Support\Rebanho\DiaDoNascimento;
+use App\Support\Rebanho\ReservaDeVenda;
 use App\Support\ResumoDoAnimal;
 use App\Support\RotuloDoAnimal;
 use DomainException;
@@ -104,6 +105,8 @@ class FichaDoAnimal
                 'funcao_reprodutiva' => $animal->funcao_reprodutiva,
                 'data_saida' => $animal->data_saida?->format('Y-m-d'),
                 'veio_da' => $vieDa,
+                // A marca "separado para venda" / "na GTA", no mesmo formato da lista (FGT1); nulo se o animal não está reservado.
+                'reserva' => $animal->status === 'ativo' ? (ReservaDeVenda::dosAnimais([(int) $animal->id])[(int) $animal->id] ?? null) : null,
             ],
             'historico' => array_values($historico),
             'pesos' => $this->pesos($animal, $origens),

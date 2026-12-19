@@ -461,7 +461,7 @@ class DetalheNegocioService
      * as correções.
      *
      * @param  int[]  $vendaIds
-     * @return array<int,array{canal:string,comprador:?string,destino:?string,conta:?string}>
+     * @return array<int,array{canal:string,comprador:?string,destino:?string,conta:?string,separacao:?array}>
      */
     private function canaisDasVendas(int $fazendaId, array $vendaIds): array
     {
@@ -473,13 +473,13 @@ class DetalheNegocioService
      * de ligação, nunca uma por venda.
      *
      * @param  Collection<int,Venda>  $vendas
-     * @return array<int,array{canal:string,comprador:?string}> venda_id => canal e comprador
+     * @return array<int,array{canal:string,comprador:?string,separacao:?array}> venda_id => canal, comprador e separação de origem
      */
     public function canaisDasVendasDaLista(int $fazendaId, Collection $vendas): array
     {
         $canais = $this->canaisEmLote($fazendaId, $vendas->pluck('id')->all());
 
-        return array_map(fn (array $c) => ['canal' => $c['canal'], 'comprador' => $c['comprador']], $canais);
+        return array_map(fn (array $c) => ['canal' => $c['canal'], 'comprador' => $c['comprador'], 'separacao' => $c['separacao']], $canais);
     }
 
     private function canaisEmLote(int $fazendaId, array $vendaIds): array
@@ -525,7 +525,7 @@ class DetalheNegocioService
             }
         }
         // SV6 = A: a separação com o nome de quem compra, como o Marketplace.
-        $separacoes = DB::table('separacoes_venda')->where('fazenda_id', $fazendaId)->whereIn('venda_id', $raizes)->get(['venda_id', 'comprador'])->keyBy('venda_id');
+        $separacoes = DB::table('separacoes_venda')->where('fazenda_id', $fazendaId)->whereIn('venda_id', $raizes)->get(['id', 'venda_id', 'comprador', 'data_separacao', 'valor_total'])->keyBy('venda_id');
 
         // Pagamento em animal: a chave da raiz aponta para uma parcela da
         // mesma fazenda, liquidada em espécie com um animal que está na venda.
@@ -554,7 +554,7 @@ class DetalheNegocioService
         $resultado = [];
         foreach ($vendaIds as $id) {
             $raiz = $raizDe[$id];
-            $o = ['canal' => 'direta', 'comprador' => null, 'destino' => null, 'conta' => null];
+            $o = ['canal' => 'direta', 'comprador' => null, 'destino' => null, 'conta' => null, 'separacao' => null];
             if (isset($negociacoes[$raiz])) {
                 $o['canal'] = 'marketplace';
                 $o['comprador'] = $negociacoes[$raiz];
@@ -564,6 +564,12 @@ class DetalheNegocioService
             } elseif ($separacoes->has($raiz)) {
                 $o['canal'] = 'separacao';
                 $o['comprador'] = $separacoes->get($raiz)->comprador;
+                // A separação de origem, achada pela raiz da cadeia: a venda corrigida (qualquer versão) continua apontando para ela.
+                $sep = $separacoes->get($raiz);
+                $o['separacao'] = [
+                    'id' => (int) $sep->id, 'data_separacao' => substr((string) $sep->data_separacao, 0, 10), 'comprador' => $sep->comprador,
+                    'valor_combinado' => number_format((float) $sep->valor_total, 2, '.', ''),
+                ];
             } elseif (isset($contas[$raiz])) {
                 $o['canal'] = 'pagamento_em_animal';
                 $o['conta'] = $contas[$raiz];

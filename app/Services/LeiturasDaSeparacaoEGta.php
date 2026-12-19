@@ -73,6 +73,7 @@ class LeiturasDaSeparacaoEGta
             $linha['animais'] = $base['animais']($gta->animal_ids, $gta->status === 'emitida');
             $linha['resumo'] = $base['resumo']($gta->animal_ids);
             $linha['data_emissao_dia'] = $gta->data_emissao->toDateString();
+            $linha['emitida_por'] = $base['quem']('gta_emitida', 'gta_id', (int) $gta->id);
             $linha['concluida_no_dia'] = $gta->venda_id === null ? null : $base['diaDaVenda']((int) $gta->venda_id);
             $linha['cancelada'] = $gta->status === 'cancelada' ? [
                 'em' => $base['dia']($gta->cancelada_em), 'por' => $base['quem']('gta_cancelada', 'gta_id', (int) $gta->id), 'motivo' => $gta->motivo_cancelamento,
@@ -103,6 +104,7 @@ class LeiturasDaSeparacaoEGta
             $linha['animais'] = $base['animais']($s->animal_ids, $s->status === 'aberta');
             $linha['resumo'] = $base['resumo']($s->animal_ids);
             $linha['data_separacao_dia'] = $s->data_separacao->toDateString();
+            $linha['separada_por'] = $base['quem']('separacao_venda_registrada', 'separacao_venda_id', (int) $s->id);
             $linha['concluida_no_dia'] = $s->venda_id === null ? null : $base['diaDaVenda']((int) $s->venda_id);
             $linha['cancelada'] = $s->status === 'cancelada' ? [
                 'em' => $base['dia']($s->cancelada_em), 'por' => $base['quem']('separacao_venda_cancelada', 'separacao_venda_id', (int) $s->id), 'motivo' => $s->motivo_cancelamento,
@@ -138,7 +140,7 @@ class LeiturasDaSeparacaoEGta
             $busca = DB::table('vendas')->where('fazenda_id', $fazendaId)->whereIn('venda_original_id', $lidas->pluck('id')->all())->pluck('id')->map(fn ($id) => (int) $id)->all();
         }
         $porPai = $vendas->whereNotNull('venda_original_id')->keyBy('venda_original_id');
-        $eventos = EventoDominio::where('fazenda_id', $fazendaId)->whereIn('tipo', ['gta_cancelada', 'separacao_venda_cancelada'])->orderBy('id')->get();
+        $eventos = EventoDominio::where('fazenda_id', $fazendaId)->whereIn('tipo', ['gta_cancelada', 'separacao_venda_cancelada', 'separacao_venda_registrada', 'gta_emitida'])->orderBy('id')->get();
         $desfazeres = Desfazer::where('fazenda_id', $fazendaId)->whereIn('tipo', ['gta_conclusao', 'gta_cancelamento', 'separacao_cancelamento'])->orderBy('id')->get();
         $usuarioIds = $eventos->pluck('usuario_id')->merge($desfazeres->pluck('usuario_id'))->filter()->unique()->all();
         $anulacoesPorEvento = $vendas->where('anulacao', true)->pluck('chave_idempotencia')->map(fn ($c) => $c.':evento')->all();
