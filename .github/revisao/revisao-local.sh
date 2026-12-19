@@ -128,10 +128,27 @@ echo "PR $PR ($RAMO): revisando $HEAD contra a base $BASE."
 # revisao.yml para este commit. Ele segue só se pelo menos uma terminou com FALHA e nenhuma
 # deu outro veredito. Com a CI ainda rodando, sem execução da CI para o commit ou sem o
 # artefato, não roda (GRAVE da revisão do 0b6bf8c: um ACHADO GRAVE da CI não se troca).
+# A exceção é a execução que o GitHub nem começou por cobrança da conta (produtor, 19/12/2026:
+# os minutos de Actions do repositório privado acabaram). Ela também não tem resposta do
+# revisor, e vale como FALHA só se a execução falhou e todos os trabalhos dela falharam sem
+# nenhum passo, cada um com a anotação de cobrança do GitHub.
+nao_comecou_por_cobranca() {
+  local trabalhos tid conclusao passos
+  [ "$(gh run view "$1" --json conclusion --jq .conclusion < /dev/null)" = "failure" ] || return 1
+  trabalhos="$(gh run view "$1" --json jobs --jq '.jobs[] | "\(.databaseId) \(.conclusion) \(.steps | length)"' < /dev/null)" || return 1
+  [ -n "$trabalhos" ] || return 1
+  while read -r tid conclusao passos; do
+    [ "$conclusao" = "failure" ] && [ "$passos" = "0" ] || return 1
+    gh api "repos/{owner}/{repo}/check-runs/$tid/annotations" --jq '.[].message' < /dev/null \
+      | grep -qF "The job was not started because recent account payments have failed or your spending limit needs to be increased" \
+      || return 1
+  done <<< "$trabalhos"
+}
 CI_DIR="$(mktemp -d "${TMPDIR:-/tmp}/revisao-local-$PR-ci-XXXXXX")"
 EXECUCOES="$(gh run list --workflow revisao.yml --commit "$HEAD" --limit 50 --json databaseId,status \
   --jq '.[] | "\(.databaseId) \(.status)"')" || { echo "Não deu para ler as execuções da revisão da CI." >&2; exit 1; }
 CI_FALHA=""
+CI_COBRANCA=""
 while read -r ID STATUS; do
   [ -n "$ID" ] || continue
   if [ "$STATUS" != "completed" ]; then
@@ -146,13 +163,19 @@ while read -r ID STATUS; do
       exit 1
     fi
     CI_FALHA=sim
+  elif nao_comecou_por_cobranca "$ID"; then
+    CI_COBRANCA=sim
   fi
 done <<< "$EXECUCOES"
-if [ -z "$CI_FALHA" ]; then
+if [ -n "$CI_FALHA" ]; then
+  MOTIVO_PLANO_B="sem crédito da API"
+elif [ -n "$CI_COBRANCA" ]; then
+  MOTIVO_PLANO_B="o GitHub não começou a CI, por cobrança da conta"
+else
   echo "Nenhuma revisão da CI do commit $HEAD terminou com FALHA (sem resposta do revisor): a revisão local não roda." >&2
   exit 1
 fi
-echo "A revisão da CI do commit $HEAD falhou sem resposta do revisor: a revisão local pode rodar."
+echo "A revisão da CI do commit $HEAD falhou sem resposta do revisor ($MOTIVO_PLANO_B): a revisão local pode rodar."
 
 # Um commit, uma revisão: se o PR já tem uma revisão local deste commit, posta por esta
 # conta, ou se uma revisão dele já começou nesta máquina, não roda de novo. Vale também
@@ -286,6 +309,7 @@ MINUTOS=$(( ($(date +%s) - INICIO + 59) / 60 ))
   cd "$TRABALHO"
   MODELO="$MODELO" HEAD="$HEAD" MINUTOS="$MINUTOS" ORIGEM_SCRIPT="$ORIGEM_SCRIPT" \
   HASH_SCRIPT="$HASH_SCRIPT" HASH_INSTRUCOES="$HASH_INSTRUCOES" VERSAO_CLAUDE="$VERSAO_CLAUDE" \
+  MOTIVO_PLANO_B="$MOTIVO_PLANO_B" \
     python -I -B - "$PASTA/.revisao" <<'PY'
 import io, json, os, re, sys
 
@@ -337,9 +361,9 @@ if padrao.search(corpo):
     veredito = "TOKEN NA RESPOSTA"
 
 rodape = (
-    "Revisão local (R4, plano B: sem crédito da API) · commit %s · veredito %s · modelo %s · %s turnos · "
+    "Revisão local (R4, plano B: %s) · commit %s · veredito %s · modelo %s · %s turnos · "
     "%s min · pela assinatura do Claude Code %s · script %s, %s · instruções %s (da base)"
-    % (os.environ["HEAD"][:7], veredito, respondeu, turnos, os.environ["MINUTOS"],
+    % (os.environ["MOTIVO_PLANO_B"], os.environ["HEAD"][:7], veredito, respondeu, turnos, os.environ["MINUTOS"],
        os.environ["VERSAO_CLAUDE"], os.environ["HASH_SCRIPT"], os.environ["ORIGEM_SCRIPT"],
        os.environ["HASH_INSTRUCOES"])
 )
