@@ -3,9 +3,11 @@
 namespace Tests\Feature\Jornadas\Apoio;
 
 use App\Mail\ConfirmeSeuEmail;
+use App\Mail\Convite;
 use App\Models\Usuario;
 use Illuminate\Cookie\CookieValuePrefix;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Assert;
@@ -61,6 +63,27 @@ trait MontaElenco
             'chave_idempotencia' => 'elenco-'.sha1($email),
         ])->assertCreated();
         $this->fazendaId = (int) $criada->json('fazenda.id');
+    }
+
+    /**
+     * A dona (a sessão aberta) convida alguém pelo e-mail; a pessoa aceita criando a senha e a sessão passa a ser a dela. O que o
+     * convite e o aceite gravam não é conferido aqui (a J3a faz isso): o ajudante só monta o elenco, só por rotas.
+     * Devolve o id do novo usuário; a sessão da dona deve ser guardada antes (`sessaoAtual`) para voltar a ela.
+     */
+    protected function convidarEAceitar(int $fazendaId, string $nome, string $email, string $papel, string $genero = 'masculino'): int
+    {
+        $this->chamar('POST', "/api/fazendas/{$fazendaId}/convites", [
+            'nome' => $nome, 'email' => $email, 'papel' => $papel, 'chave_idempotencia' => 'elenco-convite-'.sha1($email),
+        ])->assertCreated();
+        $token = $this->tokenDoEmail(Convite::class, $email);
+        $this->usarSessao([]);
+        $aceite = $this->chamar('POST', '/api/convites/aceitar-criando-conta', [
+            'token' => $token, 'nome' => $nome, 'genero' => $genero, 'senha' => self::SENHA, 'senha_confirmacao' => self::SENHA,
+            'termos_versao' => config('bovino.termos.versao'),
+        ])->assertCreated();
+        $this->usarSessao($this->sessaoDe($aceite));
+
+        return (int) Usuario::where('email', $email)->value('id');
     }
 
     protected function entrar(string $email, string $senha = self::SENHA): void
@@ -146,5 +169,17 @@ trait MontaElenco
     protected function processarEventos(): void
     {
         Assert::assertSame(0, Artisan::call('eventos:processar'));
+    }
+
+    /** O worker de minuto em minuto até a fila esvaziar: cada rodada leva no máximo 50 eventos (OutboxService), e a J4 tem mais que isso. */
+    protected function processarTodosOsEventos(): void
+    {
+        for ($rodada = 0; $rodada < 20; $rodada++) {
+            $this->processarEventos();
+            if (DB::table('eventos_dominio')->where('status_consequencia', 'pendente')->doesntExist()) {
+                return;
+            }
+        }
+        Assert::fail('a fila de eventos não esvaziou em 20 rodadas do worker');
     }
 }
