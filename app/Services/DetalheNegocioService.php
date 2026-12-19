@@ -292,6 +292,35 @@ class DetalheNegocioService
     }
 
     /**
+     * PDT-A1 (DPT6): os animais de cada compra da lista, numa consulta só, por número crescente. Entram os da compra desfeita e os que
+     * já saíram da fazenda, com o sexo e a categoria de hoje. A fazenda vem das compras, já lidas dela.
+     *
+     * @param  Collection<int,Compra>  $compras
+     * @return array<int,list<array{id:int,sexo:?string,categoria:?string}>> compra_id => animais
+     */
+    public function animaisDasCompras(Collection $compras): array
+    {
+        $porCompra = $compras->mapWithKeys(fn (Compra $c) => [$c->id => []])->all();
+        if ($porCompra === []) {
+            return [];
+        }
+
+        // Os animais ficam na fazenda das compras (defesa extra). A transferência cria uma linha nova no destino e deixa a de
+        // origem nesta fazenda, então o animal que saiu continua na lista.
+        $linhas = DB::table('compra_itens')
+            ->join('animais', 'animais.id', '=', 'compra_itens.animal_id')
+            ->where('animais.fazenda_id', (int) $compras->first()->fazenda_id)
+            ->whereIn('compra_itens.compra_id', array_keys($porCompra))
+            ->orderBy('animais.id')
+            ->get(['compra_itens.compra_id', 'animais.id', 'animais.sexo', 'animais.categoria']);
+        foreach ($linhas as $l) {
+            $porCompra[$l->compra_id][] = ['id' => (int) $l->id, 'sexo' => $l->sexo, 'categoria' => $l->categoria];
+        }
+
+        return $porCompra;
+    }
+
+    /**
      * Situação de hoje de cada animal (DA18), em lote.
      *
      * @param  Collection<int,Animal>  $animais  keyBy id

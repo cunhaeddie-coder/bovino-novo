@@ -20,9 +20,11 @@ use App\Services\MorteService;
 use App\Services\NegociacaoService;
 use App\Services\TransferenciaFazendaService;
 use App\Services\VendaService;
+use App\Support\GruposDeAnimais;
 use App\Support\HojeDaFazenda;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\Concerns\CongelaNaNoiteDeBrasilia;
 use Tests\TestCase;
 
@@ -290,5 +292,116 @@ class CompraListaDetalheHttpTest extends TestCase
 
         app('auth')->forgetGuards();
         $this->getJson("/api/compras/{$compra->id}?fazenda_id={$this->fazendaA}")->assertStatus(401);
+    }
+
+    // PDT-A1 (DPT6): os animais de cada compra na lista, por número crescente, com a categoria de hoje.
+
+    /** @param  array<int, array<string, mixed>>  $grupos */
+    private function compraDeGrupos(int $fazenda, int $dono, array $grupos, string $data, string $chave): Compra
+    {
+        return app(CompraService::class)->registrar(
+            $dono, $fazenda, Fornecedor::create(['nome' => 'Fornecedor '.$chave])->id, GruposDeAnimais::paraCompra($grupos), $data, $chave
+        )['compra'];
+    }
+
+    public function test_lista_traz_os_animais_de_cada_compra_por_numero_com_sexo_e_categoria(): void
+    {
+        $tres = $this->compraDeGrupos($this->fazendaA, $this->donoA, [
+            ['quantidade' => 2, 'sexo' => 'femea', 'categoria' => 'adulto', 'preco_por_cabeca' => 2310.10],
+            ['quantidade' => 1, 'sexo' => 'macho', 'categoria' => 'bezerro', 'preco_por_cabeca' => 1870.20],
+        ], '2026-11-20 09:00:00', 'animais-3');
+        $um = $this->compraDeGrupos($this->fazendaA, $this->donoA, [
+            ['quantidade' => 1, 'sexo' => 'a_sexar', 'categoria' => 'jovem', 'preco_por_cabeca' => 3045.30],
+        ], '2026-11-21 09:00:00', 'animais-1');
+        $quatro = $this->compraDeGrupos($this->fazendaA, $this->donoA, [
+            ['quantidade' => 3, 'sexo' => 'macho', 'categoria' => 'jovem', 'preco_por_cabeca' => 2620.40],
+            ['quantidade' => 1, 'sexo' => 'macho', 'categoria' => 'reprodutor', 'preco_por_cabeca' => 9100.50],
+        ], '2026-11-22 09:00:00', 'animais-4');
+
+        $r = $this->como($this->tokenA)->getJson("/api/compras?fazenda_id={$this->fazendaA}")->assertOk();
+
+        $compras = collect($r->json('compras'))->keyBy('id');
+        foreach ([$tres, $um, $quatro] as $compra) {
+            $esperado = Animal::whereIn('id', DB::table('compra_itens')->where('compra_id', $compra->id)->pluck('animal_id'))
+                ->orderBy('id')->get(['id', 'sexo', 'categoria'])->map(fn ($a) => ['id' => $a->id, 'sexo' => $a->sexo, 'categoria' => $a->categoria])->all();
+            $this->assertSame($esperado, $compras[$compra->id]['animais']);
+            $this->assertCount($compras[$compra->id]['quantidade_animais'], $compras[$compra->id]['animais']);
+        }
+        $this->assertSame(['femea', 'femea', 'macho'], array_column($compras[$tres->id]['animais'], 'sexo'));
+        $this->assertSame(['adulto', 'adulto', 'bezerro'], array_column($compras[$tres->id]['animais'], 'categoria'));
+        $this->assertSame([['sexo' => 'a_sexar', 'categoria' => 'jovem']], array_map(fn ($a) => ['sexo' => $a['sexo'], 'categoria' => $a['categoria']], $compras[$um->id]['animais']));
+        $this->assertSame(['jovem', 'jovem', 'jovem', 'reprodutor'], array_column($compras[$quatro->id]['animais'], 'categoria'));
+        $ids = array_column($compras[$quatro->id]['animais'], 'id');
+        $sorted = $ids;
+        sort($sorted);
+        $this->assertSame($sorted, $ids);
+        $this->assertSame(array_keys($compras[$tres->id]['animais'][0]), ['id', 'sexo', 'categoria']);
+    }
+
+    public function test_compra_desfeita_traz_os_animais_dela_com_a_categoria_de_hoje(): void
+    {
+        $compra = $this->compraDeGrupos($this->fazendaA, $this->donoA, [
+            ['quantidade' => 2, 'sexo' => 'macho', 'categoria' => 'bezerro', 'preco_por_cabeca' => 1740.70],
+        ], '2026-11-20 09:00:00', 'animais-desfeita');
+        $ids = DB::table('compra_itens')->where('compra_id', $compra->id)->orderBy('animal_id')->pluck('animal_id')->all();
+        Animal::whereKey($ids[0])->update(['categoria' => 'jovem']);
+
+        $this->como($this->tokenA)->postJson("/api/compras/{$compra->id}/desfazer", ['fazenda_id' => $this->fazendaA, 'chave_idempotencia' => 'desfaz-animais'])->assertStatus(201);
+
+        $r = $this->como($this->tokenA)->getJson("/api/compras?fazenda_id={$this->fazendaA}")->assertOk();
+        $r->assertJsonPath('compras.0.id', $compra->id);
+        $this->assertNotNull($r->json('compras.0.desfeita'));
+        $r->assertJsonPath('compras.0.quantidade_animais', 2);
+        $this->assertSame([$ids[0], $ids[1]], array_column($r->json('compras.0.animais'), 'id'));
+        $this->assertSame(['jovem', 'bezerro'], array_column($r->json('compras.0.animais'), 'categoria'));
+    }
+
+    public function test_animais_da_lista_nao_trazem_nada_de_outra_fazenda(): void
+    {
+        $daA = $this->compraDeGrupos($this->fazendaA, $this->donoA, [
+            ['quantidade' => 1, 'sexo' => 'femea', 'categoria' => 'adulto', 'preco_por_cabeca' => 2000.10],
+        ], '2026-11-20 09:00:00', 'isola-a');
+        $daB = $this->compraDeGrupos($this->fazendaB, $this->donoB, [
+            ['quantidade' => 4, 'sexo' => 'macho', 'categoria' => 'jovem', 'preco_por_cabeca' => 2500.20],
+        ], '2026-11-21 09:00:00', 'isola-b');
+
+        $r = $this->como($this->tokenA)->getJson("/api/compras?fazenda_id={$this->fazendaA}")->assertOk();
+
+        $this->assertSame([$daA->id], array_column($r->json('compras'), 'id'));
+        $this->assertCount(1, $r->json('compras.0.animais'));
+        $idsB = DB::table('compra_itens')->where('compra_id', $daB->id)->pluck('animal_id')->all();
+        $this->assertSame([], array_intersect($idsB, array_column($r->json('compras.0.animais'), 'id')));
+        $rb = $this->como($this->tokenB)->getJson("/api/compras?fazenda_id={$this->fazendaB}")->assertOk();
+        $this->assertCount(4, $rb->json('compras.0.animais'));
+
+        // Defesa extra: um item que apontasse para um animal da outra fazenda não mostra o sexo nem a categoria dele.
+        DB::table('compra_itens')->where('compra_id', $daA->id)->update(['animal_id' => $idsB[0]]);
+        $this->assertSame([], $this->como($this->tokenA)->getJson("/api/compras?fazenda_id={$this->fazendaA}")->assertOk()->json('compras.0.animais'));
+    }
+
+    public function test_lista_de_compras_faz_o_mesmo_numero_de_consultas_para_3_e_para_12_compras(): void
+    {
+        $nova = fn (string $chave) => $this->compraDeGrupos($this->fazendaA, $this->donoA, [
+            ['quantidade' => 2, 'sexo' => 'macho', 'categoria' => 'jovem', 'preco_por_cabeca' => 2000.00 + strlen($chave)],
+        ], '2026-11-20 09:00:00', $chave);
+        $consultas = function (): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $this->como($this->tokenA)->getJson("/api/compras?fazenda_id={$this->fazendaA}")->assertOk();
+            $n = count(DB::getQueryLog());
+            DB::disableQueryLog();
+
+            return $n;
+        };
+        foreach (['c-1', 'c-2', 'c-3'] as $chave) {
+            $nova($chave);
+        }
+        $consultas(); // a primeira chamada abre a sessão do token
+        $com3 = $consultas();
+        foreach (range(4, 12) as $i) {
+            $nova("c-{$i}x");
+        }
+
+        $this->assertSame($com3, $consultas(), 'doze compras fazem o mesmo número de consultas que três');
     }
 }

@@ -83,7 +83,7 @@ class DesfazerCompraInsumoService
                 foreach ($itens as $item) {
                     $conversoes[$item->insumo_id] ??= ConversoesDoInsumo::de($item->insumo_id);
                     $fator = $conversoes[$item->insumo_id]->fator('item', $item->id);
-                    $tira[$item->id] = [round((float) $item->quantidade * $fator, 2), $fator];
+                    $tira[$item->id] = [$conversoes[$item->insumo_id]->quantidadeHoje($item->id, $item->quantidade), $fator];
                 }
 
                 // INV-035: o que já foi usado não volta ao estoque.
