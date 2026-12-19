@@ -60,6 +60,7 @@ class VendaController extends Controller
         $vendas->each(function (Venda $v) use ($canais) {
             $v->setAttribute('canal', $canais[$v->id]['canal']);
             $v->setAttribute('comprador', $canais[$v->id]['comprador']);
+            $v->setAttribute('separacao', $canais[$v->id]['separacao']);
         });
 
         // CV2 = A (14/12/2026): quantos animais da venda têm custo estimado ou pendente.

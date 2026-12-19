@@ -7,6 +7,7 @@ use App\Models\Kyc;
 use App\Models\Motorista;
 use App\Models\Papel;
 use App\Models\PropostaFrete;
+use App\Models\SeparacaoVenda;
 use App\Models\Titular;
 use App\Models\Usuario;
 use App\Services\AnuncioService;
@@ -19,6 +20,7 @@ use App\Services\MotoristaService;
 use App\Services\NegociacaoService;
 use App\Services\OrdemFreteService;
 use App\Services\PropostaFreteService;
+use App\Services\SeparacaoVendaService;
 use Tests\Feature\Acesso\Cenario;
 
 /*
@@ -87,6 +89,45 @@ return [
         'gta_emitida' => fn (Cenario $c): int => app(GtaService::class)->registrar(
             $c->donaId, $c->fazendaDaDona, [$animal($c->fazendaDaDona, 2100.00)], 'Frigorífico do Elenco', 1, 8400.00, '2026-09-30 10:00:00', 'gta-concluir',
         )['gta']->id,
+        // Pacote 5: cada rota da separação e da GTA com o registro no estado que ela pede; os animais têm custos diferentes (R3).
+        'animal_da_separacao_para_gta' => fn (Cenario $c): int => (int) SeparacaoVenda::findOrFail($c->registro('separacao_para_gta'))->animal_ids[0],
+        'animal_da_separacao_a_concluir' => fn (Cenario $c): int => (int) SeparacaoVenda::findOrFail($c->registro('separacao_a_concluir'))->animal_ids[0],
+        'gta_a_cancelar' => fn (Cenario $c): int => app(GtaService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, [$animal($c->fazendaDaDona, 2310.00)], 'Frigorífico a Cancelar', 1, 7300.00, '2026-09-30 00:00:00', 'gta-cancelar',
+        )['gta']->id,
+        'gta_a_desfazer_conclusao' => function (Cenario $c) use ($animal): int {
+            $gta = app(GtaService::class)->registrar(
+                $c->donaId, $c->fazendaDaDona, [$animal($c->fazendaDaDona, 2420.00)], 'Frigorífico a Desfazer', 1, 7400.00, '2026-09-30 00:00:00', 'gta-desfazer-conclusao',
+            )['gta'];
+            app(GtaService::class)->concluir($c->donaId, $gta->id, '2026-10-01');
+
+            return $gta->id;
+        },
+        'gta_cancelada' => function (Cenario $c) use ($animal): int {
+            $gta = app(GtaService::class)->registrar(
+                $c->donaId, $c->fazendaDaDona, [$animal($c->fazendaDaDona, 2530.00)], 'Frigorífico Cancelado', 1, 7500.00, '2026-09-30 00:00:00', 'gta-cancelada',
+            )['gta'];
+            app(GtaService::class)->cancelar($c->donaId, $gta->id, 'Cancelada no elenco', 'gta-cancelada-cancelar');
+
+            return $gta->id;
+        },
+        'separacao_a_concluir' => fn (Cenario $c): int => app(SeparacaoVendaService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, [$animal($c->fazendaDaDona, 2640.00), $animal($c->fazendaDaDona, 2751.00)], 15100.00, '2026-09-29 00:00:00', 'sep-concluir',
+        )['separacao']->id,
+        'separacao_a_cancelar' => fn (Cenario $c): int => app(SeparacaoVendaService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, [$animal($c->fazendaDaDona, 2862.00)], 6900.00, '2026-09-29 00:00:00', 'sep-cancelar',
+        )['separacao']->id,
+        'separacao_cancelada' => function (Cenario $c) use ($animal): int {
+            $s = app(SeparacaoVendaService::class)->registrar(
+                $c->donaId, $c->fazendaDaDona, [$animal($c->fazendaDaDona, 2973.00)], 7100.00, '2026-09-29 00:00:00', 'sep-cancelada',
+            )['separacao'];
+            app(SeparacaoVendaService::class)->cancelar($c->donaId, $s->id, 'Cancelada no elenco', 'sep-cancelada-cancelar');
+
+            return $s->id;
+        },
+        'separacao_para_gta' => fn (Cenario $c): int => app(SeparacaoVendaService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, [$animal($c->fazendaDaDona, 3084.00)], 7200.00, '2026-09-29 00:00:00', 'sep-para-gta',
+        )['separacao']->id,
         // O motorista aprovado e a comissão de frete que a plataforma exige.
         'frete_motorista' => function (Cenario $c): int {
             $admin = Usuario::create(['nome' => 'Administrador do Elenco', 'eh_administrador' => true]);
@@ -162,7 +203,14 @@ return [
         ['metodo' => 'POST', 'caminho' => 'api/negociacoes/{negociacao}/confirmar-vendedor', 'fazenda' => 'corpo', 'tipo' => 'neg_confirmar_vendedor', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => []],
         ['metodo' => 'POST', 'caminho' => 'api/negociacoes/{negociacao}/confirmar-comprador', 'fazenda' => 'corpo', 'tipo' => 'neg_confirmar_comprador', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => []],
         [
-            'metodo' => 'POST', 'caminho' => 'api/gtas', 'ids_no_corpo' => ['animal_ids.0' => 'animal'], 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null, 'acesso' => 'operar',
+            'metodo' => 'POST', 'caminho' => 'api/gtas', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null, 'acesso' => 'operar',
+            'ids_no_corpo' => [
+                'animal_ids.0' => 'animal',
+                'separacao_venda_id' => ['tipo' => 'separacao_para_gta', 'pedido' => fn (Cenario $c): array => [
+                    'animal_ids' => [$c->registro('animal_da_separacao_para_gta')], 'destino' => 'João Pereira', 'valor_bruto' => 7150.00,
+                    'data_emissao' => '2026-09-30', 'separacao_venda_id' => $c->registro('separacao_para_gta'), 'chave_idempotencia' => $c->chave('gta-da-separacao'),
+                ]],
+            ],
             'pedido' => fn (Cenario $c): array => [
                 'animal_ids' => [$animal($c->fazendaDaDona, 2200.00)],
                 'destino' => 'Frigorífico São Marcos',
@@ -172,6 +220,20 @@ return [
             ],
         ],
         ['metodo' => 'POST', 'caminho' => 'api/gtas/{gta}/concluir', 'fazenda' => 'corpo', 'tipo' => 'gta_emitida', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => []],
+        ['metodo' => 'POST', 'caminho' => 'api/gtas/{gta}/cancelar', 'fazenda' => 'corpo', 'tipo' => 'gta_a_cancelar', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => ['motivo' => 'Emitida em duplicidade', 'chave_idempotencia' => $c->chave('gta-cancelar')]],
+        ['metodo' => 'POST', 'caminho' => 'api/gtas/{gta}/desfazer-conclusao', 'fazenda' => 'corpo', 'tipo' => 'gta_a_desfazer_conclusao', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => ['chave_idempotencia' => $c->chave('gta-desfazer-conclusao')]],
+        ['metodo' => 'POST', 'caminho' => 'api/gtas/{gta}/desfazer-cancelamento', 'fazenda' => 'corpo', 'tipo' => 'gta_cancelada', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => ['chave_idempotencia' => $c->chave('gta-desfazer-cancelamento')]],
+        [
+            'metodo' => 'POST', 'caminho' => 'api/separacoes-venda', 'ids_no_corpo' => ['animal_ids.0' => 'animal'], 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => true, 'pendente' => null, 'acesso' => 'operar',
+            'pedido' => fn (Cenario $c): array => [
+                'animal_ids' => [$animal($c->fazendaDaDona, 3306.00)], 'valor_total' => 7700.00, 'data' => '2026-09-29', 'comprador' => 'Maria Souza', 'chave_idempotencia' => $c->chave('separacao'),
+            ],
+        ],
+        ['metodo' => 'POST', 'caminho' => 'api/separacoes-venda/{separacao}/concluir', 'ids_no_corpo' => ['animal_ids.0' => 'animal_da_separacao_a_concluir'], 'fazenda' => 'corpo', 'tipo' => 'separacao_a_concluir', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => [
+            'data' => '2026-10-01', 'animal_ids' => [(int) SeparacaoVenda::findOrFail($c->registro('separacao_a_concluir'))->animal_ids[0]], 'valor_final' => 7050.50, 'chave_idempotencia' => $c->chave('separacao-concluir'),
+        ]],
+        ['metodo' => 'POST', 'caminho' => 'api/separacoes-venda/{separacao}/cancelar', 'fazenda' => 'corpo', 'tipo' => 'separacao_a_cancelar', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => ['motivo' => 'O comprador desistiu', 'chave_idempotencia' => $c->chave('separacao-cancelar')]],
+        ['metodo' => 'POST', 'caminho' => 'api/separacoes-venda/{separacao}/desfazer-cancelamento', 'fazenda' => 'corpo', 'tipo' => 'separacao_cancelada', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => ['chave_idempotencia' => $c->chave('separacao-desfazer-cancelamento')]],
         ['metodo' => 'POST', 'caminho' => 'api/ordens-frete', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => false, 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => ['chave_idempotencia' => $c->chave('frete')]],
         [
             'metodo' => 'POST', 'caminho' => 'api/ordens-frete/contratar-direto', 'fazenda' => 'corpo', 'tipo' => null, 'registro_no_corpo' => false, 'pendente' => null, 'acesso' => 'operar',

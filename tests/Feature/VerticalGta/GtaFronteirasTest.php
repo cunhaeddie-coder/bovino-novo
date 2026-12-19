@@ -7,7 +7,6 @@ use App\Models\Fazenda;
 use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\GtaService;
-use App\Services\VendaService;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -80,8 +79,9 @@ class GtaFronteirasTest extends TestCase
         $animal = $this->criarAnimal();
         $registro = $this->gtas->registrar($this->jose, $this->fazenda, [$animal], 'X', 1, 1000.00, '2026-01-01 08:00:00', 'gta-z');
 
-        // Vende o mesmo animal por outro canal (Venda direta) antes de concluir a GTA.
-        app(VendaService::class)->registrar($this->jose, $this->fazenda, [$animal], 500.00, '2026-01-01 09:00:00', 'venda-direta-concorrente');
+        // O mesmo animal sai por outro canal antes de concluir a GTA (desde o pacote 5, a venda direta recusa o animal reservado;
+        // o que sobra é a saída que chegou por outro caminho, como a venda de uma versão antiga).
+        Animal::whereKey($animal)->update(['status' => 'vendido', 'data_saida' => '2026-01-01']);
 
         $this->assertThrows(
             fn () => $this->gtas->concluir($this->jose, $registro['gta']->id),

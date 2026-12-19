@@ -12,10 +12,14 @@ use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\CompraInsumoService;
 use App\Services\CompraService;
+use App\Services\Desfazer\DesfazerCancelamentoGtaService;
+use App\Services\Desfazer\DesfazerCancelamentoSeparacaoService;
+use App\Services\Desfazer\DesfazerConclusaoGtaService;
 use App\Services\GtaService;
 use App\Services\Pastagem\MovimentoPastagemService;
 use App\Services\PesagemService;
 use App\Services\PiqueteService;
+use App\Services\SeparacaoVendaService;
 use App\Services\VendaService;
 use Closure;
 use DomainException;
@@ -184,6 +188,41 @@ class AutorDoRegistroTest extends TestCase
         $paraGta = $this->animal(3050.00);
         $gta = app(GtaService::class)->registrar($this->dona->id, $this->fazenda, [$paraGta->id], 'Frigorífico do Autor', 1, 8400.00, '2026-09-30 10:00:00', 'autor-gta')['gta'];
         $this->gravaOAutor(fn () => app(GtaService::class)->concluir($this->gerente->id, $gta->id), $this->gerente, 'gta_concluida');
+    }
+
+    public function test_a_separacao_e_a_gta_do_pacote_cinco_gravam_a_pessoa_quando_quem_faz_e_um_gerente(): void
+    {
+        $g = $this->gerente->id;
+        $sepService = app(SeparacaoVendaService::class);
+        $gtaService = app(GtaService::class);
+        $novo = fn (float $custo): int => $this->animal($custo)->id;
+
+        $separacao = null;
+        $this->gravaOAutor(function () use (&$separacao, $sepService, $g, $novo) {
+            $separacao = $sepService->registrar($g, $this->fazenda, [$novo(2110.00), $novo(2225.00)], 9300.00, '2026-09-20 00:00:00', 'autor-sep', 'Maria Souza')['separacao'];
+        }, $this->gerente, 'separacao_venda_registrada');
+        // A leitura mostra o nome de quem separou ("Separadas em ... por Bruno"): o evento da separação leva o gerente.
+        $this->assertSame('Beto Gerente', $this->pedir('GET', "/api/separacoes-venda/{$separacao->id}")->assertOk()->json('separacao.separada_por'));
+        $this->gravaOAutor(fn () => $sepService->concluir($g, $separacao->id, '2026-09-25', [$separacao->animal_ids[0]], 4400.50, 'autor-sep-concluir'), $this->gerente, 'separacao_venda_concluida');
+
+        $cancelavel = $sepService->registrar($g, $this->fazenda, [$novo(2330.00)], 4100.00, '2026-09-20 00:00:00', 'autor-sep-2')['separacao'];
+        $this->gravaOAutor(fn () => $sepService->cancelar($g, $cancelavel->id, 'O comprador desistiu', 'autor-sep-cancelar'), $this->gerente, 'separacao_venda_cancelada');
+        $this->gravaOAutor(fn () => app(DesfazerCancelamentoSeparacaoService::class)->desfazer($g, $cancelavel->id, 'autor-sep-desfazer'), $this->gerente, 'separacao_cancelamento_desfeito');
+
+        $gta = null;
+        $this->gravaOAutor(function () use (&$gta, $gtaService, $cancelavel, $g) {
+            $gta = $gtaService->registrar($g, $this->fazenda, $cancelavel->fresh()->animal_ids, 'Frigorífico do Autor', 1, 4300.00, '2026-09-26 00:00:00', 'autor-gta-sep', $cancelavel->id)['gta'];
+        }, $this->gerente, 'gta_emitida');
+        $this->assertContains('separacao_venda_virou_gta', EventoDominio::where('chave_idempotencia', 'like', 'autor-gta-sep%')->pluck('tipo')->all());
+        $this->gravaOAutor(fn () => $gtaService->concluir($g, $gta->id, '2026-09-27'), $this->gerente, 'gta_concluida');
+        $this->gravaOAutor(fn () => app(DesfazerConclusaoGtaService::class)->desfazer($g, $gta->id, 'autor-gta-desfazer'), $this->gerente, 'gta_conclusao_desfeita');
+
+        $this->gravaOAutor(fn () => $gtaService->cancelar($g, $gta->id, 'Emitida em duplicidade', 'autor-gta-cancelar'), $this->gerente, 'gta_cancelada');
+        $this->gravaOAutor(fn () => app(DesfazerCancelamentoGtaService::class)->desfazer($g, $gta->id, 'autor-gta-desfazer-canc'), $this->gerente, 'gta_cancelamento_desfeito');
+
+        foreach (['desfazeres' => 3] as $tabela => $quantidade) {
+            $this->assertSame($quantidade, DB::table($tabela)->where('usuario_id', $g)->count(), "{$tabela}: as 3 linhas do desfazer levam a pessoa");
+        }
     }
 
     public function test_o_que_veio_da_etapa_dois_grava_a_pessoa_quando_quem_faz_e_um_gerente(): void

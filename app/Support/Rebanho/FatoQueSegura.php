@@ -170,7 +170,7 @@ final class FatoQueSegura
                 'reclassificacao_finalidade' => fn () => $this->reclassificacao('reclassificacao_finalidade', 'reclassificacoes_finalidade', $fazendas, $ids, $desde),
                 'venda' => fn () => $this->venda($fazendas, $ids, $desde),
                 'separacao_venda' => fn () => $this->deVarios('separacao_venda', 'separacoes_venda', 'data_separacao', $fazendas, $ids, $desde, fn ($q) => $q->where('status', 'aberta')),
-                'gta' => fn () => $this->deVarios('gta', 'gtas', 'data_emissao', $fazendas, $ids, $desde, fn ($q) => $q->whereIn('status', ['emitida', 'concluida'])),
+                'gta' => fn () => $this->gta($fazendas, $ids, $desde),
                 'morte' => fn () => $this->morte($fazendas, $ids, $desde),
                 'sumico' => fn () => $this->sumico($fazendas, $ids, $desde),
                 'transferencia' => fn () => $this->transferencia($ids, $desde),
@@ -385,16 +385,54 @@ final class FatoQueSegura
         return $this->primeiroComAnimal($tipo, $linhas, $ids, fn ($l) => $this->horario((int) $l->fazenda_id)->diaDe($l->dia), $desde);
     }
 
+    /**
+     * A GTA emitida segura pelo dia da emissão; a concluída, pelo dia da venda que ela fez (a conclusão pode cair dias depois da
+     * emissão, e é nela que a GTA passa a valer para o fato). Como a venda da GTA não segura sozinha (LSV7), é esta linha que segura.
+     */
+    private function gta(array $fazendas, array $ids, string $desde): ?array
+    {
+        $dia = 'case when gtas.status = \'concluida\' and vendas.data_venda is not null then vendas.data_venda else gtas.data_emissao end';
+        $linhas = DB::table('gtas')->leftJoin('vendas', 'vendas.id', '=', 'gtas.venda_id')
+            ->whereIn('gtas.fazenda_id', $fazendas)->whereIn('gtas.status', ['emitida', 'concluida'])
+            ->whereRaw("{$dia} >= ?", [$desde])
+            ->orderByRaw($dia)->orderBy('gtas.id')
+            ->get(['gtas.id as id', 'gtas.animal_ids as animal_ids', DB::raw("{$dia} as dia")]);
+
+        return $this->primeiroComAnimal('gta', $linhas, $ids, fn ($l) => substr((string) $l->dia, 0, 10), $desde);
+    }
+
     private function venda(array $fazendas, array $ids, string $desde): ?array
     {
-        $linha = DB::table('venda_animal')->join('vendas', 'vendas.id', '=', 'venda_animal.venda_id')
+        $linhas = DB::table('venda_animal')->join('vendas', 'vendas.id', '=', 'venda_animal.venda_id')
             ->whereIn('vendas.fazenda_id', $fazendas)->whereIn('venda_animal.animal_id', $ids)->where('vendas.data_venda', '>=', $desde)
             ->whereNotIn('vendas.id', fn ($q) => $q->select('venda_original_id')->from('vendas')->whereNotNull('venda_original_id'))
             ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 'vendas.id')->where('desfazeres.tipo', 'venda'))
             ->orderBy('vendas.data_venda')->orderBy('vendas.id')->orderBy('venda_animal.animal_id')
-            ->first(['vendas.id as id', 'venda_animal.animal_id as animal', 'vendas.data_venda as dia']);
+            ->get(['vendas.id as id', 'venda_animal.animal_id as animal', 'vendas.data_venda as dia']);
 
-        return $linha === null ? null : $this->fato('venda', (int) $linha->id, (int) $linha->animal, $linha->dia);
+        // LSV7: a venda cuja raiz é de uma GTA não segura sozinha: a GTA concluída já segura o mesmo animal, com a frase certa
+        // ("Desfaça a conclusão da GTA antes."), e no empate de dia a venda viria primeiro e diria "Anule a venda antes.".
+        foreach ($linhas as $linha) {
+            if (! $this->raizEDeGta((int) $linha->id)) {
+                return $this->fato('venda', (int) $linha->id, (int) $linha->animal, $linha->dia);
+            }
+        }
+
+        return null;
+    }
+
+    /** A raiz da cadeia de versões da venda nasceu da conclusão de uma GTA (a chave dela é `{chave da GTA}:venda` ou `:venda-2`). */
+    private function raizEDeGta(int $vendaId): bool
+    {
+        $raiz = DB::table('vendas')->where('id', $vendaId)->first(['id', 'fazenda_id', 'venda_original_id', 'chave_idempotencia']);
+        while ($raiz !== null && $raiz->venda_original_id !== null) {
+            $raiz = DB::table('vendas')->where('id', $raiz->venda_original_id)->first(['id', 'fazenda_id', 'venda_original_id', 'chave_idempotencia']);
+        }
+        if ($raiz === null || preg_match('/^(.+):venda(?:-2)?$/s', (string) $raiz->chave_idempotencia, $achado) !== 1) {
+            return false;
+        }
+
+        return DB::table('gtas')->where('fazenda_id', $raiz->fazenda_id)->where('chave_idempotencia', $achado[1])->exists();
     }
 
     /** Pelo animal de ORIGEM, no dia da transferência (`data`, DE8), a não desfeita. */

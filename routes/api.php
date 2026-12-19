@@ -10,7 +10,6 @@ use App\Http\Controllers\Api\FolhaPagamentoController;
 use App\Http\Controllers\Api\FormaPagamentoController;
 use App\Http\Controllers\Api\FornecedorController;
 use App\Http\Controllers\Api\FuncionarioController;
-use App\Http\Controllers\Api\GtaController;
 use App\Http\Controllers\Api\IncendioController;
 use App\Http\Controllers\Api\InsumoController;
 use App\Http\Controllers\Api\IntelligenciaMercadoController;
@@ -55,10 +54,6 @@ Route::middleware(['auth:sanctum', ExigeTermosAceitos::class, RecusaChaveDeReenv
     Route::post('/lotes/{lote}/colocar', [LoteController::class, 'colocar'])->whereNumber('lote');
     Route::post('/lotes/{lote}/tirar', [LoteController::class, 'tirar'])->whereNumber('lote');
     Route::post('/lotes/{lote}/desfazer', [LoteController::class, 'desfazer'])->whereNumber('lote');
-
-    Route::get('/gtas', [GtaController::class, 'index']);
-    Route::post('/gtas', [GtaController::class, 'store']);
-    Route::post('/gtas/{gta}/concluir', [GtaController::class, 'concluir']);
 
     Route::get('/eventos-saude', [EventoSaudeController::class, 'index']);
     Route::post('/eventos-saude', [EventoSaudeController::class, 'store']);
@@ -133,6 +128,7 @@ Route::middleware(['auth:sanctum', ExigeTermosAceitos::class, RecusaChaveDeReenv
     require __DIR__.'/rebanho.php';
     require __DIR__.'/financeiro.php';
     require __DIR__.'/desfazer.php';
+    require __DIR__.'/separacao-e-gta.php';
     require __DIR__.'/arrendamento.php';
     require __DIR__.'/painel.php';
     require __DIR__.'/configuracoes.php';

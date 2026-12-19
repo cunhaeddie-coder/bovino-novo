@@ -116,7 +116,8 @@ final class FraseDoFato
             'reclassificacao_finalidade' => "{$r} mudou de finalidade em {$dia}. Desfaça a mudança antes.",
             'venda' => "{$r} foi vendid{$o} em {$dia}. Anule a venda antes.",
             'separacao_venda' => "{$r} está separad{$o} para venda desde {$dia}. Cancele a separação antes.",
-            'gta' => "{$r} está na GTA de {$dia}. Cancele a GTA antes.",
+            // LSV7 (FGT1): a GTA concluída vendeu o animal, e a concluída não se cancela: manda desfazer a conclusão.
+            'gta' => self::fraseDaGta($fato, $r, $o, $dia),
             'morte' => "{$r} morreu em {$dia}. Desfaça a morte antes.",
             'sumico' => "{$r} sumiu em {$dia}. Registre a volta ".($o === 'a' ? 'dela' : 'dele').' antes.',
             'transferencia' => "{$r} foi transferid{$o} em {$dia}. Desfaça a transferência antes.",
@@ -149,5 +150,18 @@ final class FraseDoFato
         $ids = DB::table('formas_pagamento')->where('obrigacao_financeira_id', $obrigacao)->orderBy('vencimento')->orderBy('id')->pluck('id')->map(fn ($id) => (int) $id)->all();
 
         return array_search($formaId, $ids, true) + 1;
+    }
+
+    /** A GTA aparece pelo dia da emissão (FGT1), mesmo quando ela segura pelo dia da conclusão (o `fato['data']`). */
+    private static function fraseDaGta(array $fato, string $r, string $o, string $dia): string
+    {
+        $gta = DB::table('gtas')->where('id', $fato['id'])->first(['status', 'data_emissao']);
+        if ($gta !== null && $gta->status === 'concluida') {
+            $emissao = Carbon::createFromFormat('!Y-m-d', substr((string) $gta->data_emissao, 0, 10))->format('d/m/Y');
+
+            return "{$r} foi vendid{$o} pela GTA de {$emissao}. Desfaça a conclusão da GTA antes.";
+        }
+
+        return "{$r} está na GTA de {$dia}. Cancele a GTA antes.";
     }
 }

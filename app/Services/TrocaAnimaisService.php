@@ -12,6 +12,7 @@ use App\Support\GruposDeAnimais;
 use App\Support\HojeDaFazenda;
 use App\Support\Rebanho\Identificacao;
 use App\Support\Rebanho\PresencaNoRebanho;
+use App\Support\Rebanho\ReservaDeVenda;
 use App\Support\Rebanho\SaidaDoRebanho;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -112,6 +113,9 @@ class TrocaAnimaisService
 
                     throw new DomainException('Um ou mais animais pedidos não pertencem a esta Fazenda ou já não estão ativos — nenhum efeito parcial aplicado.');
                 }
+
+                // DE18 (SV2 = A): o animal separado para venda ou na GTA emitida não sai pela troca.
+                ReservaDeVenda::conferir($animais->map(fn (Animal $a) => (object) $a->getAttributes()));
 
                 // INV-072, do lado da saída: o dia antes da chegada ou antes de um fato já lançado é recusado, sem efeito.
                 PresencaNoRebanho::conferirSaida($animais->map(fn (Animal $a) => (object) $a->getAttributes()), $dia);

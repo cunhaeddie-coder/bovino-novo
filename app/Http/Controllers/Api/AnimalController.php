@@ -10,6 +10,7 @@ use App\Services\FichaDoAnimal;
 use App\Services\FuncaoReprodutivaService;
 use App\Services\NomeDoAnimalService;
 use App\Services\Rebanho\PendenciasDoRebanho;
+use App\Support\Rebanho\ReservaDeVenda;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -106,8 +107,13 @@ class AnimalController extends Controller
         // Resumo (DA7): animais ativos da fazenda, sem os filtros do pedido.
         $pendencias = $this->pendencias->ler($fazendaId);
 
+        $animais = $query->orderByRaw('COALESCE(data_entrada, DATE(created_at)) DESC')->orderByDesc('id')->get();
+        // E4-A5.05 (LSV11, FGT1): a marca "separada para venda" e "na GTA", numa consulta para a lista inteira.
+        $reservas = ReservaDeVenda::dosAnimais($animais->where('status', 'ativo')->pluck('id')->map(fn ($id) => (int) $id)->all());
+        $animais->each(fn (Animal $a) => $a->setAttribute('reserva', $reservas[(int) $a->id] ?? null));
+
         return response()->json([
-            'animais' => $query->orderByRaw('COALESCE(data_entrada, DATE(created_at)) DESC')->orderByDesc('id')->get(),
+            'animais' => $animais,
             'pendencias' => [
                 'a_sexar' => $pendencias['a_sexar'], 'sem_categoria' => $pendencias['sem_categoria'],
                 'valor_de_desmama' => count($pendencias['valor_de_desmama']), 'sugestoes' => $pendencias['sugestoes'],
