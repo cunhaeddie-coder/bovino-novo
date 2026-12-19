@@ -21,6 +21,7 @@ use App\Services\NegociacaoService;
 use App\Services\OrdemFreteService;
 use App\Services\PropostaFreteService;
 use App\Services\SeparacaoVendaService;
+use App\Support\HojeDaFazenda;
 use Tests\Feature\Acesso\Cenario;
 
 /*
@@ -262,7 +263,7 @@ return [
             ],
         ],
         ['metodo' => 'POST', 'caminho' => 'api/ordens-frete/{ordemFrete}/cancelar', 'fazenda' => 'corpo', 'tipo' => 'frete_cancelar', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => []],
-        ['metodo' => 'POST', 'caminho' => 'api/ordens-frete/{ordemFrete}/concluir', 'fazenda' => 'corpo', 'tipo' => 'frete_aceita', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => ['data' => now()->format('Y-m-d')]],
+        ['metodo' => 'POST', 'caminho' => 'api/ordens-frete/{ordemFrete}/concluir', 'fazenda' => 'corpo', 'tipo' => 'frete_aceita', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => ['data' => HojeDaFazenda::de($c->fazendaDaDona)->data()]],
         // FM2 = A: desfazer a contratação do frete (tipo `frete_contratacao`).
         ['metodo' => 'POST', 'caminho' => 'api/ordens-frete/{ordemFrete}/desfazer-contratacao', 'fazenda' => 'corpo', 'tipo' => 'frete_a_desfazer', 'pendente' => null, 'acesso' => 'operar', 'pedido' => fn (Cenario $c): array => ['motivo' => 'O caminhão quebrou', 'chave_idempotencia' => $c->chave('frete-desfazer')]],
         [

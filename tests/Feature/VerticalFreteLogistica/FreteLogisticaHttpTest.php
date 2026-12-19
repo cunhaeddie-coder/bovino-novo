@@ -8,6 +8,7 @@ use App\Models\Usuario;
 use App\Services\AuthService;
 use App\Services\ConfiguracaoPlataformaService;
 use App\Services\PropostaFreteService;
+use App\Support\HojeDaFazenda;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Concerns\MontaFrete;
 use Tests\TestCase;
@@ -92,7 +93,7 @@ class FreteLogisticaHttpTest extends TestCase
     public function test_concluir_com_o_dia_feito_em(): void
     {
         $ordem = $this->freteContratado(Usuario::where('email', 'jose@fazenda.com')->value('id'), $this->fazenda, $this->motoristaAprovado(), 4900.00, 'frete-http-5');
-        $dia = now()->format('Y-m-d');
+        $dia = HojeDaFazenda::de($this->fazenda)->data();
 
         $resposta = $this->auth()->postJson("/api/ordens-frete/{$ordem->id}/concluir", ['data' => $dia]);
 
