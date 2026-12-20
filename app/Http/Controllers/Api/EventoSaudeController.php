@@ -7,6 +7,7 @@ use App\Models\Animal;
 use App\Models\Desfazer;
 use App\Models\EventoSaude;
 use App\Services\Acesso;
+use App\Services\Campo\LigacaoDoEnvio;
 use App\Services\EventoSaudeService;
 use App\Support\HojeDaFazenda;
 use App\Support\ResumoDoAnimal;
@@ -39,7 +40,10 @@ class EventoSaudeController extends Controller
         $desfeitos = Desfazer::where('fazenda_id', $dados['fazenda_id'])->where('tipo', 'evento_saude')->whereIn('registro_id', $eventos->pluck('id'))
             ->with('usuario:id,nome')->get()->keyBy(fn (Desfazer $d) => (int) $d->registro_id);
 
-        $lista = $eventos->map(function (EventoSaude $evento) use ($animais, $desfeitos, $hoje) {
+        // Pacote 7 (FVL1): o evento lançado a partir de um relato do campo traz `do_campo` (envio, quem relatou, a linha do desfazer).
+        $doCampo = LigacaoDoEnvio::dos((int) $dados['fazenda_id'], 'evento_saude', $eventos->pluck('id'));
+
+        $lista = $eventos->map(function (EventoSaude $evento) use ($animais, $desfeitos, $hoje, $doCampo) {
             $consumo = $evento->consumoInsumo;
             $insumo = $consumo?->insumo;
 
@@ -49,6 +53,7 @@ class EventoSaudeController extends Controller
                 'desfeito' => $desfeito ? ['em' => $hoje->diaDe($desfeito->created_at), 'por' => $desfeito->usuario?->nome] : null,
                 'insumo' => $insumo ? ['id' => $insumo->id, 'nome' => $insumo->nome, 'unidade' => $insumo->unidade] : null,
                 'quantidade' => $consumo?->quantidade,
+                'do_campo' => $doCampo[(int) $evento->id] ?? null,
                 'animais' => collect($evento->animal_ids)
                     ->map(fn ($id) => $animais->get($id))->filter()
                     ->map(fn (Animal $a) => ResumoDoAnimal::de($a))->values()->all(),

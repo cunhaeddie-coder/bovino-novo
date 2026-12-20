@@ -26,11 +26,17 @@ final class ApresentaEnvio
         $ids = $envios->pluck('usuario_id')->merge($envios->pluck('resolvido_por'))->filter()->unique()->all();
         $nomes = Usuario::whereIn('id', $ids)->pluck('nome', 'id');
 
-        return $envios->map(fn (EnvioCampo $e) => self::um($e, $nomes))->values()->all();
+        $saidas = DB::table('mortes')->where('fazenda_id', $envios->first()->fazenda_id)
+            ->whereIn('id', $envios->where('fato_tipo', 'morte')->pluck('fato_id')->all())->pluck('tipo', 'id');
+
+        return $envios->map(fn (EnvioCampo $e) => self::um($e, $nomes, $saidas))->values()->all();
     }
 
-    /** @param  Collection<int, string>|null  $nomes */
-    public static function um(EnvioCampo $e, ?Collection $nomes = null): array
+    /**
+     * @param  Collection<int, string>|null  $nomes
+     * @param  Collection<int, string>|null  $saidas  o `tipo` de cada morte (`morte` ou `sumico`), pelo id
+     */
+    public static function um(EnvioCampo $e, ?Collection $nomes = null, ?Collection $saidas = null): array
     {
         $e->loadMissing('fotos');
         $nomes ??= Usuario::whereIn('id', array_filter([$e->usuario_id, $e->resolvido_por]))->pluck('nome', 'id');
@@ -57,8 +63,15 @@ final class ApresentaEnvio
             ],
             'motivo_descarte' => $e->motivo_descarte,
             'juntado_a_id' => $e->juntado_a_id === null ? null : (int) $e->juntado_a_id,
-            'fato' => $e->fato_tipo === null ? null : ['tipo' => $e->fato_tipo, 'id' => (int) $e->fato_id],
+            // `saida` só na morte: `morte` ou `sumico`, como o registro da morte guardou (a tela diz "morte" ou "sumiço"); nulo nos outros fatos.
+            'fato' => $e->fato_tipo === null ? null : ['tipo' => $e->fato_tipo, 'id' => (int) $e->fato_id, 'saida' => $e->fato_tipo === 'morte' ? self::saida($e, $saidas) : null],
         ];
+    }
+
+    private static function saida(EnvioCampo $e, ?Collection $saidas): ?string
+    {
+        return $saidas?->get((int) $e->fato_id)
+            ?? DB::table('mortes')->where('fazenda_id', $e->fazenda_id)->where('id', $e->fato_id)->value('tipo');
     }
 
     /** @return list<int> */
