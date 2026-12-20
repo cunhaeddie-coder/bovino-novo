@@ -82,7 +82,7 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
 - **No push da `main` do site, roda só o rápido.**
   - A suíte de tela da `main` roda no GitHub uma vez por noite, às 00:17 no relógio deste PC (01:17 em Brasília).
   - Ela só roda quando a árvore da `main` do site e a da `main` da API ainda não foram testadas juntas. Quem confere é o trabalho `decidir` do `ci.yml` do site.
-- **A suíte de tela inteira não roda de dia neste computador.**
+- **A suíte de tela inteira não roda de dia neste computador, fora da rodada de dia (abaixo, em "Sem crédito").**
   - Exceção à regra da agência de 02/12/2026, que pede a suíte lenta inteira no local antes do PR.
   - **No local, durante a tarefa** (produtor, 19/12/2026: tirar a espera do implementador), rodam só os arquivos de tela criados ou mudados, num tamanho só: o `computador`, ou o `celular` quando o conserto é do celular. O outro tamanho e os arquivos vizinhos, mesmo quando a mudança mexe numa peça comum, ficam para a CI do PR ou para a noite. O que elas acharem volta como conserto.
   - O lint, o `npm run unidade`, os tipos e o build continuam inteiros antes de marcar o PR como pronto.
@@ -92,7 +92,7 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
   - **Ela não roda de novo quando a árvore da API é a mesma** (produtor, 19/12/2026). A suíte que passou usou uma árvore da API. Se a árvore da `main` da API agora é essa mesma, e o último commit do PR do site não mudou, o teste seria igual. É o caso normal: a `main` da API exige o branch em dia (`strict`) e o merge é por squash, então a `main` sai com a árvore do branch testado. Se a `main` da API recebeu outro commit depois daquela suíte, ela roda de novo, na CI ou na noite. Quem confere é o `par.sh`, nunca a memória.
 - **Sem crédito, a rodada pesada vai para a madrugada** (produtor, 19/12/2026).
   - **Quando vale:** quando o GitHub não começa a CI do site por cobrança, com a anotação de cobrança em todos os trabalhos.
-  - **De dia:** só os testes do que mudou, mais o lint, o `unidade`, os tipos e o build. O PR fica marcado como pronto.
+  - **De dia:** só os testes do que mudou, mais o lint, o `unidade`, os tipos e o build. O PR fica marcado como pronto, e a rodada de dia roda a suíte dele (abaixo).
   - **De madrugada:** a tarefa do Windows roda a rodada da noite. Ela pega cada PR pronto do site cujo último commit ainda não tem resultado com a árvore da API de agora. Para cada um, ela roda:
     - o rápido;
     - a suíte de tela inteira nos dois tamanhos, nas mesmas quatro partes da CI, cada parte com banco e porta próprios;
@@ -103,10 +103,15 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
   - **De manhã:** no início da sessão, ler `laragon/data/bovino-noite/ultima-noite.md`. O que passou entra pela R1: o `par.sh` do PR diz VERDE, o comentário da revisão do último commit é lido inteiro, e só então vêm o merge e a publicação.
   - **O que falhou:** a noite já copiou os rastros para `laragon/data/bovino-noite/rastros/` e já repetiu só os arquivos que falharam. Uma falha que passou na repetição ainda não é verde. A sessão acha a causa no rastro guardado e a escreve na descrição do PR antes do merge.
   - **A noite não rodou** (PC desligado, máquina ocupada, falta de tempo): o PR espera a noite seguinte. O registro diz o motivo. Se não há registro da noite, ela não rodou.
-  - **Conserto urgente** que trava o teste do produtor: a suíte roda de dia, em segundo plano, só a pedido dele (`bash .github/noite/rodar-noite.sh --agora --pr <N>`, da cópia `noite`).
+  - **A rodada de dia** (produtor, 20/12/2026, por voz: "é uma boa ideia e não vai ter custo"; ele não quer aumentar o gasto do GitHub, e os US$ 30 de crédito acabaram):
+    - **Quando:** quando um PR do site fica pronto de dia, a sessão roda para ele a mesma rodada da noite, em segundo plano, da cópia `noite`: `bash .github/noite/rodar-noite.sh --agora --pr <N>`. Antes, a API que vai entrar com ele já está na `main`: se um PR da API ainda vai mudar a árvore, ele entra primeiro, senão a rodada vale para a árvore errada.
+    - **O que roda:** a suíte inteira, nos dois tamanhos e nas quatro partes, duas ao mesmo tempo, e a revisão local depois da suíte verde, como na noite. O resultado vai ao PR no comentário da noite e ao registro, e vale para a R1 como o da noite: o `par.sh` tem de dizer VERDE.
+    - **Um PR por vez.** A trava da noite impede duas rodadas juntas. A noite continua de reserva, para o que sobrar.
+    - **Enquanto ela roda,** o trabalho segue em outros worktrees, sem as portas, os bancos e as cópias da noite. O computador fica carregado durante a rodada: o produtor aceitou.
+    - Com `--agora`, a rodada não confere o processador nem o horário, só as portas: se uma delas está ocupada, ela desiste logo.
   - **Quando os minutos voltam,** a CI volta a fazer tudo, e a noite não tem o que rodar. Um PR que já passou na noite não roda a CI de novo só por isso.
 - **Como se trabalha de dia:**
-  - a espera da noite segura só o merge e a publicação do site;
+  - a espera da noite (ou da rodada de dia) segura só o merge e a publicação do site;
   - a API segue no mesmo dia: a CI dela é grátis, e a revisão local dela roda de dia;
   - o próximo item começa noutro worktree. Quando ele depende do item que espera, começa em cima do branch que espera, e o PR dele fica como rascunho até o outro entrar. Depois, o branch é refeito em cima da `main`, e o PR vai a pronto.
 - **Os recursos da noite são só dela:**
