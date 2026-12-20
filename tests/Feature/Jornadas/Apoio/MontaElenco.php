@@ -133,6 +133,20 @@ trait MontaElenco
     /** Cada requisição real tem o seu próprio container: zera o que o Store e o guard guardam em memória. */
     protected function chamar(string $metodo, string $uri, array $corpo = []): TestResponse
     {
+        return $this->sessaoDaChamada()->json($metodo, $uri, $corpo);
+    }
+
+    /**
+     * A chamada com arquivos (o envio da tela de campo, com as fotos): multipart, com a mesma sessão e o mesmo cookie do `chamar`. Os
+     * arquivos entram no corpo como `UploadedFile::fake()`.
+     */
+    protected function chamarComArquivos(string $uri, array $corpo): TestResponse
+    {
+        return $this->sessaoDaChamada()->withHeader('Accept', 'application/json')->post($uri, $corpo);
+    }
+
+    private function sessaoDaChamada(): static
+    {
         if (config('session.driver') === 'database') {
             // Sessão em banco (DA18): cada requisição real tem o próprio container e o driver relê o banco.
             app('auth')->forgetGuards();
@@ -151,7 +165,46 @@ trait MontaElenco
             $teste = $teste->withCookie($nome, $valor);
         }
 
-        return $teste->json($metodo, $uri, $corpo);
+        return $teste;
+    }
+
+    /**
+     * O cadastro "Sou motorista" (DE15): a pessoa se cadastra como qualquer conta, confirma o e-mail pelo link, entra e manda os dados do
+     * motorista. O cadastro nasce pendente; quem aprova é a equipe Bovino, pelo comando (`aprovarMotoristaPeloComando`). A sessão fica a dele.
+     *
+     * @param  array<string,string>  $dados  documento, cnh, placa, telefone, cidade e uf
+     */
+    protected function cadastrarMotorista(string $nome, string $email, array $dados, string $genero = 'masculino'): void
+    {
+        $this->usarSessao([]);
+        $this->chamar('POST', '/api/auth/registrar', [
+            'nome' => $nome, 'genero' => $genero, 'email' => $email, 'senha' => self::SENHA, 'senha_confirmacao' => self::SENHA,
+            'termos_versao' => config('bovino.termos.versao'),
+        ])->assertStatus(202);
+        $this->chamar('POST', '/api/auth/confirmar-email', ['token' => $this->tokenDoEmail(ConfirmeSeuEmail::class, $email)])->assertOk();
+        $this->entrar($email);
+        $this->chamar('POST', '/api/motorista/cadastro', $dados)->assertCreated();
+    }
+
+    /** A aprovação da equipe Bovino: o comando de socorro da agência (`motoristas:aprovar`), que avisa o motorista por e-mail. */
+    protected function aprovarMotoristaPeloComando(string $email): void
+    {
+        Assert::assertSame(0, Artisan::call('motoristas:aprovar', ['email' => $email]), Artisan::output());
+    }
+
+    /** O id da sessão de pesagem mais nova (a que o passo acabou de gravar). */
+    protected function ultimaSessaoDePesagem(): int
+    {
+        return (int) DB::table('sessoes_pesagem')->max('id');
+    }
+
+    /**
+     * O desfazer de um registro pela rota `/api/{recurso}/{id}/desfazer` (a da pesagem, da compra, do evento de saúde…), com a chave do pedido
+     * e, se houver, o motivo. Devolve a resposta: quem chama diz se é 201, 200 (reenvio) ou 422 (recusa).
+     */
+    protected function desfazer(string $recurso, int $id, string $chave, ?string $motivo = null): TestResponse
+    {
+        return $this->acao("/api/{$recurso}/{$id}/desfazer", ['chave_idempotencia' => $chave] + ($motivo === null ? [] : ['motivo' => $motivo]));
     }
 
     /** POST de uma ação da fazenda (o corpo já leva fazenda_id). */

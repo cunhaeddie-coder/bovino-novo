@@ -10,13 +10,10 @@ use Tests\Feature\Jornadas\Apoio\MontaElenco;
 use Tests\TestCase;
 
 /**
- * J4a (DE20), do zero ao rebanho completo, a PRIMEIRA PARTE (E4-A8.00): do banco vazio, Ana (dona) e Bruno (gerente) usam
- * o que a etapa 4 deixou no ar nos pacotes 1 a 4 (Rebanho, Financeiro, Pesagem e Estoque) e no Arrendamento (pacote 3). Só caminhos
- * de uso: o usuário, as duas fazendas do mesmo CPF e o gerente nascem como em `MontaElenco`, e tudo o mais é rota HTTP com a
- * sessão do login. Cada passo confere TODAS as tabelas e os eventos exatos (`Efeitos`); valores diferentes em tudo (R3).
- *
- * FICAM PARA O PACOTE 8 (E4-A8.02), porque ainda não estão no ar: os passos 12 e 13 da DE20 (separar animais para a venda e a GTA, pacote 5)
- * e o passo 16 (desligar o funcionário com "Desligado em", pacote 6). A J4b tem a mesma nota para o passo 7 (a GTA).
+ * J4a (DE20), do zero ao rebanho completo, INTEIRA (a primeira parte veio na E4-A8.00; os passos 12, 13 e 16 vieram na E4-A8.02, com os pacotes 5 e 6
+ * no ar): do banco vazio, Ana (dona) e Bruno (gerente) usam o que a etapa 4 deixou no ar (Rebanho, Financeiro, Pesagem, Estoque, Arrendamento,
+ * separação e GTA, funcionários). Só caminhos de uso: o usuário, as duas fazendas do mesmo CPF e o gerente nascem como em `MontaElenco`, e tudo o
+ * mais é rota HTTP com a sessão do login. Cada passo confere TODAS as tabelas e os eventos exatos (`Efeitos`); valores diferentes em tudo (R3).
  *
  * O elenco: Ana Ribeiro (dona, CPF 390.533.447-05), "Fazenda Boa Esperança" e "Fazenda Santa Luzia" (as duas do CPF dela); Bruno Costa
  * (gerente da Boa Esperança); fornecedores "Agropecuária Vale Verde" (animais), "Casa Agropecuária Planalto" (insumos), "João Pereira"
@@ -32,6 +29,10 @@ use Tests\TestCase;
  *  - Passo 3: o "piquete da mãe" pede um piquete, que a DE20 não cria: a Estrela vai a "Piquete Maternidade" antes do parto.
  *  - Passo 11: "3 novilhas, uma do lote" pede 3 novilhas; só 2 fêmeas foram desmamadas no passo 4 (e uma virou vaca no 5). O teste desmama mais 2 e forma o
  *    lote "Novilhas" com uma delas antes de transferir.
+ *  - Passo 12: os 4 separados são 4 machos nascidos na fazenda (2 desmamados, de R$ 1.950,00, e 2 ainda bezerros, de custo zero); os 3 que saem e o quarto, que volta a ficar livre.
+ *    O passo 13 emite a GTA de 2 dos garrotes comprados (a frase do bem é "boi" só para o macho adulto; aqui o rótulo não é conferido). A venda da
+ *    GTA, ao ser corrigida, grava só a diferença: o lançamento contrário de R$ 1.180,00 (a Carteira soma 7.900,00 - 1.180,00 = 6.720,00).
+ *  - Passo 16: a DE20 pede só "desliga um funcionário"; o teste o contrata antes (16.1) pela rota, e o "Desligado em" é conferido na leitura.
  *  - O sumiço grava o evento `morte_registrada` (com `tipo: sumico`), (não há `sumico_registrado`); a volta grava `animal_voltou`.
  *  - O worker de eventos leva 50 por rodada (`OutboxService::processarPendentes`): a J4a tem mais de 50 eventos e roda o worker até esvaziar
  *    (`processarTodosOsEventos`), como a homologação faz de minuto em minuto.
@@ -53,12 +54,15 @@ use Tests\TestCase;
  * | 9 | Um raio mata uma vaca; um garrote some e volta | 9.1 a 9.3 | `morto`, `sumido`, de volta `ativo`; a segunda morte da mesma vaca é recusada com a frase da API, sem rastro |
  * | 10 | Ana troca 2 garrotes por um touro, num acordo de R$ 5.900,00, sem dinheiro | 10 | +1 troca, +1 animal (custo 5.900,00); os 2 `trocado`; nenhuma conta nova |
  * | 11 | Ana transfere 3 novilhas, uma do lote, para a Santa Luzia; a ficha no destino diz "Veio da Fazenda Boa Esperança em ..." | 11 | +3 animais no destino com o custo; os de origem `transferido`; a do lote sai do lote; `lote_animais_transferidos`, `transferencia_enviada`, `transferencia_recebida`; a frase da ficha |
+ * | 12 | Bruno separa 4 animais por R$ 11.000,00 e conclui com 3 e R$ 8.400,00, na data escolhida; o quarto volta a ficar livre | 12.1 a 12.3 | `separacoes_venda` +1; `separacao_venda_registrada`; a venda de R$ 8.400,00 em 11/12/2026 (+3 `venda_animal`); `separacao_venda_concluida`; o combinado de R$ 11.000,00 fica; o quarto `ativo` sem `data_saida`; o dia antes da separação recusado com a frase da API; concluir de novo é reenvio sem rastro |
+ * | 13 | Bruno emite uma GTA de 2 bois, conclui com "Concluída em" e corrige o valor (R$ 1.180,00 a menos) | 13.1 a 13.3 | `gtas` +1, `gta_emitida`; a conclusão em 13/12/2026 (a venda de R$ 7.900,00, 2 animais `vendido` com `data_saida` do dia); `venda_corrigida` para R$ 6.720,00 |
  * | 14 | Ana paga uma parcela com "Pago em" escolhido | 14 | `forma_pagamento_liquidada`; o `pago_em` é o escolhido; pagar de novo não muda; data no futuro recusada |
  * | 15 | Uma vaca em protocolo é vendida: as etapas que faltam ficam "não feitas" e o protocolo, interrompido | 15 | a venda (CPV 4.300,00); a etapa `retirada_ia` com `nao_feita_em`, a frase da lista; `interrompido_em`; a etapa recusada com a frase da API |
  * | 17 | Ana arrenda o pasto de João Pereira: R$ 2.250,00 por mês, 24 parcelas | 17 | +1 arrendamento, +24 parcelas, +24 obrigações, +24 formas; `arrendamento_registrado`; "Parcela k de 24", "Arrendamento", João Pereira; o Painel conta 24 pendentes, 12 vencidas; fim torto recusado |
  * | 18 | Ana lança o contrato antigo de Maria Souza: nascem só as que faltam; a Carteira não muda | 18 | +12 parcelas, obrigações e formas (da 25 à 36 de 36); sem lançamento; mais parcelas pagas antes que vencidas, recusado |
+ * | 16 | Ana desliga um funcionário com "Desligado em" | 16.1 a 16.4 | +1 funcionário (`funcionario_contratado`); desligar antes da contratação recusado; `funcionario_desligado` com `data_desligamento` 05/12/2026; a leitura diz o dia e "Ana Ribeiro"; desligar de novo não muda nada |
  * | 19 | Bruno paga a 1ª parcela de João Pereira com "Pago em" escolhido; a Carteira tem -R$ 2.250,00 nesse dia e o Painel, uma conta pendente a menos | 19, 20 | o Painel de 36 para 34 pendentes (a 14 e a 19); o lançamento de -2.250,00 em 08/12/2026 |
- * | todos | O dinheiro de tudo fecha na Carteira e em Pagos e recebidos | 20 | 6 lançamentos; saldo -20.973,60 = recebido - pago em Pagos e recebidos |
+ * | todos | O dinheiro de tudo fecha na Carteira e em Pagos e recebidos | 20 | 9 lançamentos (com a venda da separação, a da GTA e a diferença da correção); saldo -5.853,60 = recebido (20.240,00) - pago (26.093,60) em Pagos e recebidos |
  */
 class J4aRebanhoCompletoTest extends TestCase
 {
@@ -296,6 +300,57 @@ class J4aRebanhoCompletoTest extends TestCase
         $fichaDestino = $this->ler('/api/animais/'.$chegaram[0]->id, ['fazenda_id' => $luzia])->assertOk()->json('animal');
         $this->assertSame("Veio da Fazenda Boa Esperança em 14/12/2026, onde era a novilha nº {$novilhas[0]}.", $fichaDestino['veio_da']['frase']);
 
+        // ---- 12 Bruno separa 4 animais por R$ 11.000,00 e conclui com 3 e R$ 8.400,00, na data escolhida (pacote 5) ------------
+        $this->usarSessao($sessaoBruno);
+        $separados = [$machos[0], $machos[1], $machos[2], $machos[3]];
+        $sep = Efeitos::de(fn () => $this->acao('/api/separacoes-venda', [
+            'animal_ids' => $separados, 'valor_total' => 11000.00, 'data' => '2026-12-10', 'comprador' => 'Frigorífico Rio Verde', 'chave_idempotencia' => 'j4a-separacao',
+        ])->assertCreated()->assertJsonPath('separacao.status', 'aberta'));
+        $sep->exatamente(['separacoes_venda' => 1], ['separacao_venda_registrada'], '12.1 separar os 4 animais');
+        $separacao = (int) DB::table('separacoes_venda')->value('id');
+        $this->assertSame(['ativo'], DB::table('animais')->whereIn('id', $separados)->pluck('status')->unique()->values()->all(), 'separar não tira ninguém do rebanho');
+        Efeitos::de(fn () => $this->acao('/api/separacoes-venda', [
+            'animal_ids' => $separados, 'valor_total' => 11000.00, 'data' => '2026-12-10', 'comprador' => 'Frigorífico Rio Verde', 'chave_idempotencia' => 'j4a-separacao',
+        ])->assertOk()->assertJsonPath('reenvio_detectado', true))->nadaNovo('12.1 reenvio da separação');
+        $quemSaiu = [$machos[0], $machos[1], $machos[2]];
+        $antesDaSeparacao = Efeitos::de(fn () => $this->chamar('POST', "/api/separacoes-venda/{$separacao}/concluir", [
+            'fazenda_id' => $boa, 'data' => '2026-12-09', 'animal_ids' => $quemSaiu, 'valor_final' => 8400.00, 'chave_idempotencia' => 'j4a-separacao-dia-ruim',
+        ])->assertStatus(422));
+        $antesDaSeparacao->nadaNovo('12.2 o dia de saída antes da separação é recusado');
+        $this->assertSame('A data não pode ser antes da separação (10/12/2026).', $antesDaSeparacao->retorno->json('mensagem'));
+        $conclusao = Efeitos::de(fn () => $this->chamar('POST', "/api/separacoes-venda/{$separacao}/concluir", [
+            'fazenda_id' => $boa, 'data' => '2026-12-11', 'animal_ids' => $quemSaiu, 'valor_final' => 8400.00, 'chave_idempotencia' => 'j4a-separacao-concluir',
+        ])->assertOk()->assertJsonPath('separacao.status', 'concluida'));
+        $conclusao->exatamente(['formas_pagamento' => 1, 'lancamentos_fiscais' => 1, 'obrigacoes_financeiras' => 1, 'venda_animal' => 3, 'vendas' => 1], ['forma_pagamento_liquidada', 'venda_concluida', 'separacao_venda_concluida'], '12.2 concluir a separação com 3 animais e R$ 8.400,00');
+        $sepLinha = DB::table('separacoes_venda')->where('id', $separacao)->first();
+        $this->assertSame(['concluida', '8400.00', '11000.00'], [$sepLinha->status, $this->d($sepLinha->valor_final), $this->d($sepLinha->valor_total)], 'o combinado fica como estava');
+        $vendaSep = DB::table('vendas')->where('id', $sepLinha->venda_id)->first();
+        $this->assertSame(['8400.00', '2026-12-11'], [$this->d($vendaSep->valor_bruto), substr((string) $vendaSep->data_venda, 0, 10)], 'a venda nasce com o valor final e o dia escolhido');
+        $this->assertSame(['vendido'], DB::table('animais')->whereIn('id', $quemSaiu)->pluck('status')->unique()->values()->all());
+        $this->assertSame(['2026-12-11'], DB::table('animais')->whereIn('id', $quemSaiu)->pluck('data_saida')->map(fn ($d) => substr((string) $d, 0, 10))->unique()->values()->all());
+        $this->assertSame(['ativo', null], [DB::table('animais')->where('id', $machos[3])->value('status'), DB::table('animais')->where('id', $machos[3])->value('data_saida')], 'o quarto volta a ficar livre');
+        Efeitos::de(fn () => $this->chamar('POST', "/api/separacoes-venda/{$separacao}/concluir", [
+            'fazenda_id' => $boa, 'data' => '2026-12-11', 'animal_ids' => $quemSaiu, 'valor_final' => 8100.00, 'chave_idempotencia' => 'j4a-separacao-concluir-2',
+        ])->assertOk()->assertJsonPath('reenvio_detectado', true))->nadaNovo('12.3 concluir a já concluída não grava de novo');
+
+        // ---- 13 Bruno emite uma GTA de 2 bois, conclui com "Concluída em" e corrige o valor (R$ 1.180,00 a menos) (pacote 5) -----
+        $bois = [$garrotes[0], $garrotes[2]];
+        $emitida = Efeitos::de(fn () => $this->acao('/api/gtas', [
+            'animal_ids' => $bois, 'destino' => 'Frigorífico Pantanal', 'valor_bruto' => 7900.00, 'data_emissao' => '2026-12-12', 'chave_idempotencia' => 'j4a-gta',
+        ])->assertCreated()->assertJsonPath('gta.status', 'emitida'));
+        $emitida->exatamente(['gtas' => 1], ['gta_emitida'], '13.1 emitir a GTA de 2 bois');
+        $gta = (int) DB::table('gtas')->value('id');
+        $this->assertSame(['ativo'], DB::table('animais')->whereIn('id', $bois)->pluck('status')->unique()->values()->all(), 'emitir não tira ninguém do rebanho');
+        $gtaConcluida = Efeitos::de(fn () => $this->chamar('POST', "/api/gtas/{$gta}/concluir", ['fazenda_id' => $boa, 'data' => '2026-12-13', 'chave_idempotencia' => 'j4a-gta-concluir'])
+            ->assertOk()->assertJsonPath('gta.status', 'concluida'));
+        $gtaConcluida->exatamente(['formas_pagamento' => 1, 'lancamentos_fiscais' => 1, 'obrigacoes_financeiras' => 1, 'venda_animal' => 2, 'vendas' => 1], ['forma_pagamento_liquidada', 'venda_concluida', 'gta_concluida'], '13.2 concluir a GTA em 13/12/2026');
+        $vendaGta = DB::table('vendas')->where('id', DB::table('gtas')->where('id', $gta)->value('venda_id'))->first();
+        $this->assertSame(['7900.00', '2026-12-13'], [$this->d($vendaGta->valor_bruto), substr((string) $vendaGta->data_venda, 0, 10)], 'a venda leva o dia da conclusão');
+        $this->assertSame(['vendido', '2026-12-13'], [DB::table('animais')->where('id', $bois[0])->value('status'), substr((string) DB::table('animais')->where('id', $bois[0])->value('data_saida'), 0, 10)]);
+        $corrigida = Efeitos::de(fn () => $this->acao("/api/vendas/{$vendaGta->id}/corrigir", ['novos_animal_ids' => $bois, 'novo_valor_bruto' => 6720.00, 'chave_idempotencia' => 'j4a-gta-corrige'])->assertOk());
+        $corrigida->exatamente(['formas_pagamento' => 1, 'lancamentos_fiscais' => 1, 'obrigacoes_financeiras' => 1, 'venda_animal' => 2, 'vendas' => 1], ['forma_pagamento_liquidada', 'venda_corrigida'], '13.3 corrigir');
+        $this->assertSame('6720.00', $this->d($corrigida->retorno->json('venda.valor_bruto')), 'R$ 7.900,00 - R$ 1.180,00');
+
         // ---- 15 uma vaca em protocolo é vendida ---------------------------------------------------------
         $vacaDoProtocolo = $vacas[1];
         $inicio = Efeitos::de(fn () => $this->acao('/api/protocolos-reprodutivos', ['animal_ids' => [$vacaDoProtocolo], 'data_inicio' => '2026-12-10', 'chave_idempotencia' => 'j4a-protocolo'])->assertCreated());
@@ -305,11 +360,12 @@ class J4aRebanhoCompletoTest extends TestCase
             ->exatamente([], ['etapa_protocolo_cumprida'], '15.2 a primeira etapa');
         $venda = Efeitos::de(fn () => $this->acao('/api/vendas', ['animal_ids' => [$vacaDoProtocolo], 'valor_bruto' => 5120.00, 'data_venda' => '2026-12-12 10:00:00', 'chave_idempotencia' => 'j4a-venda-protocolo'])->assertCreated());
         $venda->exatamente(['formas_pagamento' => 1, 'lancamentos_fiscais' => 1, 'obrigacoes_financeiras' => 1, 'venda_animal' => 1, 'vendas' => 1], ['forma_pagamento_liquidada', 'venda_concluida'], '15.3 a venda da vaca do protocolo');
-        $this->assertSame('4300.00', $this->d(DB::table('vendas')->value('cpv')), 'o CPV é o valor declarado do rebanho existente');
+        $vendaProtocolo = (int) $venda->retorno->json('venda.id');
+        $this->assertSame('4300.00', $this->d(DB::table('vendas')->where('id', $vendaProtocolo)->value('cpv')), 'o CPV é o valor declarado do rebanho existente');
         $etapas = DB::table('etapas_protocolo')->orderBy('id')->get();
         $this->assertSame(['implante', 'prostaglandina', 'retirada_ia'], $etapas->pluck('tipo')->all());
         $this->assertSame([null, null, '2026-12-12'], $etapas->pluck('nao_feita_em')->all(), 'só a etapa que faltava fica "não feita"');
-        $this->assertSame(['venda', 1], [$etapas[2]->saida_tipo, (int) $etapas[2]->saida_id]);
+        $this->assertSame(['venda', $vendaProtocolo], [$etapas[2]->saida_tipo, (int) $etapas[2]->saida_id]);
         $this->assertSame('2026-12-12', DB::table('protocolos_reprodutivos')->where('id', $protocolo)->value('interrompido_em'), 'o protocolo fica interrompido');
         $lista = $this->ler('/api/protocolos-reprodutivos')->assertOk()->json('protocolos.0');
         $this->assertSame([null, null, "não feita: a vaca nº {$vacaDoProtocolo} saiu do rebanho em 12/12/2026"], array_column($lista['etapas'], 'nao_feita'));
@@ -392,27 +448,43 @@ class J4aRebanhoCompletoTest extends TestCase
         $this->assertSame([34, 10], [$aviso()['quantidade'], $aviso()['vencidas']], 'o Painel tem duas contas pendentes a menos (a 14 e a 19)');
         $this->usarSessao($sessaoAna);
 
+        // ---- 16 Ana desliga um funcionário com "Desligado em" (pacote 6) ------------------------------------------------
+        Efeitos::de(fn () => $this->acao('/api/funcionarios', [
+            'nome' => 'Joaquim Peão', 'cargo' => 'Peão', 'salario' => 2310.00, 'data_contratacao' => '2026-09-10', 'chave_idempotencia' => 'j4a-funcionario',
+        ])->assertCreated())->exatamente(['funcionarios' => 1], ['funcionario_contratado'], '16.1 contratar o funcionário');
+        $funcionario = (int) DB::table('funcionarios')->value('id');
+        $recusaDesligar = Efeitos::de(fn () => $this->chamar('POST', "/api/funcionarios/{$funcionario}/desligar", ['fazenda_id' => $boa, 'data_desligamento' => '2026-09-09'])->assertStatus(422));
+        $recusaDesligar->nadaNovo('16.2 desligar antes da contratação é recusado');
+        $this->assertSame('A data não pode ser antes da contratação (10/09/2026).', $recusaDesligar->retorno->json('mensagem'));
+        Efeitos::de(fn () => $this->chamar('POST', "/api/funcionarios/{$funcionario}/desligar", ['fazenda_id' => $boa, 'data_desligamento' => '2026-12-05'])->assertOk())
+            ->exatamente([], ['funcionario_desligado'], '16.3 desligar em 05/12/2026');
+        $this->assertSame(['desligado', '2026-12-05 00:00:00'], [DB::table('funcionarios')->where('id', $funcionario)->value('status'), (string) DB::table('funcionarios')->where('id', $funcionario)->value('data_desligamento')]);
+        $this->assertSame(['em' => '2026-12-05', 'por' => 'Ana Ribeiro'], $this->ler('/api/funcionarios')->assertOk()->json('funcionarios.0.desligado'), 'a leitura diz o dia e quem desligou');
+        Efeitos::de(fn () => $this->chamar('POST', "/api/funcionarios/{$funcionario}/desligar", ['fazenda_id' => $boa, 'data_desligamento' => '2026-12-06'])->assertOk())
+            ->nadaNovo('16.4 desligar de novo não muda o dia');
+        $this->assertSame('2026-12-05 00:00:00', (string) DB::table('funcionarios')->where('id', $funcionario)->value('data_desligamento'));
+
         // ---- 20 a Carteira, depois do worker: só o dinheiro que se moveu --------------------------------------------
         $this->assertSame(0, DB::table('lancamentos')->count(), 'antes do worker nada chega na Carteira');
-        Efeitos::de(fn () => $this->processarTodosOsEventos())->exatamente(['contas' => 1, 'lancamentos' => 6], [], '20 o worker leva as liquidações para a Carteira');
+        Efeitos::de(fn () => $this->processarTodosOsEventos())->exatamente(['contas' => 1, 'lancamentos' => 9], [], '20 o worker leva as liquidações para a Carteira');
         $this->assertSame(0, DB::table('eventos_dominio')->where('status_consequencia', '!=', 'concluido')->count(), 'todo evento processado');
         $lanc = DB::table('lancamentos')->orderBy('id')->get();
-        $this->assertSame(['saida', 'saida', 'saida', 'entrada', 'saida', 'saida'], $lanc->pluck('tipo')->all());
-        $this->assertSame(['14250.00', '6200.00', '1143.60', '5120.00', '2250.00', '2250.00'], $lanc->pluck('valor')->map(fn ($v) => $this->d($v))->all());
-        $this->assertSame(['2026-12-02', '2026-12-08', '2026-12-08', '2026-12-12', '2026-12-03', '2026-12-08'], $lanc->map(fn ($l) => substr($l->data_lancamento, 0, 10))->all(), 'cada lançamento no dia do "Pago em" escolhido');
+        $this->assertSame(['saida', 'saida', 'saida', 'entrada', 'entrada', 'saida', 'entrada', 'saida', 'saida'], $lanc->pluck('tipo')->all());
+        $this->assertSame(['14250.00', '6200.00', '1143.60', '8400.00', '7900.00', '1180.00', '5120.00', '2250.00', '2250.00'], $lanc->pluck('valor')->map(fn ($v) => $this->d($v))->all());
+        $this->assertSame(['2026-12-02', '2026-12-08', '2026-12-08', '2026-12-11', '2026-12-13', '2026-12-13', '2026-12-12', '2026-12-03', '2026-12-08'], $lanc->map(fn ($l) => substr($l->data_lancamento, 0, 10))->all(), 'cada lançamento no dia do "Pago em" escolhido');
         $this->assertSame(['automatico'], $lanc->pluck('origem')->unique()->values()->all());
-        $this->assertSame('-20973.60', $this->d($lanc->sum(fn ($l) => $l->tipo === 'entrada' ? (float) $l->valor : -(float) $l->valor)), '5.120,00 - (14.250,00 + 6.200,00 + 1.143,60 + 2 x 2.250,00)');
+        $this->assertSame('-5853.60', $this->d($lanc->sum(fn ($l) => $l->tipo === 'entrada' ? (float) $l->valor : -(float) $l->valor)), '(8.400,00 + 7.900,00 + 5.120,00) - (14.250,00 + 6.200,00 + 1.143,60 + 1.180,00 + 2 x 2.250,00): a GTA, depois de corrigida, vale 6.720,00');
         // As 12 parcelas de Maria Souza pagas antes do Bovino e as 34 pendentes não aparecem na Carteira.
         $pagos = $this->ler('/api/pagos-e-recebidos')->assertOk()->json();
-        $this->assertSame(['26093.60', '5120.00'], [$pagos['total_pago'], $pagos['total_recebido']]);
-        $this->assertSame('-20973.60', $this->d((float) $pagos['total_recebido'] - (float) $pagos['total_pago']), 'igual ao saldo da Carteira');
-        $this->assertCount(6, $pagos['itens']);
+        $this->assertSame(['26093.60', '20240.00'], [$pagos['total_pago'], $pagos['total_recebido']]);
+        $this->assertSame('-5853.60', $this->d((float) $pagos['total_recebido'] - (float) $pagos['total_pago']), 'igual ao saldo da Carteira');
+        $this->assertCount(8, $pagos['itens']);
         $this->assertSame(2, collect($pagos['itens'])->filter(fn ($i) => $i['origem']['tipo'] === 'arrendamento')->count(), 'as duas parcelas pagas aparecem; as pagas antes do Bovino e as pendentes não');
 
         // ---- 21 o estado final do rebanho da Boa Esperança --------------------------------------------------------
         $porStatus = DB::table('animais')->where('fazenda_id', $boa)->selectRaw('status, count(*) as n')->groupBy('status')->pluck('n', 'status')->map(fn ($n) => (int) $n)->all();
         ksort($porStatus);
-        $this->assertSame(['ativo' => 12, 'morto' => 1, 'transferido' => 3, 'trocado' => 2, 'vendido' => 1], $porStatus);
+        $this->assertSame(['ativo' => 7, 'morto' => 1, 'transferido' => 3, 'trocado' => 2, 'vendido' => 6], $porStatus);
         $this->assertSame(3, DB::table('animais')->where('fazenda_id', $luzia)->where('status', 'ativo')->count());
         $this->assertEquals(['a_sexar' => 0, 'sem_categoria' => 0, 'valor_de_desmama' => 0, 'sugestoes' => []], $this->ler('/api/animais')->assertOk()->json('pendencias'));
     }

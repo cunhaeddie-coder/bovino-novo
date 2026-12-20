@@ -10,12 +10,10 @@ use Tests\Feature\Jornadas\Apoio\MontaElenco;
 use Tests\TestCase;
 
 /**
- * J4b (DE20, DE21), desfazer na etapa 4, a PRIMEIRA PARTE (E4-A8.00): do banco vazio, com o começo da J4a de que precisa (o elenco, as duas fazendas
+ * J4b (DE20, DE21), desfazer na etapa 4, INTEIRA (a primeira parte veio na E4-A8.00 e o passo 7 na E4-A8.03, com o pacote 5 no ar): do banco vazio, com o começo da J4a de que precisa (o elenco, as duas fazendas
  * do CPF de Ana, o rebanho existente, o rufião, os piquetes Açude, Sede e Maternidade, o fornecedor), tudo pelas rotas. Sem conferir de novo os efeitos
  * do começo; cada desfazer confere TODAS as tabelas e os eventos exatos (`Efeitos`), o resultado de negócio e a Carteira. As recusas conferem a frase
  * exata da API e que nada mudou (`nadaNovo`). Valores diferentes em tudo (R3), menos a compra lançada em dobro, que é igual de propósito (é o dobro).
- *
- * FICA PARA O PACOTE 8 (E4-A8.03): o passo 7 da DE20 (a GTA concluída, desfeita e cancelada), porque a GTA do pacote 5 ainda não está no ar.
  *
  * Diferenças entre a DE20 e o código (o teste segue o código e diz aqui):
  *  - Passo 1: o dinheiro volta como uma obrigação a receber e uma forma já paga no dia da compra (03/12); o histórico do piquete mostra `saida_da_fazenda` com
@@ -26,6 +24,9 @@ use Tests\TestCase;
  *  - Passo 6: a venda com parcela a prazo comum NÃO nasce pelas rotas (`POST /api/vendas` só cria venda à vista). A única venda com parcela a prazo nasce
  *    do pagamento de uma parcela com animal e a diferença "em aberto"; essa venda não se anula por outra regra, com a frase "... é o animal entregue
  *    em pagamento de ... e não se corrige nem se anula". O teste prova esse caminho (6.1 a 6.3) e deixa o caso da DE20 para quando a venda a prazo tiver rota.
+ *  - Passo 7: a GTA precisa de bois ativos e livres, e os 5 garrotes do passo 1 já têm outro uso mais adiante: o teste compra 2 bois adultos (R$ 3.150,00 e
+ *    R$ 3.260,00; a compra fica de pé e entra no saldo do fim). A "segunda tentativa de desfazer" é o desfazer da conclusão pedido de novo (outra chave) depois
+ *    de a GTA ser cancelada: a API recusa com a frase do "já foi desfeita uma vez" (o desfazer da conclusão vale uma vez, GT1).
  *  - Passo 9: o desfazer do exame, do cio, do protocolo e do leite é o da DE21; o cio que o exame usa segura o desfazer (QD2).
  *
  * Passo da DE20 (a frase) -> passo do teste e asserção:
@@ -39,14 +40,14 @@ use Tests\TestCase;
  * | 4 | O pagamento com a vaca se desfaz: a parcela pendente, a vaca no piquete Sede, a venda desfeita, a diferença desfeita e cancelada | 4.1, 4.2 | +4 desfazeres; 3 x `forma_pagamento_desfeita` e `venda_desfeita`; a vaca `ativo` no Sede; `desfeita` na venda; `cancelada_em` na diferença |
  * | 5 | A venda é anulada: a versão com zero e R$ 0,00, os animais de volta, a Carteira com o contrário na data da venda, as etapas do protocolo reabrem | 5.1 a 5.4 | `venda_anulada`; a versão com `anulacao`; os animais ativos e os bezerros na Maternidade; `nao_feita_em` nulo; a chave `venda-anulada-N` em 10/12; reenvio e segunda anulação |
  * | 6 | A venda com parcela a prazo recebida não se anula | 6.1 a 6.3 | ver a diferença acima |
- * | 7 | A GTA concluída tem a conclusão desfeita e é cancelada | (pacote 8) | fica para a E4-A8.03 |
+ * | 7 | A GTA concluída tem a conclusão desfeita (a venda anulada, a GTA emitida) e é cancelada com o motivo; a segunda tentativa de desfazer é recusada | 7.0 a 7.6 | `gtas` +1 e `gta_emitida`; `gta_concluida` com a venda de R$ 9.100,00; +1 desfazer, `venda_anulada` e `gta_conclusao_desfeita`; a GTA `emitida` sem venda, os 2 bois `ativo`; o lançamento contrário em 09/12/2026; reenvio sem rastro; `gta_cancelada` com o motivo; a frase "Não dá para desfazer de novo ..." |
  * | 8 | A morte (engano) se desfaz; a transferência se desfaz (os do destino `desfeito`, os da origem ativos, a do lote de volta ao lote); desfazer de novo é recusado; com pesagem no destino, é recusado | 8.1 a 8.7 | `morte_desfeita`; `transferencia_desfeita` x2 e `lote_animais_voltaram`; os status; o lote; as frases das recusas |
  * | 9 | Desfazem-se a troca, o nascimento, a desmama (o custo volta a 0 e a categoria a bezerro), a mudança de categoria, a pesagem, o uso do estoque e a divisão do lote | 9.1 a 9.7 | um evento `..._desfeita` e +1 desfazer em cada; o custo 0,00 e a categoria; as 8 doses voltam; o garrote volta ao lote |
  * | 9 (DE21) | Desfazem-se o exame, o protocolo e o lançamento do leite | 9.8 a 9.10 | o cio que o exame usa segura o desfazer do cio; `confirmacao_prenhez_desfeita`, `protocolo_reprodutivo_desfeito`, `producao_leiteira_desfeita`; o protocolo desfeito recusa etapa; a lista mantém o exame `desfeita` |
  * | 10 | A vacina com data antes da chegada é recusada (FD2); o fato com data depois da saída, com a da DP3 | 10.1, 10.2 | as duas frases; nada novo |
  * | 11 | O desfazer do contrato de João Pereira com a 1ª parcela paga é recusado; o pagamento se desfaz e então o contrato; desfazer de novo é recusado | 11.1 a 11.5 | a frase "Desfaça esse pagamento antes."; `arrendamento_desfeito`; as 24 parcelas canceladas e fora das Pendentes |
  * | 12 | O contrato de Maria Souza é encerrado num dia do mês passado; uma parcela paga antes segura o encerramento; o encerramento se desfaz, as parcelas voltam, uma se paga | 12.1 a 12.6 | `arrendamento_encerrado`; as 12 parcelas canceladas; `encerramento_arrendamento_desfeito`; as 12 de volta nas Pendentes |
- * | todos | A Carteira fecha: cada desfazer tem o lançamento contrário | 13 | 26 lançamentos sem chave repetida; saldo -14.750,00 = recebido - pago em Pagos e recebidos |
+ * | todos | A Carteira fecha: cada desfazer tem o lançamento contrário | 13 | 29 lançamentos sem chave repetida; saldo -21.160,00 = recebido - pago em Pagos e recebidos |
  */
 class J4bDesfazerTest extends TestCase
 {
@@ -283,6 +284,43 @@ class J4bDesfazerTest extends TestCase
         $this->assertSame('A venda #4 é o animal entregue em pagamento de \'Parcela 2 de 12\' e não se corrige nem se anula: para voltar atrás, desfaça o pagamento de \'Parcela 2 de 12\'.', $recusaAnular->retorno->json('mensagem'));
         $this->assertSame('vendido', DB::table('animais')->where('id', $vacaC)->value('status'));
 
+        // ---- 7 a GTA concluída tem a conclusão desfeita e é cancelada com o motivo (pacote 5) -----------------------------
+        $comprarBois = Efeitos::de(fn () => $this->acao('/api/compras', [
+            'fornecedor_id' => $fornecedor, 'data_compra' => '2026-12-06 09:00:00', 'chave_idempotencia' => 'j4b-compra-bois',
+            'grupos' => [
+                ['quantidade' => 1, 'sexo' => 'macho', 'categoria' => 'adulto', 'raca' => 'Nelore', 'preco_por_cabeca' => '3150.00'],
+                ['quantidade' => 1, 'sexo' => 'macho', 'categoria' => 'adulto', 'raca' => 'Nelore', 'preco_por_cabeca' => '3260.00'],
+            ],
+        ])->assertCreated());
+        $comprarBois->exatamente(['animais' => 2, 'compra_itens' => 2, 'compras' => 1, 'formas_pagamento' => 1, 'obrigacoes_financeiras' => 1], ['forma_pagamento_liquidada', 'compra_concluida'], '7.0 a compra dos 2 bois');
+        $bois = DB::table('compra_itens')->where('compra_id', DB::table('compras')->where('chave_idempotencia', 'j4b-compra-bois')->value('id'))->orderBy('animal_id')->pluck('animal_id')->map(fn ($i) => (int) $i)->all();
+        Efeitos::de(fn () => $this->acao('/api/gtas', [
+            'animal_ids' => $bois, 'destino' => 'Frigorífico Pantanal', 'valor_bruto' => 9100.00, 'data_emissao' => '2026-12-08', 'chave_idempotencia' => 'j4b-gta',
+        ])->assertCreated())->exatamente(['gtas' => 1], ['gta_emitida'], '7.1 a GTA dos 2 bois');
+        $gta = (int) DB::table('gtas')->value('id');
+        $concluida = Efeitos::de(fn () => $this->chamar('POST', "/api/gtas/{$gta}/concluir", ['fazenda_id' => $boa, 'data' => '2026-12-09', 'chave_idempotencia' => 'j4b-gta-concluir'])->assertOk());
+        $concluida->exatamente(['formas_pagamento' => 1, 'lancamentos_fiscais' => 1, 'obrigacoes_financeiras' => 1, 'venda_animal' => 2, 'vendas' => 1], ['forma_pagamento_liquidada', 'venda_concluida', 'gta_concluida'], '7.2 a GTA concluída em 09/12/2026');
+        $vendaDaGta = (int) DB::table('gtas')->where('id', $gta)->value('venda_id');
+        $this->assertSame(['vendido'], DB::table('animais')->whereIn('id', $bois)->pluck('status')->unique()->values()->all());
+        $this->processarTodosOsEventos();
+        $desfeitaGta = Efeitos::de(fn () => $this->acao("/api/gtas/{$gta}/desfazer-conclusao", ['chave_idempotencia' => 'j4b-gta-desfaz'])->assertCreated());
+        $desfeitaGta->exatamente(['desfazeres' => 1, 'lancamentos_fiscais' => 1, 'vendas' => 1], ['venda_anulada', 'gta_conclusao_desfeita'], '7.3 desfazer a conclusão da GTA');
+        $this->assertSame('emitida', DB::table('gtas')->where('id', $gta)->value('status'), 'a GTA volta a emitida');
+        $this->assertNull(DB::table('gtas')->where('id', $gta)->value('venda_id'));
+        $this->assertSame(['ativo'], DB::table('animais')->whereIn('id', $bois)->pluck('status')->unique()->values()->all(), 'os 2 bois voltam ao rebanho');
+        $anulacaoDaGta = DB::table('vendas')->where('venda_original_id', $vendaDaGta)->sole();
+        $this->assertSame([1, '0.00'], [(int) $anulacaoDaGta->anulacao, $this->d($anulacaoDaGta->valor_bruto)], 'a venda da GTA foi anulada');
+        $this->processarTodosOsEventos();
+        $contrarioGta = DB::table('lancamentos')->where('chave_idempotencia', "venda-anulada-{$anulacaoDaGta->id}")->sole();
+        $this->assertSame(['saida', '9100.00', '2026-12-09'], [$contrarioGta->tipo, $this->d($contrarioGta->valor), substr($contrarioGta->data_lancamento, 0, 10)], 'a Carteira com o contrário no dia da conclusão');
+        Efeitos::de(fn () => $this->acao("/api/gtas/{$gta}/desfazer-conclusao", ['chave_idempotencia' => 'j4b-gta-desfaz'])->assertOk()->assertJsonPath('reenvio_detectado', true))->nadaNovo('7.4 reenvio do desfazer da conclusão');
+        Efeitos::de(fn () => $this->chamar('POST', "/api/gtas/{$gta}/cancelar", ['fazenda_id' => $boa, 'motivo' => 'Comprador desistiu', 'chave_idempotencia' => 'j4b-gta-cancelar'])->assertCreated())
+            ->exatamente([], ['gta_cancelada'], '7.5 cancelar a GTA com o motivo');
+        $this->assertSame(['cancelada', 'Comprador desistiu'], [DB::table('gtas')->where('id', $gta)->value('status'), DB::table('gtas')->where('id', $gta)->value('motivo_cancelamento')]);
+        $gtaDeNovo = Efeitos::de(fn () => $this->acao("/api/gtas/{$gta}/desfazer-conclusao", ['chave_idempotencia' => 'j4b-gta-desfaz-2'])->assertStatus(422));
+        $gtaDeNovo->nadaNovo('7.6 a segunda tentativa de desfazer a conclusão é recusada');
+        $this->assertSame('Não dá para desfazer de novo: a conclusão desta GTA já foi desfeita uma vez, em 14/12/2026. Para acertar o valor, use "Corrigir o valor" na venda.', $gtaDeNovo->retorno->json('mensagem'));
+
         // ---- 8 a morte e a transferência se desfazem ----------------------------------------------------------------
         $this->acao('/api/lotes', ['nome' => 'Garrotes', 'animal_ids' => [$garrotes1[1], $garrotes1[2]], 'chave_idempotencia' => 'j4b-lote'])->assertCreated();
         $lote = (int) DB::table('lotes')->where('nome', 'Garrotes')->value('id');
@@ -315,7 +353,7 @@ class J4bDesfazerTest extends TestCase
         $this->chamar('POST', '/api/pesagens', ['fazenda_id' => $luzia, 'modo' => 'curral', 'lote_id' => null, 'data' => '2026-12-12', 'chave_idempotencia' => 'j4b-pesagem-destino', 'pesagens' => [['animal_id' => $noDestino, 'peso' => 351.5]]])->assertCreated();
         $comPesagem = Efeitos::de(fn () => $this->acao("/api/transferencias/{$idTransf2}/desfazer", ['chave_idempotencia' => 'j4b-desfaz-transf-pesagem'])->assertStatus(422));
         $comPesagem->nadaNovo('8.7 a transferência com pesagem no destino não se desfaz');
-        $this->assertSame('Não dá para desfazer: o garrote nº 21 foi pesado na Fazenda Santa Luzia em 12/12/2026.', $comPesagem->retorno->json('mensagem'));
+        $this->assertSame("Não dá para desfazer: o garrote nº {$noDestino} foi pesado na Fazenda Santa Luzia em 12/12/2026.", $comPesagem->retorno->json('mensagem'));
         $this->assertSame('ativo', DB::table('animais')->where('id', $noDestino)->value('status'));
 
         // ---- 9 desfazem-se a troca, o nascimento, a desmama, a categoria, a pesagem, o uso do estoque, a divisão do lote,
@@ -488,14 +526,15 @@ class J4bDesfazerTest extends TestCase
         $this->processarTodosOsEventos();
         $this->assertSame(0, DB::table('eventos_dominio')->where('status_consequencia', '!=', 'concluido')->count(), 'todo evento processado');
         $lanc = DB::table('lancamentos')->get();
-        $this->assertCount(26, $lanc);
+        $this->assertCount(29, $lanc);
         $this->assertSame($lanc->count(), $lanc->pluck('chave_idempotencia')->unique()->count(), 'nenhum lançamento em dobro');
         $saldo = $lanc->sum(fn ($l) => $l->tipo === 'entrada' ? (float) $l->valor : -(float) $l->valor);
         // Só ficou de pé: a compra de R$ 14.250,00, a vacina de R$ 320,00, os R$ 1.200,00 que sobraram da vaca (R$ 5.600,00 contra a parcela de R$ 4.400,00)
-        // e a parcela 25 de Maria Souza, de R$ 1.380,00. Tudo o mais foi desfeito e tem o lançamento contrário.
-        $this->assertSame('-14750.00', $this->d($saldo), '-14.250,00 - 320,00 + 1.200,00 - 1.380,00');
+        // a parcela 25 de Maria Souza, de R$ 1.380,00, e a compra dos 2 bois da GTA (R$ 3.150,00 + R$ 3.260,00). Tudo o mais foi desfeito e tem o lançamento contrário
+        // (a venda da GTA, de R$ 9.100,00, entra e sai no mesmo dia).
+        $this->assertSame('-21160.00', $this->d($saldo), '-14.250,00 - 320,00 + 1.200,00 - 1.380,00 - 6.410,00');
         $pagos = $this->ler('/api/pagos-e-recebidos')->assertOk()->json();
-        $this->assertSame('-14750.00', $this->d((float) $pagos['total_recebido'] - (float) $pagos['total_pago']), 'Pagos e recebidos fecha com o saldo da Carteira');
+        $this->assertSame('-21160.00', $this->d((float) $pagos['total_recebido'] - (float) $pagos['total_pago']), 'Pagos e recebidos fecha com o saldo da Carteira');
         $this->assertNotEmpty($pagos['desfeitos'], 'o que se desfez aparece na lista dos desfeitos');
     }
 }
