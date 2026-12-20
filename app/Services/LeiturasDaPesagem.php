@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Animal;
 use App\Models\SessaoPesagem;
+use App\Services\Campo\LigacaoDoEnvio;
 use App\Support\Rebanho\Desfeitos;
 use App\Support\Rebanho\GanhoPorDia;
 use App\Support\Rebanho\UltimoPeso;
@@ -151,10 +152,11 @@ class LeiturasDaPesagem
         $lotes = DB::table('lotes')->whereIn('id', $sessoes->pluck('lote_id')->filter()->all())->pluck('nome', 'id');
         $compras = DB::table('compras')->leftJoin('fornecedores', 'fornecedores.id', '=', 'compras.fornecedor_id')
             ->whereIn('compras.id', $sessoes->pluck('compra_id')->filter()->all())->pluck('fornecedores.nome', 'compras.id');
-        $usuarios = DB::table('usuarios')->whereIn('id', $sessoes->pluck('usuario_id')->all())->pluck('nome', 'id');
+        $usuarios = DB::table('usuarios')->whereIn('id', $sessoes->pluck('usuario_id')->merge($sessoes->pluck('validado_por'))->filter()->unique()->all())->pluck('nome', 'id');
+        $doCampo = LigacaoDoEnvio::dos($fazendaId, 'sessao_pesagem', $sessoes->pluck('id'));
         $desfeitas = Desfeitos::de($fazendaId, 'sessao_pesagem', $sessoes->pluck('id')->all());
 
-        return $sessoes->map(function (SessaoPesagem $s) use ($porSessao, $ganhos, $lotes, $compras, $usuarios, $desfeitas) {
+        return $sessoes->map(function (SessaoPesagem $s) use ($porSessao, $ganhos, $lotes, $compras, $usuarios, $desfeitas, $doCampo) {
             $linhas = $porSessao->get($s->id, collect());
             $pesos = $linhas->map(fn ($p) => (float) $p->peso);
             $comGanho = $linhas->filter(fn ($p) => ($ganhos[(int) $p->id]['ganho'] ?? null) !== null);
@@ -172,6 +174,9 @@ class LeiturasDaPesagem
                 // INV-021: a média dos ganhos leva a marca quando algum ganho dela saiu de um peso pela média (desta sessão ou do anterior).
                 'media_dos_ganhos_media' => $comGanho->contains(fn ($p) => $ganhos[(int) $p->id]['ganho_media']),
                 'registrado_por' => $usuarios[$s->usuario_id] ?? null,
+                // Pacote 7 (FVL1): a pesagem que veio do campo e passou pela validação (`validado_por`); `do_campo` traz o envio e a linha do desfazer.
+                'validada_por' => $s->validado_por === null ? null : ($usuarios[$s->validado_por] ?? null),
+                'do_campo' => $doCampo[(int) $s->id] ?? null,
                 'desfeita' => $desfeitas[$s->id] ?? null,
             ];
         })->values()->all();

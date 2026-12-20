@@ -16,6 +16,7 @@ use App\Models\ReclassificacaoCategoria;
 use App\Models\ReclassificacaoFinalidade;
 use App\Models\Troca;
 use App\Models\Usuario;
+use App\Services\Campo\LigacaoDoEnvio;
 use App\Services\Campo\RelatosDoAlvo;
 use App\Support\HojeDaFazenda;
 use App\Support\Rebanho\Desfeitos;
@@ -138,6 +139,14 @@ class FichaDoAnimal
             $desfeitas += Desfeitos::de((int) $fazendaId, 'sessao_pesagem', $doFazenda->pluck('sessao_pesagem_id')->unique()->all());
         }
 
+        // Pacote 7 (FVL1): "Registrada por José Pereira · validada por Bruno Costa" e a ligação com o envio, só nas pesagens que passaram pela validação.
+        $sessoes = DB::table('sessoes_pesagem')->whereIn('id', $pesagens->pluck('sessao_pesagem_id')->filter()->unique()->all())->whereNotNull('validado_por')->get(['id', 'fazenda_id', 'usuario_id', 'validado_por'])->keyBy('id');
+        $nomes = Usuario::whereIn('id', $sessoes->pluck('usuario_id')->merge($sessoes->pluck('validado_por'))->unique()->all())->pluck('nome', 'id');
+        $doCampo = [];
+        foreach ($sessoes->groupBy('fazenda_id') as $fazendaId => $doFazenda) {
+            $doCampo += LigacaoDoEnvio::dos((int) $fazendaId, 'sessao_pesagem', $doFazenda->pluck('id')->all());
+        }
+
         return $pesagens->sortBy([['dia', 'desc'], ['id', 'desc']])->map(fn ($p) => [
             'dia' => $p->dia,
             'peso' => (float) $p->peso,
@@ -147,6 +156,9 @@ class FichaDoAnimal
             'ganho_media' => $ganhos[(int) $p->id]['ganho_media'],
             'sessao_pesagem_id' => $p->sessao_pesagem_id === null ? null : (int) $p->sessao_pesagem_id,
             'desfeita' => $p->sessao_pesagem_id === null ? null : ($desfeitas[(int) $p->sessao_pesagem_id] ?? null),
+            'registrada_por' => ($s = $sessoes->get($p->sessao_pesagem_id)) === null ? null : $nomes->get($s->usuario_id),
+            'validada_por' => $s === null ? null : $nomes->get($s->validado_por),
+            'do_campo' => $p->sessao_pesagem_id === null ? null : ($doCampo[(int) $p->sessao_pesagem_id] ?? null),
             'fazenda' => (int) $p->animal_id === $animal->id ? null : ($origens[(int) $p->animal_id] ?? null),
         ])->values()->all();
     }
@@ -370,8 +382,9 @@ class FichaDoAnimal
             ->whereIn('registro_id', $eventos->pluck('id'))->pluck('registro_id')->map(fn ($id) => (int) $id)->all();
         $eventos = $eventos->reject(fn (EventoSaude $e) => in_array($e->id, $desfeitos, true));
         $insumos = Insumo::whereIn('id', $eventos->pluck('consumoInsumo.insumo_id')->filter()->unique())->get()->keyBy('id');
+        $doCampo = LigacaoDoEnvio::dos((int) $animal->fazenda_id, 'evento_saude', $eventos->pluck('id'));
 
-        return $eventos->map(function (EventoSaude $e) use ($insumos) {
+        return $eventos->map(function (EventoSaude $e) use ($insumos, $doCampo) {
             $insumo = $insumos->get($e->consumoInsumo?->insumo_id);
 
             return [
@@ -380,6 +393,7 @@ class FichaDoAnimal
                 'insumo' => $insumo ? ['nome' => $insumo->nome, 'unidade' => $insumo->unidade] : null,
                 'quantidade' => $e->consumoInsumo?->quantidade,
                 'animais' => count($e->animal_ids ?? []),
+                'do_campo' => $doCampo[(int) $e->id] ?? null,
             ];
         })->values()->all();
     }
@@ -395,6 +409,7 @@ class FichaDoAnimal
     {
         $nascimentos = Nascimento::where('fazenda_id', $animal->fazenda_id)->where('mae_id', $animal->id)->get();
         $desfeitas = $this->desfeitas($animal->fazenda_id, 'nascimento', $nascimentos->pluck('id'));
+        $doCampo = LigacaoDoEnvio::dos((int) $animal->fazenda_id, 'nascimento', $nascimentos->pluck('id'));
 
         // As duas leituras ficam na fazenda da ficha (R4 do PR #131, defesa extra): um `mae_id` de outra fazenda não mostra nada dela.
         $cria = DB::table('animais')->where('fazenda_id', $animal->fazenda_id)
@@ -404,7 +419,7 @@ class FichaDoAnimal
             ->whereIn('id', $cria->pluck('mae_id')->filter()->unique()->all())->get(['id', 'sexo', 'categoria'])->keyBy('id');
 
         $itens = $nascimentos
-            ->map(function (Nascimento $n) use ($animal, $desfeitas, $cria, $maesNovas) {
+            ->map(function (Nascimento $n) use ($animal, $desfeitas, $cria, $maesNovas, $doCampo) {
                 $sairam = [];
                 foreach (array_map('intval', $n->animal_ids ?? []) as $id) {
                     $c = $cria->get($id);
@@ -425,6 +440,7 @@ class FichaDoAnimal
                     'mortos' => (int) $n->mortos, 'nasceu_morto' => (int) $n->mortos > 0,
                     'prematuro' => (bool) $n->prematuro, 'pela_correcao' => false, 'filhotes_que_sairam' => $sairam,
                     'desfeita' => $desfeitas[$n->id] ?? null,
+                    'do_campo' => $doCampo[(int) $n->id] ?? null,
                 ];
             })->all();
 
@@ -522,10 +538,12 @@ class FichaDoAnimal
 
         $mortes = DB::table('mortes')->where('fazenda_id', $animal->fazenda_id)->orderBy('id')->get(['id', 'animal_ids', 'tipo', 'causa', 'data_morte'])
             ->filter(fn ($m) => in_array($animal->id, array_map('intval', json_decode((string) $m->animal_ids, true) ?: []), true));
+        $doCampo = LigacaoDoEnvio::dos((int) $animal->fazenda_id, 'morte', $mortes->pluck('id'));
         foreach ($mortes as $m) {
             $itens[] = [
                 'data' => substr((string) $m->data_morte, 0, 10), '_id' => (int) $m->id, 'tipo' => $m->tipo === 'sumico' ? 'sumiu' : 'morreu',
                 'morte_id' => (int) $m->id, 'causa' => $m->causa,
+                'do_campo' => $doCampo[(int) $m->id] ?? null,
             ];
         }
 
