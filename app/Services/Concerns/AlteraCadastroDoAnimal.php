@@ -38,12 +38,16 @@ trait AlteraCadastroDoAnimal
         return $animal;
     }
 
-    private function gravarTrilha(int $usuarioId, Animal $animal, string $campo, mixed $antes, mixed $depois, string $chave): AnimalCadastroHistorico
+    private function gravarTrilha(int $usuarioId, Animal $animal, string $campo, mixed $antes, mixed $depois, string $chave, ?string $categoriaDoDia = null): AnimalCadastroHistorico
     {
         return AnimalCadastroHistorico::create([
             'fazenda_id' => $animal->fazenda_id,
             'usuario_id' => $usuarioId,
-            'alteracoes' => [['animal_id' => $animal->id, 'antes' => [$campo => $antes], 'depois' => [$campo => $depois]]],
+            'alteracoes' => [array_filter([
+                'animal_id' => $animal->id, 'antes' => [$campo => $antes], 'depois' => [$campo => $depois],
+                // A categoria que o animal tinha no dia do fato: o histórico lê a marca por ela (a de hoje pode ser outra).
+                'categoria_do_dia' => $categoriaDoDia,
+            ], fn ($v) => $v !== null)],
             'chave_idempotencia' => $chave,
         ]);
     }

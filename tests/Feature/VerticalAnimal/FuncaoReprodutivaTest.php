@@ -9,6 +9,7 @@ use App\Models\Fazenda;
 use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\AuthService;
+use App\Support\HojeDaFazenda;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use LogicException;
 use Tests\TestCase;
@@ -82,6 +83,52 @@ class FuncaoReprodutivaTest extends TestCase
         $this->assertSame(['funcao_reprodutiva' => 'touro'], $trilhas[1]->alteracoes[0]['depois']);
         $this->assertSame($this->ana, $trilhas[0]->usuario_id);
         $this->assertSame(2, EventoDominio::where('tipo', 'funcao_reprodutiva_marcada')->count());
+    }
+
+    public function test_a_trilha_guarda_a_categoria_do_dia_e_a_ficha_a_devolve_mesmo_depois_de_mudar_de_categoria(): void
+    {
+        $garrote = $this->animal(['categoria' => 'jovem']);
+        $this->marcar($garrote, 'touro', 'fn-dia')->assertOk();
+        $garrote->update(['categoria' => 'reprodutor', 'funcao_reprodutiva' => null]);
+
+        $ficha = $this->withHeader('Authorization', "Bearer {$this->token}")->getJson("/api/animais/{$garrote->id}?fazenda_id={$this->fazenda}")->assertOk();
+        $cadastro = array_values(array_filter($ficha->json('historico'), fn ($i) => $i['tipo'] === 'cadastro'));
+
+        $this->assertSame('jovem', $cadastro[0]['categoria_do_dia']);
+        $this->assertSame('reprodutor', $ficha->json('animal.categoria'));
+    }
+
+    public function test_o_registro_antigo_sem_a_categoria_do_dia_a_ficha_calcula_pela_historia_de_categoria(): void
+    {
+        $garrote = $this->animal(['categoria' => 'jovem']);
+        $semMudanca = $this->animal(['categoria' => 'adulto']);
+        $this->marcar($garrote, 'touro', 'fn-antigo')->assertOk();
+        $this->marcar($semMudanca, 'rufiao', 'fn-sem-mudanca')->assertOk();
+        // O registro de antes deste conserto: sem o campo, gravado há dois dias.
+        foreach (AnimalCadastroHistorico::all() as $h) {
+            $h->alteracoes = array_map(function ($a) {
+                unset($a['categoria_do_dia']);
+
+                return $a;
+            }, $h->alteracoes);
+            $h->save();
+        }
+        AnimalCadastroHistorico::query()->update(['created_at' => now()->subDays(2)]);
+
+        $this->withHeader('Authorization', "Bearer {$this->token}")->postJson('/api/reclassificacoes/categoria', [
+            'fazenda_id' => $this->fazenda, 'categoria' => 'reprodutor', 'animal_ids' => [$garrote->id],
+            // O dia da fazenda, e não o do servidor (UTC): às 23h30 de Brasília o UTC já é amanhã, e a data seria recusada.
+            'data' => HojeDaFazenda::de($this->fazenda)->data(), 'chave_idempotencia' => 'rc-antigo',
+        ])->assertStatus(201);
+
+        $categoriaDoDia = function (Animal $a) {
+            $ficha = $this->withHeader('Authorization', "Bearer {$this->token}")->getJson("/api/animais/{$a->id}?fazenda_id={$this->fazenda}")->assertOk();
+
+            return array_values(array_filter($ficha->json('historico'), fn ($i) => $i['tipo'] === 'cadastro'))[0]['categoria_do_dia'];
+        };
+
+        $this->assertSame('jovem', $categoriaDoDia($garrote));
+        $this->assertSame('adulto', $categoriaDoDia($semMudanca));
     }
 
     public function test_boi_adulto_e_touro_recebem_rufiao(): void
