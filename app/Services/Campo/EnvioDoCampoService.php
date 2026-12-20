@@ -116,14 +116,23 @@ class EnvioDoCampoService
     /**
      * Dentro da transação do fato ("Lançar como…"), a PRIMEIRA trava: o envio, que se trava antes dos animais (LVQ12). Tem de ser da
      * fazenda, uma ocorrência e estar `a_validar`; o que outra pessoa resolveu antes recusa o fato inteiro, nunca nasce fato sem a ligação.
+     * Com a pessoa e o tipo do fato, o mesmo pedido que perdeu a corrida lança `EnvioJaLancadoPeloMesmoPedido` (LA1).
      */
-    public function travarParaLancar(int $fazendaId, int $envioId, HojeDaFazenda $hoje): EnvioCampo
+    public function travarParaLancar(int $fazendaId, int $envioId, HojeDaFazenda $hoje, ?int $usuarioId = null, ?string $fatoTipo = null): EnvioCampo
     {
         $envio = app(Travas::class)->envio($envioId);
         if ($envio === null || (int) $envio->fazenda_id !== $fazendaId || $envio->tipo !== 'ocorrencia') {
             throw new DomainException('Envio não encontrado.');
         }
-        ValidacaoService::conferirAValidar($envio, $hoje);
+        try {
+            ValidacaoService::conferirAValidar($envio, $hoje);
+        } catch (DomainException $e) {
+            // LA1: o mesmo pedido que perdeu a corrida (a mesma pessoa, o mesmo tipo de fato) é reconhecido pela chave, por quem chama.
+            if ($usuarioId !== null && $envio->situacao === 'lancado' && (int) $envio->resolvido_por === $usuarioId && $envio->fato_tipo === $fatoTipo && $envio->fato_id !== null) {
+                throw new EnvioJaLancadoPeloMesmoPedido($e->getMessage(), (int) $envio->fato_id);
+            }
+            throw $e;
+        }
 
         return $envio;
     }

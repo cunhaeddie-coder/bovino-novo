@@ -6,6 +6,7 @@ use App\Models\Animal;
 use App\Models\Nascimento;
 use App\Models\Papel;
 use App\Services\Campo\EnvioDoCampoService;
+use App\Services\Campo\EnvioJaLancadoPeloMesmoPedido;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
 use App\Support\PiqueteNaFrase;
@@ -145,7 +146,7 @@ class NascimentoService
 
         try {
             return DB::transaction(function () use ($usuarioId, $fazendaId, $dia, $chave, $modo, $vivos, $mortos, $maeId, $piqueteEscolhido, $confirmaIntervaloCom, $prematuro, $envioId, $hoje) {
-                $envio = $envioId !== null ? app(EnvioDoCampoService::class)->travarParaLancar($fazendaId, $envioId, $hoje) : null;
+                $envio = $envioId !== null ? app(EnvioDoCampoService::class)->travarParaLancar($fazendaId, $envioId, $hoje, $usuarioId, 'nascimento') : null;
                 // A mãe, travada pela chave e conferida em PHP (a ordem das travas: animais, piquetes, a fazenda no evento).
                 $mae = null;
                 $intervaloConfirmado = null;
@@ -218,6 +219,14 @@ class NascimentoService
 
                 return ['reenvio_detectado' => false, 'nascimento' => $nascimento];
             });
+        } catch (EnvioJaLancadoPeloMesmoPedido $e) {
+            // LA1: o segundo "Lançar" do mesmo pedido, que esperou a trava do envio, responde igual ao primeiro.
+            $existente = $this->pelaChave($fazendaId, $chave);
+            if ($existente === null || (int) $existente->id !== $e->fatoId) {
+                throw new DomainException($e->getMessage());
+            }
+
+            return ['reenvio_detectado' => true, 'nascimento' => $existente];
         } catch (QueryException $e) {
             if ($e->getCode() === '23000' && ($existente = $this->pelaChave($fazendaId, $chave))) {
                 return ['reenvio_detectado' => true, 'nascimento' => $existente];
