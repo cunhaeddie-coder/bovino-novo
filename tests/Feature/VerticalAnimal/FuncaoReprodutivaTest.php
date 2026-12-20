@@ -9,6 +9,7 @@ use App\Models\Fazenda;
 use App\Models\Papel;
 use App\Models\Usuario;
 use App\Services\AuthService;
+use App\Support\HojeDaFazenda;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use LogicException;
 use Tests\TestCase;
@@ -116,7 +117,8 @@ class FuncaoReprodutivaTest extends TestCase
 
         $this->withHeader('Authorization', "Bearer {$this->token}")->postJson('/api/reclassificacoes/categoria', [
             'fazenda_id' => $this->fazenda, 'categoria' => 'reprodutor', 'animal_ids' => [$garrote->id],
-            'data' => now()->toDateString(), 'chave_idempotencia' => 'rc-antigo',
+            // O dia da fazenda, e não o do servidor (UTC): às 23h30 de Brasília o UTC já é amanhã, e a data seria recusada.
+            'data' => HojeDaFazenda::de($this->fazenda)->data(), 'chave_idempotencia' => 'rc-antigo',
         ])->assertStatus(201);
 
         $categoriaDoDia = function (Animal $a) {
