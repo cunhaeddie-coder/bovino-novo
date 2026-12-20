@@ -96,6 +96,7 @@ class HistoricoDoPartoCorrigidoTest extends TestCase
         $this->assertSame([$bezerro->id], $partos[0]['filhotes']);
         $this->assertNull($partos[0]['desfeita']);
         $this->assertSame([], $partos[0]['filhotes_que_sairam']);
+        $this->assertSame([['id' => $bezerro->id, 'sexo' => 'macho', 'categoria' => 'bezerro']], $partos[0]['filhotes_que_entraram']);
         $this->assertTrue($partos[0]['prematuro']);
         $this->assertFalse($partos[0]['nasceu_morto']);
     }

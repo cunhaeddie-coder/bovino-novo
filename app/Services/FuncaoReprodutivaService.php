@@ -52,7 +52,7 @@ class FuncaoReprodutivaService
                 }
 
                 $animal->update(['funcao_reprodutiva' => $funcao]);
-                $historico = $this->gravarTrilha($usuarioId, $animal, 'funcao_reprodutiva', $antes, $funcao, $chave);
+                $historico = $this->gravarTrilha($usuarioId, $animal, 'funcao_reprodutiva', $antes, $funcao, $chave, $animal->categoria);
 
                 $tipo = $funcao === null ? 'funcao_reprodutiva_tirada' : 'funcao_reprodutiva_marcada';
                 $this->registrarEvento($tipo, $fazendaId, $chave, [

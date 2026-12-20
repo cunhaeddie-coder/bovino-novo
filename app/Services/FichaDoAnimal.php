@@ -24,6 +24,7 @@ use App\Support\Rebanho\DiaDoNascimento;
 use App\Support\Rebanho\ReservaDeVenda;
 use App\Support\ResumoDoAnimal;
 use App\Support\RotuloDoAnimal;
+use Carbon\CarbonInterface;
 use DomainException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -451,11 +452,11 @@ class FichaDoAnimal
     private function partosPelaCorrecao(Animal $animal): array
     {
         $cria = DB::table('animais')->where('fazenda_id', $animal->fazenda_id)->where('mae_id', $animal->id)
-            ->where('tipo_origem', 'nascido_na_fazenda')->where('status', '!=', 'desfeito')->get(['id']);
+            ->where('tipo_origem', 'nascido_na_fazenda')->where('status', '!=', 'desfeito')->get(['id', 'sexo', 'categoria'])->keyBy('id');
         if ($cria->isEmpty()) {
             return [];
         }
-        $ids = $cria->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $ids = $cria->keys()->map(fn ($id) => (int) $id)->all();
 
         $linhas = Nascimento::where('fazenda_id', $animal->fazenda_id)
             ->where(fn ($q) => array_map(fn (int $id) => $q->orWhereJsonContains('animal_ids', $id), $ids))
@@ -481,6 +482,8 @@ class FichaDoAnimal
                 'data' => $dia, '_id' => min($p['ids']), 'tipo' => 'parto',
                 'nascimento_id' => null, 'filhotes' => $p['ids'], 'mortos' => 0, 'nasceu_morto' => false,
                 'prematuro' => $p['prematuro'], 'pela_correcao' => true, 'filhotes_que_sairam' => [], 'desfeita' => null,
+                // O bezerro que entrou neste parto pela correção (o site diz "o bezerro nº 61 entrou neste parto pela correção do cadastro dele").
+                'filhotes_que_entraram' => array_map(fn (int $id) => ['id' => $id, 'sexo' => $cria[$id]->sexo, 'categoria' => $cria[$id]->categoria], $p['ids']),
             ];
         }
 
@@ -562,26 +565,79 @@ class FichaDoAnimal
         return $itens;
     }
 
-    /** A trilha do cadastro (sexo, categoria, raça, mãe, identificação, nome, marca de reprodução); a data é a do registro. */
+    /**
+     * A trilha do cadastro (sexo, categoria, raça, mãe, identificação, nome, marca de reprodução); a data é a do registro.
+     * A linha da marca traz `categoria_do_dia`: a gravada com a marca ou, no registro antigo, a que a história de categoria do animal
+     * diz (o "antes" da primeira mudança de categoria depois da marca; sem mudança depois, a de hoje).
+     */
     private function cadastro(Animal $animal): array
     {
         $hoje = HojeDaFazenda::de($animal->fazenda_id);
+        $historicos = AnimalCadastroHistorico::with('usuario:id,nome')->where('fazenda_id', $animal->fazenda_id)->get();
+        $mudancas = null;
 
-        return AnimalCadastroHistorico::with('usuario:id,nome')->where('fazenda_id', $animal->fazenda_id)->get()
-            ->flatMap(function (AnimalCadastroHistorico $h) use ($animal, $hoje) {
+        return $historicos
+            ->flatMap(function (AnimalCadastroHistorico $h) use ($animal, $hoje, $historicos, &$mudancas) {
                 $linhas = [];
                 foreach ($h->alteracoes ?? [] as $alteracao) {
                     if (($alteracao['animal_id'] ?? null) === $animal->id) {
+                        $categoriaDoDia = $alteracao['categoria_do_dia'] ?? null;
+                        if ($categoriaDoDia === null && array_key_exists('funcao_reprodutiva', $alteracao['depois'] ?? [])) {
+                            $mudancas ??= $this->mudancasDeCategoria($animal, $historicos);
+                            $categoriaDoDia = $this->categoriaDoDia($animal, $h, $mudancas);
+                        }
                         $linhas[] = [
                             'data' => $hoje->diaDe($h->created_at), '_id' => $h->id, 'tipo' => 'cadastro',
                             'antes' => $alteracao['antes'] ?? [], 'depois' => $alteracao['depois'] ?? [],
                             'acao' => $alteracao['acao'] ?? 'completar', 'motivo' => $alteracao['motivo'] ?? null,
                             'por' => $h->usuario?->nome,
+                            'categoria_do_dia' => $categoriaDoDia,
                         ];
                     }
                 }
 
                 return $linhas;
             })->values()->all();
+    }
+
+    /**
+     * As mudanças de categoria do animal que valem (a reclassificação não desfeita e a trilha do cadastro que mudou a categoria):
+     * `[instante, categoria de antes]`, para achar a categoria de um dia passado.
+     *
+     * @return list<array{0: CarbonInterface, 1: ?string}>
+     */
+    private function mudancasDeCategoria(Animal $animal, $historicos): array
+    {
+        $registros = ReclassificacaoCategoria::where('fazenda_id', $animal->fazenda_id)->get()->filter(fn ($r) => $this->contem($r->animal_ids, $animal->id));
+        $desfeitas = $this->desfeitas($animal->fazenda_id, 'reclassificacao_categoria', $registros->pluck('id'));
+        $mudancas = [];
+        foreach ($registros as $r) {
+            if (isset($desfeitas[$r->id])) {
+                continue;
+            }
+            $antes = collect($r->antes ?? [])->first(fn ($a) => (int) ($a['animal_id'] ?? 0) === $animal->id) ?? [];
+            $mudancas[] = [$r->created_at, $antes['categoria'] ?? null];
+        }
+        foreach ($historicos as $h) {
+            foreach ($h->alteracoes ?? [] as $alteracao) {
+                if (($alteracao['animal_id'] ?? null) === $animal->id && array_key_exists('categoria', $alteracao['depois'] ?? []) && ($alteracao['antes']['categoria'] ?? null) !== null) {
+                    $mudancas[] = [$h->created_at, $alteracao['antes']['categoria']];
+                }
+            }
+        }
+        usort($mudancas, fn ($x, $y) => $x[0] <=> $y[0]);
+
+        return $mudancas;
+    }
+
+    private function categoriaDoDia(Animal $animal, AnimalCadastroHistorico $marca, array $mudancas): ?string
+    {
+        foreach ($mudancas as [$instante, $antes]) {
+            if ($instante > $marca->created_at) {
+                return $antes;
+            }
+        }
+
+        return $animal->categoria;
     }
 }
