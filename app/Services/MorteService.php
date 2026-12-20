@@ -6,6 +6,7 @@ use App\Models\Animal;
 use App\Models\Morte;
 use App\Models\Papel;
 use App\Services\Campo\EnvioDoCampoService;
+use App\Services\Campo\EnvioJaLancadoPeloMesmoPedido;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
 use App\Support\Rebanho\PresencaNoRebanho;
@@ -81,7 +82,7 @@ class MorteService
 
         try {
             return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $causa, $tipo, $observacao, $dataSaida, $chaveIdempotencia, $envioId, $hoje) {
-                $envio = $envioId !== null ? app(EnvioDoCampoService::class)->travarParaLancar($fazendaId, $envioId, $hoje) : null;
+                $envio = $envioId !== null ? app(EnvioDoCampoService::class)->travarParaLancar($fazendaId, $envioId, $hoje, $usuarioId, 'morte') : null;
                 // DAp15, regra 1: os animais travados só pela chave, em ordem de id; a fazenda e o `status` se
                 // conferem em PHP, nas linhas travadas (que vêm atuais). Sem filtro de `status` na consulta (M1).
                 $linhas = app(Travas::class)->animais(array_map('intval', $animalIds));
@@ -139,6 +140,14 @@ class MorteService
 
                 return ['reenvio_detectado' => false, 'morte' => $morte];
             });
+        } catch (EnvioJaLancadoPeloMesmoPedido $e) {
+            // LA1: o segundo "Lançar" do mesmo pedido, que esperou a trava do envio, responde igual ao primeiro.
+            $existente = Morte::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->first();
+            if ($existente === null || (int) $existente->id !== $e->fatoId) {
+                throw new DomainException($e->getMessage());
+            }
+
+            return ['reenvio_detectado' => true, 'morte' => $existente];
         } catch (QueryException $e) {
             if ($this->violacaoDeUnicidade($e)) {
                 return ['reenvio_detectado' => true, 'morte' => Morte::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->firstOrFail()];

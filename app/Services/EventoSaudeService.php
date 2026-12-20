@@ -6,6 +6,7 @@ use App\Models\Animal;
 use App\Models\EventoSaude;
 use App\Models\Papel;
 use App\Services\Campo\EnvioDoCampoService;
+use App\Services\Campo\EnvioJaLancadoPeloMesmoPedido;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
 use App\Support\Rebanho\PresencaNoRebanho;
@@ -106,7 +107,7 @@ class EventoSaudeService
 
         try {
             return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $insumoId, $quantidade, $descricao, $dataAplicacao, $chaveIdempotencia, $certificado, $tipoVacina, $epoca, $dia, $unidade, $envioId, $hoje) {
-                $envio = $envioId !== null ? app(EnvioDoCampoService::class)->travarParaLancar($fazendaId, $envioId, $hoje) : null;
+                $envio = $envioId !== null ? app(EnvioDoCampoService::class)->travarParaLancar($fazendaId, $envioId, $hoje, $usuarioId, 'evento_saude') : null;
                 PresencaNoRebanho::conferir(app(Travas::class)->animais($animalIds), $dia);
 
                 $resultadoConsumo = app(ConsumoInsumoService::class)->registrar(
@@ -137,6 +138,14 @@ class EventoSaudeService
 
                 return ['reenvio_detectado' => false, 'evento' => $evento];
             });
+        } catch (EnvioJaLancadoPeloMesmoPedido $e) {
+            // LA1: o segundo "Lançar" do mesmo pedido, que esperou a trava do envio, responde igual ao primeiro.
+            $existente = EventoSaude::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->first();
+            if ($existente === null || (int) $existente->id !== $e->fatoId) {
+                throw new DomainException($e->getMessage());
+            }
+
+            return ['reenvio_detectado' => true, 'evento' => $existente];
         } catch (QueryException $e) {
             if ($this->violacaoDeUnicidade($e)) {
                 return ['reenvio_detectado' => true, 'evento' => EventoSaude::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->firstOrFail()];
