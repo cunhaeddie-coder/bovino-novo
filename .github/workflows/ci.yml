@@ -50,3 +50,14 @@ jobs:
 
       - name: Testar deploy/atualizar.sh com comandos falsos
         run: bash deploy/testes/testar-atualizar.sh
+
+      # A rodada da noite (.github/noite/): os testes dos scripts, com gh, git, npm e composer falsos.
+      # Sem rede, sem GitHub e sem a suíte de tela. Um arquivo novo em testes/ entra sozinho.
+      - name: Testar os scripts da rodada da noite
+        run: |
+          set -eu
+          node --check .github/noite/resumo-json.cjs
+          for teste in .github/noite/testes/testar-*.sh; do
+            echo "== $teste"
+            bash "$teste"
+          done

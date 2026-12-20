@@ -17,6 +17,7 @@ As regras da agência continuam valendo: `_Agencia/claude-code/CLAUDE.md`, ligad
 | Site (Next.js 16.4, React 19.2, Playwright 1.64) | `laragon/www/bovino-novo-web`; worktrees em `laragon/www/bovino-novo-web-wt/<nome>`. Este Next é diferente do que se conhece: ler `node_modules/next/dist/docs/` antes de escrever código (`AGENTS.md` do site). |
 | Laboratório (provas em MySQL) | `laragon/www/bovino-lab`, em `spikes/007-concorrencia-real-mysql/` |
 | Prova em MySQL na CI | `.github/workflows/prova-mysql.yml` da API, no MySQL 8.0.46 (a versão da homologação). Ele roda as provas de `spikes/007-concorrencia-real-mysql/ci/lista-de-provas.json` do laboratório (o branch de mesmo nome, ou a `main`). O registro público traz só uma linha por prova, e o detalhe vai cifrado para a chave do produtor (`spikes/007-concorrencia-real-mysql/CI.md`). |
+| Rodada da noite | `.github/noite/` da API (`LEIA-ME.md` da pasta). Uma tarefa do Windows ("Bovino Novo, rodada da noite") a roda de madrugada, da cópia `laragon/www/bovino-novo-wt/noite`, que vai para a `main` da API antes de cada rodada. O registro, os rastros e o banco da noite ficam em `laragon/data/bovino-noite/`. De manhã, a sessão lê o `ultima-noite.md` de lá. |
 | Auditoria das invariantes | `.github/workflows/auditoria-invariantes.yml` do laboratório. Roda só por disparo manual na `main`, por grupo e com teto de custo, e entra na Anthropic pela regra de federação `bovino-lab-auditoria`. Os resultados ficam em `bovino/auditoria-modulos/laboratorio/auditoria-invariantes-<mês>/`. |
 | Documentos de domínio | `laragon/www/bovino/auditoria-modulos/laboratorio/`: `PRINCIPIOS-`, `INVARIANTES-BOVINO-NOVO.md`, `SCHEMA-CONTRATO-*`, `MAPA-DE-EVIDENCIA.md`, `DECISOES-ABERTAS.md`, os desenhos e `mapa-bovino-novo.html`. A pasta `bovino` é o repositório do sistema antigo: o `CLAUDE.md` de lá é do Bovino velho e não vale aqui. |
 | Onde paramos | `laragon/www/bovino/HANDOFF.md`. O `PLAN.md` da API e o do site (fora do git) guardam as tarefas da etapa. O topo do mapa guarda as fases. |
@@ -33,26 +34,27 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
   - rodar testes;
   - criar branch e worktree;
   - commitar em branch;
-  - enviar o branch e abrir o PR depois dos testes locais do nível da R3.
+  - enviar o branch e abrir o PR como rascunho (`gh pr create --draft`);
+  - marcar o PR como pronto (`gh pr ready`) depois dos testes locais do nível da R3.
 - **Sem pedir, com a CI verde e a revisão da R4 sem achado grave:** mesclar PR que só mexe em testes, documentos, CI ou no `bovino-lab`. Código do produto não entra aqui, mesmo que seja "interno":
   - na API: `app/`, `routes/`, `config/` e `database/`;
   - no site: `app/`, `components/` e `lib/`.
 
-  Também fica de fora, mesmo sendo mudança de CI: o PR que mexe no próprio revisor (`.github/workflows/revisao.yml`, `.github/revisao/`) ou nas configurações do Claude Code (`.claude/`). Esse pede o "pode" do produtor (decisão de 08/12/2026). O motivo: o GitHub roda o workflow que está no próprio PR, e um PR assim poderia afrouxar a revisão que o aprova.
+  Também fica de fora, mesmo sendo mudança de CI: o PR que mexe no próprio revisor (`.github/workflows/revisao.yml`, `.github/revisao/`) ou na rodada da noite (`.github/noite/` da API, que roda sozinha neste computador, de madrugada, com a conta do produtor no GitHub) ou nas configurações do Claude Code (`.claude/`). Esse pede o "pode" do produtor (decisão de 08/12/2026). O motivo: o GitHub roda o workflow que está no próprio PR, e um PR assim poderia afrouxar a revisão que o aprova.
 
   A "CI verde" inclui a `prova-mysql`, que é check obrigatório da `main` da API, junto com o `test`. A `auditoria-pacotes` vermelha não trava o merge, mas vai na descrição do PR e no `HANDOFF.md`.
 - **Publicar na homologação: autorização permanente** (produtor, 14/12/2026: "vamos colocar uma autorização definitiva pra não ficar parando"). Substitui o "pode publicar o item N" de 07/12/2026. A sessão principal mescla e publica sem pedir quando todas estas condições valem:
-  - a CI está verde, com a `prova-mysql` na API;
+  - a CI está verde, com a `prova-mysql` na API. No site, a suíte de tela vale para o último commit do PR junto com a árvore da API que vai entrar com ele (R3). O resultado pode ser o da CI ou o da rodada da noite. Trabalho pulado não conta como verde. Quem confere é o `bash .github/noite/par.sh <pasta do site> <PR>`, que tem de dizer VERDE;
   - a revisão R4 do último commit está sem achado grave, e nenhum MÉDIO dela ficou sem conserto. O comentário é lido inteiro, não só o veredito;
   - as conversas do produtor que tocam o item estão respondidas, e o código segue as respostas. Isso inclui as frases e os textos de tela. Item com pergunta ainda aberta espera a resposta;
-  - a ordem é a de sempre: o PR da API, o deploy da API, a CI do site de novo contra a `main`, o PR do site e o deploy do site. O laboratório vem logo depois da API;
+  - a ordem é a de sempre: o PR da API, o deploy da API, a suíte do site com a API da `main` (R3), o PR do site e o deploy do site. O laboratório vem logo depois da API;
   - depois de cada deploy vêm as conferências (o `deployed.txt`, a versão no ar e as leituras de `ferramentas-reteste/`).
 
   A descrição do PR diz se migração vai junto. O deploy da API copia o banco, cifrado, antes de migrar. No mesmo turno do deploy, o roteiro ganha os passos do que entrou, o mapa é enviado, e o produtor recebe uma mensagem curta: o que entrou e onde testar.
 
   Deploy que falha, conferência que não bate ou qualquer dúvida sobre as condições: parar e avisar o produtor, sem tentar de novo por outro caminho.
 
-  A autorização não cobre o PR que mexe no próprio revisor (`.github/workflows/revisao.yml`, `.github/revisao/`) nem nas configurações do Claude Code (`.claude/`): esse continua pedindo o "pode" do produtor, como no item de cima. Um item que traga uma mudança assim espera o "pode" inteiro.
+  A autorização não cobre o PR que mexe no próprio revisor (`.github/workflows/revisao.yml`, `.github/revisao/`) ou na rodada da noite (`.github/noite/` da API, que roda sozinha neste computador, de madrugada, com a conta do produtor no GitHub) nem nas configurações do Claude Code (`.claude/`): esse continua pedindo o "pode" do produtor, como no item de cima. Um item que traga uma mudança assim espera o "pode" inteiro.
 - **Pede o "pode" à parte:**
   - mudar uma regra aprovada (invariante), um desenho aprovado ou um texto de tela aprovado;
   - qualquer comando que apague dado.
@@ -73,11 +75,48 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
   - O MySQL local fica para escrever e depurar roteiro, uma prova por vez no `bovino_spike007`.
 - Durante a tarefa: só os testes do que mudou, mais os tipos e o lint dos arquivos tocados.
 - Antes de cada commit da API: a suíte inteira da API (cerca de 2 min) e o `vendor/bin/pint --test`.
-- A suíte de tela inteira roda na CI de cada PR, não no computador local. No local, ela roda inteira só quando a CI não consegue conferir.
-  - **Exceção à regra da agência de 02/12/2026**, que pede a suíte lenta inteira no local antes do PR.
-  - **No local, durante a tarefa** (produtor, 19/12/2026: tirar a espera do implementador), rodam só os arquivos de tela criados ou mudados, num tamanho só: o `computador`, ou o `celular` quando o conserto é do celular. O outro tamanho e os arquivos vizinhos, mesmo quando a mudança mexe numa peça comum, ficam para a CI do PR, e o que ela achar volta como conserto. O lint, o `npm run unidade`, os tipos e o build continuam inteiros antes do PR.
+- **O PR abre como rascunho** (produtor, 19/12/2026: rodar menos vezes faz o crédito durar mais).
+  - Enquanto o PR é rascunho, a CI do site roda só o rápido: o lint, o `unidade`, o build, os tipos e o teste do deploy. A revisão R4 não roda nos dois repositórios.
+  - Quando o PR é marcado como pronto, rodam a suíte de tela inteira e a revisão. Elas rodam de novo a cada commit depois disso.
+  - Nada entra na `main` sem a suíte verde e sem a revisão do último commit.
+- **No push da `main` do site, roda só o rápido.**
+  - A suíte de tela da `main` roda no GitHub uma vez por noite, às 00:17 no relógio deste PC (01:17 em Brasília).
+  - Ela só roda quando a árvore da `main` do site e a da `main` da API ainda não foram testadas juntas. Quem confere é o trabalho `decidir` do `ci.yml` do site.
+- **A suíte de tela inteira não roda de dia neste computador.**
+  - Exceção à regra da agência de 02/12/2026, que pede a suíte lenta inteira no local antes do PR.
+  - **No local, durante a tarefa** (produtor, 19/12/2026: tirar a espera do implementador), rodam só os arquivos de tela criados ou mudados, num tamanho só: o `computador`, ou o `celular` quando o conserto é do celular. O outro tamanho e os arquivos vizinhos, mesmo quando a mudança mexe numa peça comum, ficam para a CI do PR ou para a noite. O que elas acharem volta como conserto.
+  - O lint, o `npm run unidade`, os tipos e o build continuam inteiros antes de marcar o PR como pronto.
   - **Sem vídeo** nos testes de tela (`video: "off"`, produtor, 19/12/2026): o `retain-on-failure` gravava todo teste e só apagava depois, sem ganhar tempo. O rastro e a foto da falha continuam.
-  - A CI do site testa contra o branch da API de mesmo nome (B0), e contra a `main` quando ele não existe: o branch do site e o da API de um mesmo item têm o mesmo nome. O merge da API apaga o branch dela no GitHub, senão a CI do site continua usando o branch velho (decisão do produtor, 08/12/2026). Depois do merge da API, a CI do site roda de novo, já contra a `main`, antes do merge do site.
+- **A CI do site testa contra o branch da API de mesmo nome (B0)**, e contra a `main` quando ele não existe. O branch do site e o da API de um mesmo item têm o mesmo nome. O merge da API apaga o branch dela no GitHub, senão a CI do site continua usando o branch velho (decisão do produtor, 08/12/2026).
+  - Depois do merge da API, a suíte do site tem de ter passado com a API da `main`, antes do merge do site.
+  - **Ela não roda de novo quando a árvore da API é a mesma** (produtor, 19/12/2026). A suíte que passou usou uma árvore da API. Se a árvore da `main` da API agora é essa mesma, e o último commit do PR do site não mudou, o teste seria igual. É o caso normal: a `main` da API exige o branch em dia (`strict`) e o merge é por squash, então a `main` sai com a árvore do branch testado. Se a `main` da API recebeu outro commit depois daquela suíte, ela roda de novo, na CI ou na noite. Quem confere é o `par.sh`, nunca a memória.
+- **Sem crédito, a rodada pesada vai para a madrugada** (produtor, 19/12/2026).
+  - **Quando vale:** quando o GitHub não começa a CI do site por cobrança, com a anotação de cobrança em todos os trabalhos.
+  - **De dia:** só os testes do que mudou, mais o lint, o `unidade`, os tipos e o build. O PR fica marcado como pronto.
+  - **De madrugada:** a tarefa do Windows roda a rodada da noite. Ela pega cada PR pronto do site cujo último commit ainda não tem resultado com a árvore da API de agora. Para cada um, ela roda:
+    - o rápido;
+    - a suíte de tela inteira nos dois tamanhos, nas mesmas quatro partes da CI, cada parte com banco e porta próprios;
+    - depois, só com a suíte verde, a revisão local da R4, que confere sozinha se o plano B vale.
+
+    No fim, se sobrar tempo, ela roda a `main`, quando a suíte da noite do GitHub não pôde rodar.
+  - **O resultado** vai ao PR, num comentário da noite, e ao registro. A sessão não escreve esse comentário à mão e não o edita.
+  - **De manhã:** no início da sessão, ler `laragon/data/bovino-noite/ultima-noite.md`. O que passou entra pela R1: o `par.sh` do PR diz VERDE, o comentário da revisão do último commit é lido inteiro, e só então vêm o merge e a publicação.
+  - **O que falhou:** a noite já copiou os rastros para `laragon/data/bovino-noite/rastros/` e já repetiu só os arquivos que falharam. Uma falha que passou na repetição ainda não é verde. A sessão acha a causa no rastro guardado e a escreve na descrição do PR antes do merge.
+  - **A noite não rodou** (PC desligado, máquina ocupada, falta de tempo): o PR espera a noite seguinte. O registro diz o motivo. Se não há registro da noite, ela não rodou.
+  - **Conserto urgente** que trava o teste do produtor: a suíte roda de dia, em segundo plano, só a pedido dele (`bash .github/noite/rodar-noite.sh --agora --pr <N>`, da cópia `noite`).
+  - **Quando os minutos voltam,** a CI volta a fazer tudo, e a noite não tem o que rodar. Um PR que já passou na noite não roda a CI de novo só por isso.
+- **Como se trabalha de dia:**
+  - a espera da noite segura só o merge e a publicação do site;
+  - a API segue no mesmo dia: a CI dela é grátis, e a revisão local dela roda de dia;
+  - o próximo item começa noutro worktree. Quando ele depende do item que espera, começa em cima do branch que espera, e o PR dele fica como rascunho até o outro entrar. Depois, o branch é refeito em cima da `main`, e o PR vai a pronto.
+- **Os recursos da noite são só dela:**
+  - o MySQL 8.0.40 da porta 3317;
+  - os bancos `bovino_novo_e2e_noite_1` e `bovino_novo_e2e_noite_2`;
+  - as portas 8391, 8392, 3391 e 3392;
+  - as cópias `bovino-novo-wt/noite`, `bovino-novo-wt/noite-api-1`, `bovino-novo-wt/noite-api-2`, `bovino-novo-web-wt/noite-1` e `bovino-novo-web-wt/noite-2`.
+
+  Nenhuma sessão usa essas portas e esses bancos, e ninguém edita essas cópias.
+- **Na noite, cada teste tem 120 s,** o dobro da CI, porque este computador é mais lento que o da CI. Um teste acima de 60 s aparece no registro como aviso. A CI continua com 60 s.
 - Falha que some ao repetir:
   1. antes de repetir, copiar para fora do projeto a pasta de cada falha em `test-results/` (foto, `error-context.md`, `trace.zip`);
   2. repetir só o arquivo;
@@ -93,8 +132,8 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
 - O resultado vai no PR como comentário. Achado grave bloqueia o merge.
 - **Plano B, quando falta crédito da API** (produtor, 15/12/2026: "não dá pra ficar 12 dias esperando").
   - **Quando vale:** a revisão da CI usa o crédito mensal da API que vem com o plano: US$ 100, que entram todo dia 27. Quando ele acaba, ela para no 1º turno, com US$ 0,00. Até o crédito voltar, a mesma revisão roda neste computador, pela assinatura do Claude Code. O script só roda num commit cuja revisão da CI terminou com FALHA, sem resposta do revisor (ele lê o veredito no artefato da execução); um veredito da CI, grave ou não, não se troca pela revisão local.
-    - **Também vale quando o GitHub não começa a CI por cobrança** (produtor, 19/12/2026: "não dá para esperar"). O site é privado e gasta minutos pagos de Actions; quando eles acabam ou o pagamento falha, o GitHub recusa todos os trabalhos sem rodar nenhum passo. O script aceita essa execução como FALHA só se ela falhou e todos os trabalhos dela falharam sem nenhum passo, cada um com a anotação de cobrança do GitHub. O rodapé diz qual dos dois motivos valeu. Enquanto a CI do site não roda, a suíte de tela inteira, nos dois tamanhos, o lint, o `unidade`, os tipos e o build rodam no computador antes do merge, e a descrição do PR traz o resultado. A API é pública e não gasta minutos.
-  - **Como rodar:** da pasta da API, com a `main` em dia (`git pull`): `bash .github/revisao/revisao-local.sh <pasta do repositório> <PR>`, por exemplo `. 125` ou `../bovino-novo-web 62`. Mais de uma revisão pode rodar ao mesmo tempo.
+    - **Também vale quando o GitHub não começa a CI por cobrança** (produtor, 19/12/2026: "não dá para esperar"). O site é privado e gasta minutos pagos de Actions; quando eles acabam ou o pagamento falha, o GitHub recusa todos os trabalhos sem rodar nenhum passo. O script aceita essa execução como FALHA só se ela falhou e todos os trabalhos dela falharam sem nenhum passo, cada um com a anotação de cobrança do GitHub. O rodapé diz qual dos dois motivos valeu. Enquanto a CI do site não roda, a suíte de tela inteira e o rápido rodam de madrugada, pela rodada da noite (R3), e o comentário da noite no PR traz o resultado. A API é pública e não gasta minutos.
+  - **Como rodar:** da pasta da API, com a `main` em dia (`git pull`): `bash .github/revisao/revisao-local.sh <pasta do repositório> <PR>`, por exemplo `. 125` ou `../bovino-novo-web 62`. Mais de uma revisão pode rodar ao mesmo tempo. No site sem minutos, a rodada da noite chama o script sozinha, depois da suíte verde, da cópia `bovino-novo-wt/noite`, que ela põe na `main` antes. A revisão local da API, e a do site quando a suíte dele passou na CI, rodam de dia, como antes.
   - **O que não muda:**
     - as instruções, que vêm da base do PR;
     - o modelo, fixo no script;
@@ -113,7 +152,7 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
       - toda revisão vai ao PR, qualquer que seja o resultado, antes de o veredito aparecer na tela;
       - um commit tem uma revisão só, mesmo se ela for interrompida ou der FALHA: o script anota no `.git` da API cada revisão que começa. Para outra revisão, um commit novo (pode ser vazio);
       - o rodapé traz o commit revisado, o veredito, o modelo que respondeu, a versão do Claude Code e o hash do script e das instruções.
-    - **A regra:** a sessão não edita esse comentário, não escreve um à mão e não roda o revisor por outro caminho.
+    - **A regra:** a sessão não edita esse comentário, não escreve um à mão e não roda o revisor por outro caminho. Isso vale também para a rodada da noite: ela só chama o script. O script pode dizer que o comentário dele não foi ao PR. Nesse caso, a sessão o publica de manhã, sem mudar nada, pelo comando que o script mostrou.
     - **O que sobra:** quem escreveu o código é quem roda o script, e a conta que comenta é a mesma. O script não impede uma sessão de burlar isso: o que segura é a regra acima. A revisão da CI não tem esse risco.
   - A revisão da CI continua ligada e volta a valer quando o crédito volta.
 
@@ -143,7 +182,8 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
   - `npm run lint`, `npm run unidade` e `npm run build`. A CI roda os três, e o `unidade` traz regras do código que o lint não pega (a DSr1: nome de horário só em `lib/horario.ts`). Ele ficou de fora do PR #45 e quebrou a CI (09/12/2026).
   - `npm run typecheck`: num worktree novo, só passa depois de um `npm run build`, que gera os tipos.
   - Testes de tela: ver `e2e/LEIA-ME.md`. Num worktree, usar `E2E_PASTA_API`, `E2E_PORTA_API`, `E2E_PORTA_WEB` e `E2E_DB_DATABASE` próprios. Uma suíte por vez em cada banco e porta, com o MySQL do Laragon de pé.
-  - Na CI, a suíte de tela roda em quatro trabalhos ao mesmo tempo: os dois tamanhos, cada um em duas partes (`produtor` e `proprias`, `e2e/partes.ts` do site), cada trabalho com o seu MySQL 8.0.46 (produtor, 19/12/2026; PR #73 do site). Um arquivo de tela novo cai na `proprias` e usa uma fazenda própria; se depender do que outro arquivo deixou na fazenda do produtor, entra na lista da `produtor`.
+  - Na CI, a suíte de tela roda quando o PR está pronto e na rodada da `main` por noite (R3). Na CI, a suíte de tela roda em quatro trabalhos ao mesmo tempo: os dois tamanhos, cada um em duas partes (`produtor` e `proprias`, `e2e/partes.ts` do site), cada trabalho com o seu MySQL 8.0.46 (produtor, 19/12/2026; PR #73 do site). Um arquivo de tela novo cai na `proprias` e usa uma fazenda própria; se depender do que outro arquivo deixou na fazenda do produtor, entra na lista da `produtor`.
+  - A rodada da noite roda as mesmas quatro partes neste computador, duas ao mesmo tempo (`NOITE_TRABALHOS`, no `LEIA-ME.md` da `.github/noite/`). Cada parte tem a pasta do site, a pasta da API, o banco e as portas dela.
 - **MySQL de verdade:** no `bovino-lab`, com um banco próprio por spike e `CACHE_STORE=database`, como na homologação. A CI da API roda as mesmas provas (R3).
 - **Fim de linha:** o site e o laboratório usam `core.autocrlf=true`. Lá, o disco tem CRLF de propósito: conferir o CR no que entrou no commit (`git show HEAD:<arquivo>`), não no disco.
 
