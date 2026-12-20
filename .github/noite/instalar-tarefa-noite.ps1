@@ -9,6 +9,12 @@
 #   - todo dia as 01:00 do PC (02:00 em Brasilia);
 #   - a acao e a do backup do disco F: conhost.exe --headless, o bash do Git pelo caminho inteiro (o "bash" do
 #     PATH do PowerShell e o do WSL), rodando o rodar-noite.sh da copia bovino-novo-wt\noite;
+#   - a entrada vem de /dev/null e as duas saidas vao para logs/tarefa-AAAA-MM-DD.log da pasta da noite.
+#     Sem isso, nada funciona: o conhost --headless aberto pela tarefa nao tem console de verdade, e no bash
+#     dele a entrada (0) e a saida de erro (2) nao valem. Um "comando >&2" nem roda, e o sha256sum sai vazio.
+#     Foi o que derrubou a primeira noite, em 20/12/2026: o "mysql-noite.sh iniciar >&2" nao rodou ("O MySQL
+#     da noite nao subiu"), e a copia nao trocaria de versao, porque o sha256sum de antes e o de depois saem
+#     iguais (vazios). A data do nome vem do "date -I", sem "%": a tarefa troca %NOME% pela variavel;
 #   - SO com o usuario conectado (a tela pode estar bloqueada): o gh e o login do Claude Code sao os dele,
 #     e nenhuma senha fica guardada na tarefa;
 #   - despertar o computador para rodar (WakeToRun), uma instancia por vez, limite do Windows em 6 h;
@@ -25,6 +31,7 @@ $ErrorActionPreference = 'Stop'
 $nome   = 'Bovino Novo, rodada da noite'
 $bash   = 'C:\Program Files\Git\bin\bash.exe'
 $script = '/f/Cunha-Engenharia-Digital/laragon/www/bovino-novo-wt/noite/.github/noite/rodar-noite.sh'
+$logs   = '/f/Cunha-Engenharia-Digital/laragon/data/bovino-noite/logs'
 
 function Mostrar-Tarefa {
     $t = Get-ScheduledTask -TaskName $nome -ErrorAction SilentlyContinue
@@ -54,7 +61,8 @@ if ($Mostrar)  { Mostrar-Tarefa; return }
 
 if (-not (Test-Path $bash)) { throw "Nao achei o bash do Git em $bash." }
 
-$argumento = '--headless "' + $bash + '" -lc "bash ' + $script + '"'
+# Aspas simples do PowerShell: o $(date -I) vai como esta e quem o troca e o bash.
+$argumento = '--headless "' + $bash + '" -lc "mkdir -p ' + $logs + ' && bash ' + $script + ' < /dev/null >> ' + $logs + '/tarefa-$(date -I).log 2>&1"'
 $acao      = New-ScheduledTaskAction -Execute 'C:\Windows\System32\conhost.exe' -Argument $argumento
 $gatilho   = New-ScheduledTaskTrigger -Daily -At '01:00'
 $quem      = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive
