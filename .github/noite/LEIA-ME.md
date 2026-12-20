@@ -13,7 +13,7 @@ Esta pasta mora na API, que é pública (a CI dela é grátis e a R4 revisa a pa
 | `preparar-vez.sh` | Deixa prontas a pasta do site e a da API de uma vez: o merge do PR com a `main`, a API do B0, as dependências. |
 | `mysql-noite.sh` | Cria, sobe, confere e para o MySQL 8.0.40 da noite (porta 3317). |
 | `resumo-json.cjs` | Lê o relatório json do Playwright: testes, falhas, o teste mais longo, os arquivos que falharam. |
-| `instalar-tarefa-noite.ps1` | Cria a tarefa do Windows "Bovino Novo, rodada da noite" (`-Desligar`, `-Ligar`, `-Mostrar`). |
+| `instalar-tarefa-noite.ps1` | Cria a tarefa do Windows "Bovino Novo, rodada da noite" (`-Desligar`, `-Ligar`, `-Mostrar`). A ação dá ao bash a entrada `/dev/null` e manda as duas saídas para `logs/tarefa-AAAA-MM-DD.log`: no `conhost --headless` da tarefa, a entrada e a saída de erro do bash não valem, e um `comando >&2` nem roda (a primeira noite, 20/12/2026, parou em "O MySQL da noite não subiu" por isso). Mudou o instalador: rodá-lo de novo, que recria a tarefa. |
 | `testes/` | Os testes dos scripts, com `gh`, `git`, `npm` e `composer` falsos. A CI da API os roda (`deploy-script`). |
 
 ## O par (DCIM2)
@@ -39,7 +39,7 @@ A suíte só lê duas árvores: a do site e a da API. Com as mesmas duas, o test
 
 ## Onde ficam as coisas
 
-`laragon/data/bovino-noite/` (fora do `www`, que é o que o backup do disco leva): `ultima-noite.md` (a manhã lê), `noites/AAAA-MM-DD.md`, `resultados.tsv`, `duracoes.txt`, `rastros/` e `logs/` (os de mais de 14 dias saem), `mysql-8.0/` (os dados do MySQL da noite) e `trava/`.
+`laragon/data/bovino-noite/` (fora do `www`, que é o que o backup do disco leva): `ultima-noite.md` (a manhã lê), `noites/AAAA-MM-DD.md`, `resultados.tsv`, `duracoes.txt`, `rastros/` e `logs/` (a saída da tarefa, `tarefa-AAAA-MM-DD.log`, e os logs de cada parte; os de mais de 14 dias saem), `mysql-8.0/` (os dados do MySQL da noite) e `trava/`.
 
 Os recursos da noite são só dela, e nenhuma sessão os usa: o MySQL 8.0.40 da porta 3317; os bancos `bovino_novo_e2e_noite_1` e `_2`; as portas 8391, 8392, 3391 e 3392; as cópias `bovino-novo-wt/noite` (solta, na `origin/main`, atualizada no começo de cada rodada, nunca à força), `bovino-novo-wt/noite-api-1` e `-2`, `bovino-novo-web-wt/noite-1` e `-2`. O `npm ci` e o `composer install` só rodam quando o `package-lock.json` ou o `composer.lock` mudou desde a última vez daquela pasta.
 
