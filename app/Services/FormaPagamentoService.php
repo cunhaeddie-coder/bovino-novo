@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Compra;
+use App\Models\EventoDominio;
 use App\Models\FormaPagamento;
 use App\Models\FormaPagamentoHistorico;
 use App\Models\Fornecedor;
@@ -56,12 +57,13 @@ class FormaPagamentoService
         ?string $acertoDiferenca = null,
         ?string $vencimentoDiferenca = null,
         ?string $pagoEm = null,
+        ?string $chaveDoPedido = null,
     ): array {
         $forma = FormaPagamento::with('obrigacaoFinanceira')->find($formaPagamentoId);
         app(Acesso::class)->garantirOperarRegistro($usuarioId, $forma?->obrigacaoFinanceira->fazenda_id);
         $fazendaId = $forma->obrigacaoFinanceira->fazenda_id;
 
-        if ($forma->pago_em !== null) {
+        if ($forma->pago_em !== null || ($chaveDoPedido !== null && $this->pagamentoDoPedido($forma, $fazendaId, $chaveDoPedido))) {
             return $this->jaLiquidada($forma, $fazendaId);
         }
         $horario = HojeDaFazenda::de($fazendaId);
@@ -99,7 +101,7 @@ class FormaPagamentoService
             throw new DomainException('A data não pode ser depois de hoje.');
         }
 
-        return DB::transaction(function () use ($forma, $usuarioId, $fazendaId, $horario, $direcao, $animalId, $cotacaoArroba, $meio, $fornecedorGenerico, $valorAnimal, $acertoDiferenca, $vencimentoDiferenca, $pagoEm) {
+        return DB::transaction(function () use ($forma, $usuarioId, $fazendaId, $horario, $direcao, $animalId, $cotacaoArroba, $meio, $fornecedorGenerico, $valorAnimal, $acertoDiferenca, $vencimentoDiferenca, $pagoEm, $chaveDoPedido) {
             // DA28 — ordem das travas: obrigação, depois parcela (a de
             // editar()). A liquidação pode dividir a parcela e criar outra na
             // mesma conta, o que é uma edição da conta; com a ordem contrária
@@ -108,7 +110,7 @@ class FormaPagamentoService
             // processam duas vezes (a 1ª que pega a trava vence).
             ObrigacaoFinanceira::where('id', $forma->obrigacao_financeira_id)->lockForUpdate()->firstOrFail();
             $forma = FormaPagamento::where('id', $forma->id)->lockForUpdate()->firstOrFail();
-            if ($forma->pago_em !== null) {
+            if ($forma->pago_em !== null || ($chaveDoPedido !== null && $this->pagamentoDoPedido($forma, $fazendaId, $chaveDoPedido))) {
                 return $this->jaLiquidada($forma, $fazendaId);
             }
             // DE9: a trava da parcela confere o estado: a cancelada não se paga (outro pedido pode tê-la cancelado).
@@ -140,6 +142,8 @@ class FormaPagamentoService
                 'meio' => $meio,
                 // LC12: o pagamento no evento: a Carteira lança este pagamento, nunca o estado de depois de um desfazer.
                 'numero_pagamento' => $numero, 'pago_em' => $hoje,
+                // LC14 (padrão da LSV4): a chave do pedido fica no evento, mesmo com o pagamento desfeito depois.
+                'chave_do_pedido' => $chaveDoPedido,
             ];
 
             if ($meio === 'especie') {
@@ -293,6 +297,13 @@ class FormaPagamentoService
     private function reais(float $valor): string
     {
         return number_format($valor, 2, ',', '.');
+    }
+
+    /** O pagamento que já nasceu deste pedido (LC14, padrão da LSV4): o evento guarda a `chave_do_pedido`, mesmo com o pagamento desfeito depois. */
+    private function pagamentoDoPedido(FormaPagamento $forma, int $fazendaId, string $chaveDoPedido): bool
+    {
+        return EventoDominio::where('fazenda_id', $fazendaId)->where('tipo', 'forma_pagamento_liquidada')->where('payload->forma_pagamento_id', (int) $forma->id)->get()
+            ->contains(fn (EventoDominio $e) => (int) ($e->payload['forma_pagamento_id'] ?? 0) === (int) $forma->id && ($e->payload['chave_do_pedido'] ?? null) === $chaveDoPedido);
     }
 
     /** @return array{ja_liquidada: bool, forma_pagamento: FormaPagamento, troca: ?array} */

@@ -68,6 +68,8 @@ class FormaPagamentoController extends Controller
             'vencimento_diferenca' => ['nullable', 'string'],
             // DE8, LC22: o dia do pagamento, só `Y-m-d`; sem ele, o dia de hoje da fazenda.
             'pago_em' => ['nullable', 'date_format:Y-m-d'],
+            // LC14 (padrão da LSV4): a chave do clique, opcional; o reenvio com ela responde "já paga" mesmo depois de um desfazer.
+            'chave_idempotencia' => ['nullable', 'string'],
         ]);
 
         $resultado = $this->formasPagamento->liquidar(
@@ -79,7 +81,8 @@ class FormaPagamentoController extends Controller
             isset($dados['valor_animal']) ? (float) $dados['valor_animal'] : null,
             $dados['acerto_diferenca'] ?? null,
             $dados['vencimento_diferenca'] ?? null,
-            $dados['pago_em'] ?? null
+            $dados['pago_em'] ?? null,
+            $dados['chave_idempotencia'] ?? null
         );
 
         return response()->json([
