@@ -33,7 +33,7 @@ caso() {
   printf '%s\n%s\n' "$dono" "$((AGORA - idade))" > "$d/dados/trava/pid"
   : > "$d/dados/trava/pids"
   local p; for p in $anotados; do echo "$p" >> "$d/dados/trava/pids"; done
-  : > "$d/mortos"
+  : > "$d/mortos"; : > "$d/registro"
   (
     export NOITE_SO_FUNCOES=1 NOITE_INICIO_WINDOWS=$((AGORA - desde_inicio))
     # shellcheck disable=SC1090
@@ -42,7 +42,7 @@ caso() {
     VIVOS=" $vivos "
     vivo() { case "$VIVOS" in *" $1 "*) return 0 ;; esac; return 1; }
     matar_arvore() { echo "$1" >> "$d/mortos"; }
-    registro_curto() { :; }
+    registro_curto() { echo "$1" >> "$d/registro"; }
     pegar_trava 2> "$d/saida"
     echo $? > "$d/rc"
   )
@@ -51,12 +51,15 @@ caso() {
 rc_de()    { cat "$TMP_RAIZ/$1/rc"; }
 mortos_de() { tr '\n' ' ' < "$TMP_RAIZ/$1/mortos" | sed 's/ $//'; }
 dono_de()  { cat "$TMP_RAIZ/$1/dono_agora"; }
+registro_diz_reinicio() { grep -q "parou no reinício do Windows" "$TMP_RAIZ/$1/registro"; }
+registro_vazio() { [ ! -s "$TMP_RAIZ/$1/registro" ]; }
 
 echo "trava de antes do reinício, com um PID anotado que voltou a existir (outro programa)"
 caso reinicio_anotado 999 600 60 "222" "222"
 confere "pega a trava" [ "$(rc_de reinicio_anotado)" = 0 ]
 confere "não mata nada" [ -z "$(mortos_de reinicio_anotado)" ]
 confere "a trava passa a ser desta rodada" [ "$(dono_de reinicio_anotado)" != 999 ]
+confere "o registro diz que a rodada anterior parou no reinício" registro_diz_reinicio reinicio_anotado
 
 echo "trava de antes do reinício, com o número do dono vivo (outro programa)"
 caso reinicio_dono 111 600 60 "222" "111 222"
@@ -68,6 +71,7 @@ echo "trava de depois do início, com o dono morto (a regra de antes)"
 caso depois_morto 999 600 100000 "222 333" "222"
 confere "pega a trava" [ "$(rc_de depois_morto)" = 0 ]
 confere "mata só o anotado que vive" [ "$(mortos_de depois_morto)" = "222" ]
+confere "o registro não fala de reinício" registro_vazio depois_morto
 
 echo "trava de depois do início, com o dono vivo e menos de 8 h (outra rodada em andamento)"
 caso depois_vivo 111 600 100000 "222" "111 222"

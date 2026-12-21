@@ -162,6 +162,8 @@ pegar_trava() {
       TRAVA_MINHA=1
       { winpid_de $$; date +%s; } > "$trava/pid"
       : > "$trava/pids"
+      # A manhã precisa saber que a rodada anterior não terminou: o fim dela nunca rodou.
+      registro_curto "- A rodada que começou em $(date -d "@${hora:-0}" '+%F %H:%M') parou no reinício do Windows (às $(date -d "@$inicio" '+%F %H:%M')). A trava dela foi limpa, sem matar nenhum processo."
       return 0
     fi
     if [ "$dono" != 0 ] && vivo "$dono" && [ "$idade" -lt 28800 ]; then
