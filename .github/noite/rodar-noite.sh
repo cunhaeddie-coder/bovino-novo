@@ -135,13 +135,35 @@ limpar_trava() {
   rmdir "$trava" 2> /dev/null || true
 }
 
+# A hora (segundos desde 1970) em que o Windows começou: a de agora menos o /proc/uptime.
+# NOITE_INICIO_WINDOWS só existe para o teste da trava.
+inicio_do_windows() {
+  if [ -n "${NOITE_INICIO_WINDOWS:-}" ]; then echo "$NOITE_INICIO_WINDOWS"; return 0; fi
+  local up; up="$(cut -d. -f1 /proc/uptime 2> /dev/null)"
+  case "$up" in ''|*[!0-9]*) return 1 ;; esac
+  echo $(( $(date +%s) - up ))
+}
+
 pegar_trava() {
   local trava="$DADOS/trava"
   if ! mkdir "$trava" 2> /dev/null; then
-    local dono hora idade p
+    local dono hora idade p inicio
     dono="$(head -n 1 "$trava/pid" 2> /dev/null || echo 0)"
     hora="$(sed -n 2p "$trava/pid" 2> /dev/null || echo 0)"
     idade=$(( $(date +%s) - ${hora:-0} ))
+    # Trava de antes do último início do Windows (tela azul, falta de luz, reinício): os processos dela
+    # morreram com ele, e o Windows pode ter dado o mesmo número a outro programa. Nada se mata, e o
+    # dono "vivo" não segura a rodada: a trava só se limpa (21/12/2026, a tela azul da 01:05).
+    inicio="$(inicio_do_windows)" || inicio=""
+    if [ -n "$inicio" ] && [ "${hora:-0}" -lt "$inicio" ]; then
+      echo "Trava de antes do reinício do Windows (dono $dono): limpando, sem matar nenhum processo." >&2
+      limpar_trava
+      mkdir "$trava" || { echo "Não consegui pegar a trava." >&2; return 1; }
+      TRAVA_MINHA=1
+      { winpid_de $$; date +%s; } > "$trava/pid"
+      : > "$trava/pids"
+      return 0
+    fi
     if [ "$dono" != 0 ] && vivo "$dono" && [ "$idade" -lt 28800 ]; then
       echo "Outra rodada está em andamento (PID $dono, há $((idade / 60)) min)." >&2
       registro_curto "Outra rodada estava em andamento (PID $dono): esta não começou."
@@ -556,4 +578,6 @@ revisar() { # só com a suíte VERDE; o próprio script confere o plano B e se o
   fi
 }
 
+# Com NOITE_SO_FUNCOES=1, o arquivo só carrega as funções (o teste da trava faz `source`): a rodada não começa.
+if [ "${NOITE_SO_FUNCOES:-0}" = 1 ]; then return 0 2> /dev/null || exit 0; fi
 main "$@"; exit $?
