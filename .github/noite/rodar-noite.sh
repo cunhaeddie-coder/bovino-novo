@@ -136,9 +136,9 @@ limpar_trava() {
 }
 
 # A hora (segundos desde 1970) em que o Windows começou: a de agora menos o /proc/uptime.
-# NOITE_INICIO_WINDOWS só existe para o teste da trava.
+# NOITE_INICIO_WINDOWS só vale no teste da trava, com o arquivo carregado por `source` (NOITE_SO_FUNCOES=1).
 inicio_do_windows() {
-  if [ -n "${NOITE_INICIO_WINDOWS:-}" ]; then echo "$NOITE_INICIO_WINDOWS"; return 0; fi
+  if [ "${NOITE_SO_FUNCOES:-0}" = 1 ] && [ -n "${NOITE_INICIO_WINDOWS:-}" ]; then echo "$NOITE_INICIO_WINDOWS"; return 0; fi
   local up; up="$(cut -d. -f1 /proc/uptime 2> /dev/null)"
   case "$up" in ''|*[!0-9]*) return 1 ;; esac
   echo $(( $(date +%s) - up ))
@@ -156,6 +156,14 @@ pegar_trava() {
     # dono "vivo" não segura a rodada: a trava só se limpa (21/12/2026, a tela azul da 01:05).
     inicio="$(inicio_do_windows)" || inicio=""
     if [ -n "$inicio" ] && [ "${hora:-0}" -lt "$inicio" ]; then
+      # A hora do início sai do relógio: uma correção grande de hora (logo depois de ligar o PC) faria uma
+      # trava viva parecer de antes do reinício. Uma rodada viva ocupa as portas dela; logo depois de um
+      # reinício, elas estão livres. Com alguma ocupada, a trava fica, e esta rodada não começa.
+      if ! portas_livres; then
+        echo "A trava parece de antes do reinício do Windows, mas $MOTIVO_OCUPADA: esta rodada não começou." >&2
+        registro_curto "A trava parecia de antes do reinício do Windows, mas $MOTIVO_OCUPADA: esta rodada não começou, e a trava ficou."
+        return 1
+      fi
       echo "Trava de antes do reinício do Windows (dono $dono): limpando, sem matar nenhum processo." >&2
       limpar_trava
       mkdir "$trava" || { echo "Não consegui pegar a trava." >&2; return 1; }
@@ -580,6 +588,11 @@ revisar() { # só com a suíte VERDE; o próprio script confere o plano B e se o
   fi
 }
 
-# Com NOITE_SO_FUNCOES=1, o arquivo só carrega as funções (o teste da trava faz `source`): a rodada não começa.
-if [ "${NOITE_SO_FUNCOES:-0}" = 1 ]; then return 0 2> /dev/null || exit 0; fi
+# Com NOITE_SO_FUNCOES=1 e o arquivo carregado por `source` (o teste da trava), ele só traz as funções.
+# Executado (a tarefa do Windows, a rodada de dia), as duas variáveis do teste não valem: a rodada segue.
+if [ "${NOITE_SO_FUNCOES:-0}" = 1 ]; then
+  return 0 2> /dev/null
+  echo "Aviso: NOITE_SO_FUNCOES e NOITE_INICIO_WINDOWS só valem no teste da trava; a rodada segue sem elas." >&2
+fi
+unset NOITE_SO_FUNCOES NOITE_INICIO_WINDOWS
 main "$@"; exit $?

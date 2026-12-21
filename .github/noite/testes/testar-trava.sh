@@ -25,9 +25,10 @@ AGORA=$(date +%s)
 
 # Um caso: monta a trava, carrega as funções do script num subshell e chama o pegar_trava.
 # $1 nome, $2 dono, $3 idade da trava (s), $4 há quanto tempo o Windows começou (s), $5 PIDs anotados,
-# $6 PIDs "vivos" (separados por espaço). Grava rc, mortos e a primeira linha da trava em $TMP_RAIZ/<nome>/.
+# $6 PIDs "vivos" (separados por espaço), $7 portas "ocupadas" (opcional; as de verdade nunca são lidas).
+# Grava rc, mortos e a primeira linha da trava em $TMP_RAIZ/<nome>/.
 caso() {
-  local nome="$1" dono="$2" idade="$3" desde_inicio="$4" anotados="$5" vivos="$6"
+  local nome="$1" dono="$2" idade="$3" desde_inicio="$4" anotados="$5" vivos="$6" ocupadas="${7:-}"
   local d="$TMP_RAIZ/$nome"
   mkdir -p "$d/dados/trava"
   printf '%s\n%s\n' "$dono" "$((AGORA - idade))" > "$d/dados/trava/pid"
@@ -41,6 +42,8 @@ caso() {
     DADOS="$d/dados"; TRAVA_MINHA=0
     VIVOS=" $vivos "
     vivo() { case "$VIVOS" in *" $1 "*) return 0 ;; esac; return 1; }
+    OCUPADAS=" $ocupadas "
+    porta_ocupada() { case "$OCUPADAS" in *" $1 "*) return 0 ;; esac; return 1; }
     matar_arvore() { echo "$1" >> "$d/mortos"; }
     registro_curto() { echo "$1" >> "$d/registro"; }
     pegar_trava 2> "$d/saida"
@@ -67,6 +70,13 @@ confere "pega a trava (o dono não segura a rodada)" [ "$(rc_de reinicio_dono)" 
 confere "não mata nada" [ -z "$(mortos_de reinicio_dono)" ]
 confere "a trava passa a ser desta rodada" [ "$(dono_de reinicio_dono)" != 111 ]
 
+echo "trava que parece de antes do reinício, com a porta 3317 ocupada (uma rodada viva, e o relógio mudou)"
+caso reinicio_porta 111 600 60 "222" "111 222" "3317"
+confere "não pega a trava" [ "$(rc_de reinicio_porta)" = 1 ]
+confere "não mata nada" [ -z "$(mortos_de reinicio_porta)" ]
+confere "a trava continua do dono" [ "$(dono_de reinicio_porta)" = 111 ]
+confere "o registro diz qual porta" grep -q "a porta 3317 tem alguém ouvindo" "$TMP_RAIZ/reinicio_porta/registro"
+
 echo "trava de depois do início, com o dono morto (a regra de antes)"
 caso depois_morto 999 600 100000 "222 333" "222"
 confere "pega a trava" [ "$(rc_de depois_morto)" = 0 ]
@@ -88,6 +98,13 @@ echo "o início do Windows pelo /proc/uptime"
 INICIO="$(NOITE_SO_FUNCOES=1 bash -c 'unset NOITE_INICIO_WINDOWS; source "$1"; inicio_do_windows' _ "$SCRIPT" 2> /dev/null)"
 confere "é um número de segundos" bash -c 'case "$1" in ""|*[!0-9]*) exit 1 ;; esac' _ "$INICIO"
 confere "não é depois de agora" bash -c '[ "${1:-0}" -le "$(date +%s)" ] && [ "${1:-0}" -gt 0 ]' _ "$INICIO"
+INICIO_FORA="$(NOITE_SO_FUNCOES=1 bash -c 'source "$1"; NOITE_SO_FUNCOES=0 NOITE_INICIO_WINDOWS=5 inicio_do_windows' _ "$SCRIPT" 2> /dev/null)"
+confere "fora do teste, o NOITE_INICIO_WINDOWS não vale" [ "${INICIO_FORA:-5}" != 5 ]
+
+echo "o arquivo executado com as variáveis do teste no ambiente (a tarefa do Windows, por engano)"
+SAIDA_EXEC="$(NOITE_SO_FUNCOES=1 NOITE_INICIO_WINDOWS=5 bash "$SCRIPT" --uso-errado 2>&1)"; RC_EXEC=$?
+confere "a rodada segue: o uso errado sai com 2, e não com 0 em silêncio" [ "$RC_EXEC" = 2 ]
+confere "avisa que as variáveis só valem no teste" bash -c 'case "$1" in *"só valem no teste da trava"*) exit 0 ;; esac; exit 1' _ "$SAIDA_EXEC"
 
 echo
 if [ "$FALHAS" -eq 0 ]; then echo "Tudo certo."; exit 0; fi
