@@ -12,6 +12,7 @@ use App\Services\OrdemFreteService;
 use App\Services\PropostaFreteService;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Tests\Concerns\MontaFrete;
 use Tests\TestCase;
@@ -207,5 +208,44 @@ class LancesDoMotoristaTest extends TestCase
         app(MotoristaService::class)->reprovar($m->id, 'Documento vencido');
         $this->assertSame('Este lance não vale mais.', $erro(fn () => $svc->aceitarProposta($this->dono, $b->id, $lb->id, '2026-12-31')));
         $this->assertSame('aguardando_lance', $b->fresh()->status);
+    }
+
+    /** FR1: o dia é o da fazenda (São Paulo, UTC-3). Às 23h30 do dia 27 já é dia 28 em UTC, e o pedido para o dia 27 ainda se contrata. */
+    public function test_contratar_vale_ate_o_fim_do_dia_do_pedido_e_no_dia_seguinte_recusa_sem_efeito(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-21 09:00:00', 'America/Sao_Paulo'));
+        try {
+            $m = $this->motoristaAprovado();
+            $svc = app(PropostaFreteService::class);
+            $noDia = $this->pedirFrete($this->dono, $this->fazenda, 'no-dia', ['data_desejada' => '2026-12-27']);
+            $passou = $this->pedirFrete($this->dono, $this->fazenda, 'passou', ['data_desejada' => '2026-12-26', 'cabecas' => 25]);
+            $amanha = $this->pedirFrete($this->dono, $this->fazenda, 'amanha', ['data_desejada' => '2026-12-28', 'cabecas' => 31]);
+            $lanceNoDia = $svc->darLance($m->usuario_id, $noDia->id, 4900.00, 'k1')['proposta'];
+            $lancePassou = $svc->darLance($m->usuario_id, $passou->id, 5120.00, 'k2')['proposta'];
+            $lanceAmanha = $svc->darLance($m->usuario_id, $amanha->id, 5300.00, 'k3')['proposta'];
+
+            Carbon::setTestNow(Carbon::parse('2026-12-27 23:30:00', 'America/Sao_Paulo'));
+            $aceitar = fn ($ordem, $lance) => $this->como($this->dono)->postJson("/api/ordens-frete/{$ordem->id}/aceitar-proposta", ['proposta_id' => $lance->id, 'vencimento' => '2027-01-15']);
+
+            $eventos = DB::table('eventos_dominio')->count();
+            $aceitar($passou, $lancePassou)->assertStatus(422)
+                ->assertJsonPath('mensagem', 'A data deste pedido já passou, e ninguém foi contratado. Cancele o pedido ou peça de novo.');
+            $this->assertSame('aguardando_lance', $passou->fresh()->status);
+            $this->assertSame('pendente', $lancePassou->fresh()->status);
+            $this->assertSame(0, DB::table('obrigacoes_financeiras')->count());
+            $this->assertSame($eventos, DB::table('eventos_dominio')->count());
+
+            $aceitar($noDia, $lanceNoDia)->assertSuccessful();
+            $aceitar($amanha, $lanceAmanha)->assertSuccessful();
+            $this->assertSame('aceita', $noDia->fresh()->status);
+            $this->assertSame('aceita', $amanha->fresh()->status);
+
+            // O reenvio da contratação feita no dia responde igual depois que a data passa.
+            Carbon::setTestNow(Carbon::parse('2026-12-28 08:00:00', 'America/Sao_Paulo'));
+            $this->assertTrue($svc->aceitarProposta($this->dono, $noDia->id, $lanceNoDia->id, '2027-01-15')['reenvio_detectado']);
+            $this->assertSame(1, DB::table('obrigacoes_financeiras')->where('ordem_frete_id', $noDia->id)->count());
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 }
