@@ -19,8 +19,8 @@ use Illuminate\Support\Facades\DB;
  * O núcleo do cadastro do Vertical 10 (Folha de Pagamento), nascido de
  * VERTICAL-FOLHA-PAGAMENTO.md, traduzindo SCHEMA-CONTRATO-FOLHA-PAGAMENTO.md
  * pra código real. Funcionario é entidade mutável (cadastro com lifecycle),
- * não um evento imutável — sem lockForUpdate() (sem disputa de recurso
- * compartilhado, mesma categoria de risco de NascimentoService).
+ * não um evento imutável. O contratar não trava nada (o UNIQUE da chave
+ * segura o reenvio); o desligar trava a linha do funcionário (DS1).
  *
  * Estendido pelo Vertical 32 (Acerto de Rescisão, VERTICAL-ACERTO-
  * RESCISAO.md/SCHEMA-CONTRATO-ACERTO-RESCISAO.md): registrarCustoDesligamento()
@@ -102,30 +102,34 @@ class FuncionarioService
         $funcionario = Funcionario::find($funcionarioId);
         app(Acesso::class)->garantirOperarRegistro($usuarioId, $funcionario?->fazenda_id);
 
-        if ($funcionario->status === 'desligado') {
-            return $funcionario;
-        }
+        return DB::transaction(function () use ($usuarioId, $funcionarioId, $dataDesligamento) {
+            // DS1: o status se lê de novo com a linha travada. O segundo pedido ao mesmo tempo espera, vê "desligado" e recebe o
+            // desligamento que já valeu, em vez do erro do UNIQUE do evento.
+            $funcionario = Funcionario::lockForUpdate()->findOrFail($funcionarioId);
 
-        // INV-008 (DE8): o dia escolhido, gravado como "dia 00:00:00" (a hora que vier é descartada, LC22). Nem depois de hoje
-        // (no horário da fazenda), nem antes da contratação.
-        $dia = Carbon::parse($dataDesligamento)->format('Y-m-d');
-        if ($dia > HojeDaFazenda::de($funcionario->fazenda_id)->data()) {
-            throw new DomainException('A data não pode ser depois de hoje.');
-        }
-        $contratacao = Carbon::parse($funcionario->data_contratacao)->format('Y-m-d');
-        if ($dia < $contratacao) {
-            throw new DomainException('A data não pode ser antes da contratação ('.Carbon::createFromFormat('!Y-m-d', $contratacao)->format('d/m/Y').').');
-        }
+            if ($funcionario->status === 'desligado') {
+                return $funcionario;
+            }
 
-        DB::transaction(function () use ($funcionario, $dia, $usuarioId) {
+            // INV-008 (DE8): o dia escolhido, gravado como "dia 00:00:00" (a hora que vier é descartada, LC22). Nem depois de hoje
+            // (no horário da fazenda), nem antes da contratação.
+            $dia = Carbon::parse($dataDesligamento)->format('Y-m-d');
+            if ($dia > HojeDaFazenda::de($funcionario->fazenda_id)->data()) {
+                throw new DomainException('A data não pode ser depois de hoje.');
+            }
+            $contratacao = Carbon::parse($funcionario->data_contratacao)->format('Y-m-d');
+            if ($dia < $contratacao) {
+                throw new DomainException('A data não pode ser antes da contratação ('.Carbon::createFromFormat('!Y-m-d', $contratacao)->format('d/m/Y').').');
+            }
+
             $funcionario->update(['status' => 'desligado', 'data_desligamento' => $dia.' 00:00:00']);
 
             $this->registrarEvento('funcionario_desligado', $funcionario->fazenda_id, $funcionario->chave_idempotencia.':desligamento', [
                 'tipo' => 'funcionario_desligado', 'funcionario_id' => $funcionario->id,
             ], $usuarioId);
-        });
 
-        return $funcionario->fresh();
+            return $funcionario->fresh();
+        });
     }
 
     /**

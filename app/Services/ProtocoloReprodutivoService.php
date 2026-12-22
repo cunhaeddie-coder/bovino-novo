@@ -149,11 +149,6 @@ class ProtocoloReprodutivoService
                 throw new DomainException('Este protocolo já foi desfeito em '.Carbon::createFromFormat('!Y-m-d', $hoje->diaDe($jaDesfeito->created_at))->format('d/m/Y').'.');
             }
 
-            if ($etapa->nao_feita_em !== null) {
-                // FD1: a saída fechou a etapa. A frase é a da lista ("não feita: …"), com a recusa na frente.
-                throw new DomainException('Esta etapa não pode ser feita: '.SaidaDoRebanho::fraseDaEtapa($etapa, $animalIds, false).'.');
-            }
-
             if ($protocolo->status !== 'em_andamento') {
                 throw new DomainException("Protocolo #{$protocoloId} não está em andamento (status atual: {$protocolo->status}).");
             }
@@ -164,6 +159,11 @@ class ProtocoloReprodutivoService
             $comeco = $protocolo->data_inicio->format('Y-m-d');
             if ($dia < $comeco) {
                 throw new DomainException('A data não pode ser antes do começo do protocolo ('.Carbon::createFromFormat('!Y-m-d', $comeco)->format('d/m/Y').').');
+            }
+
+            // QL4: a etapa que a saída fechou ainda se marca como feita, com a data até o dia daquela saída.
+            if ($etapa->nao_feita_em !== null && $dia > SaidaDoRebanho::diaDaSaida($etapa)) {
+                throw new DomainException(ucfirst(SaidaDoRebanho::fraseDaEtapa($etapa, $animalIds, false)).'. A data não pode ser depois disso.');
             }
 
             // O protocolo de vários animais vale enquanto algum deles estava no rebanho no dia (LC27): só recusa quando nenhum estava.
@@ -181,20 +181,30 @@ class ProtocoloReprodutivoService
                 throw $recusa;
             }
 
-            $etapa->update(['data_realizada' => $dia.' 00:00:00']);
+            // O rastro da etapa que estava fechada vai no evento: a linha perde os três campos logo abaixo.
+            $fechadaPor = $etapa->nao_feita_em === null ? [] : [
+                'nao_feita_em' => SaidaDoRebanho::diaDaSaida($etapa), 'saida_tipo' => $etapa->saida_tipo, 'saida_id' => (int) $etapa->saida_id,
+            ];
+            // A etapa feita deixa de ser "não feita": o desfazer da saída só reabre as que continuam fechadas.
+            $etapa->forceFill(['data_realizada' => $dia.' 00:00:00', 'nao_feita_em' => null, 'saida_tipo' => null, 'saida_id' => null])->save();
 
             $etapasCumpridas = EtapaProtocolo::where('protocolo_reprodutivo_id', $protocoloId)
                 ->whereNotNull('data_realizada')
                 ->count();
 
-            if ($etapasCumpridas === count(self::ETAPAS_IATF)) {
-                $protocolo->update(['status' => 'concluido']);
+            // Sem etapa fechada, o protocolo deixa de estar interrompido (numa gravação só: o concluído não muda mais).
+            if (! EtapaProtocolo::where('protocolo_reprodutivo_id', $protocoloId)->whereNotNull('nao_feita_em')->exists()) {
+                $protocolo->forceFill(['interrompido_em' => null]);
             }
+            if ($etapasCumpridas === count(self::ETAPAS_IATF)) {
+                $protocolo->status = 'concluido';
+            }
+            $protocolo->save();
 
             $this->registrarEvento('etapa_protocolo_cumprida', $protocolo->fazenda_id, "protocolo:{$protocoloId}:etapa:{$tipoEtapa}:evento", [
                 'tipo' => 'etapa_protocolo_cumprida', 'protocolo_id' => $protocoloId,
                 'tipo_etapa' => $tipoEtapa, 'status_protocolo' => $protocolo->fresh()->status,
-            ], $usuarioId);
+            ] + $fechadaPor, $usuarioId);
 
             return ['reenvio_detectado' => false, 'protocolo' => $protocolo->fresh(), 'etapa' => $etapa->fresh()];
         });

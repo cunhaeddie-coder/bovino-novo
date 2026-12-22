@@ -21,21 +21,30 @@ use Illuminate\Support\Facades\DB;
  */
 class LeiturasDaPesagem
 {
+    public const POR_PAGINA = 20;
+
     /** @return array{sessoes: list<array<string, mixed>>} */
-    public function lista(int $usuarioId, int $fazendaId): array
+    public function lista(int $usuarioId, int $fazendaId, ?int $pagina = null): array
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
-        $sessoes = SessaoPesagem::where('fazenda_id', $fazendaId)->orderByDesc('data')->orderByDesc('id')->get();
+        $sessoes = SessaoPesagem::where('fazenda_id', $fazendaId)->orderByDesc('data')->orderByDesc('id')
+            ->when($pagina !== null, fn ($q) => $q->skip((max(1, (int) $pagina) - 1) * self::POR_PAGINA)->take(self::POR_PAGINA + 1))->get();
+        // Sem `pagina`, a lista inteira, como sempre: é o que o site de antes pede.
+        $paginacao = $pagina === null ? [] : ['pagina' => max(1, $pagina), 'ha_mais' => $sessoes->count() > self::POR_PAGINA];
+        if ($pagina !== null) {
+            $sessoes = $sessoes->take(self::POR_PAGINA);
+        }
         if ($sessoes->isEmpty()) {
-            return ['sessoes' => []];
+            return ['sessoes' => []] + $paginacao;
         }
 
-        $pesagens = $this->pesagensDosAnimais(DB::table('pesagens')->where('fazenda_id', $fazendaId)->distinct()->pluck('animal_id')->all());
+        // O ganho pede todas as pesagens dos animais destas sessões, e só deles.
+        $pesagens = $this->pesagensDosAnimais(DB::table('pesagens')->whereIn('sessao_pesagem_id', $sessoes->pluck('id'))->distinct()->pluck('animal_id')->all());
         $ganhos = self::ganhos($pesagens);
         $porSessao = $pesagens->filter(fn ($p) => $p->sessao_pesagem_id !== null)->groupBy('sessao_pesagem_id');
 
-        return ['sessoes' => $this->itens($fazendaId, $sessoes, $porSessao, $ganhos)];
+        return ['sessoes' => $this->itens($fazendaId, $sessoes, $porSessao, $ganhos)] + $paginacao;
     }
 
     /** @return array{sessao: array<string, mixed>, animais: list<array<string, mixed>>} */
