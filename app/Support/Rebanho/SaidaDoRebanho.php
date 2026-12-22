@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\DB;
  * protocolos dos animais que saem ficam "não feitas" (`nao_feita_em`, `saida_tipo`, `saida_id`) e
  * o protocolo ganha `interrompido_em`. O protocolo com mais de um animal só fecha quando nenhum
  * animal dele continua no rebanho (LC27): a saída que tira o último é a que fica gravada.
- * O protocolo já concluído, e a etapa já feita, não mudam (INV-026).
+ * O protocolo já concluído, e a etapa já feita, não mudam (INV-026). A etapa fechada ainda se marca como feita, com a data até
+ * o dia da saída (QL4, `cumprirEtapa`): aí ela perde os campos de "não feita", e o desfazer da saída não toca nela.
  *
  * `reabrirProtocolos`: todo desfazer de saída o chama. Reabre só as etapas fechadas por aquela
  * saída (`saida_tipo`, `saida_id`), e tira o `interrompido_em` do protocolo que ficou sem etapa
@@ -76,7 +77,11 @@ final class SaidaDoRebanho
             ->update(['nao_feita_em' => null, 'saida_tipo' => null, 'saida_id' => null, 'updated_at' => now()]);
 
         foreach ($protocolos as $protocolo) {
-            $aindaFechada = DB::table('etapas_protocolo')->where('protocolo_reprodutivo_id', $protocolo)->whereNotNull('nao_feita_em')->exists();
+            // Leitura com trava, que no MySQL lê o valor de agora: o chamador já fez leituras comuns antes de esperar a trava
+            // dos animais, e a foto dele pode ser de antes de o `cumprirEtapa` marcar uma etapa fechada (QL4). Uma etapa por
+            // vez, pela chave: trava só a linha, sem segurar o intervalo do índice. As etapas nascem com o protocolo.
+            $aindaFechada = DB::table('etapas_protocolo')->where('protocolo_reprodutivo_id', $protocolo)->orderBy('id')->pluck('id')
+                ->contains(fn ($etapa) => DB::table('etapas_protocolo')->where('id', $etapa)->lockForUpdate()->value('nao_feita_em') !== null);
             if (! $aindaFechada) {
                 DB::table('protocolos_reprodutivos')->where('id', $protocolo)->update(['interrompido_em' => null, 'updated_at' => now()]);
             }
@@ -84,9 +89,18 @@ final class SaidaDoRebanho
     }
 
     /**
+     * O dia da saída que fechou a etapa, "AAAA-MM-DD", ou null. `nao_feita_em` é coluna DATE, o dia da fazenda já pronto, e não
+     * um instante em UTC como os outros `*_em`: passar por `HojeDaFazenda::diaDe()` devolveria o dia anterior.
+     */
+    public static function diaDaSaida(object $etapa): ?string
+    {
+        return $etapa->nao_feita_em === null ? null : Carbon::parse((string) $etapa->nao_feita_em)->toDateString();
+    }
+
+    /**
      * A frase da etapa fechada pela saída (LC26): "não feita: a vaca nº 17 saiu do rebanho em 05/12/2026". O animal é o do
      * protocolo que saiu por aquela saída (LC27: a que tirou o último); com mais de um, o de menor id. `$comPrefixo` falso
-     * devolve só "a vaca nº 17 saiu do rebanho em 05/12/2026", para a recusa de cumprir a etapa.
+     * devolve só "a vaca nº 17 saiu do rebanho em 05/12/2026", para a recusa de cumprir a etapa com data depois desse dia.
      *
      * @param  object  $etapa  a linha da etapa (`nao_feita_em`, `saida_tipo`, `saida_id`)
      * @param  array<int, int>  $animalIdsDoProtocolo
@@ -110,7 +124,7 @@ final class SaidaDoRebanho
         $animal = DB::table('animais')->where('id', $animalId)->first(['id', 'sexo', 'categoria']);
 
         $rotulo = RotuloDoAnimal::de($animal->sexo ?? null, $animal->categoria ?? null, $animalId);
-        $dia = Carbon::parse((string) $etapa->nao_feita_em)->format('d/m/Y');
+        $dia = Carbon::createFromFormat('!Y-m-d', self::diaDaSaida($etapa))->format('d/m/Y');
 
         return ($comPrefixo ? 'não feita: ' : '')."{$rotulo} saiu do rebanho em {$dia}";
     }

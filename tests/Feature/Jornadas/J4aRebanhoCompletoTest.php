@@ -369,9 +369,9 @@ class J4aRebanhoCompletoTest extends TestCase
         $this->assertSame('2026-12-12', DB::table('protocolos_reprodutivos')->where('id', $protocolo)->value('interrompido_em'), 'o protocolo fica interrompido');
         $lista = $this->ler('/api/protocolos-reprodutivos')->assertOk()->json('protocolos.0');
         $this->assertSame([null, null, "não feita: a vaca nº {$vacaDoProtocolo} saiu do rebanho em 12/12/2026"], array_column($lista['etapas'], 'nao_feita'));
-        $recusa = Efeitos::de(fn () => $this->chamar('POST', "/api/protocolos-reprodutivos/{$protocolo}/etapas", ['fazenda_id' => $boa, 'tipo_etapa' => 'retirada_ia', 'data_realizada' => '2026-12-12'])->assertStatus(422));
-        $recusa->nadaNovo('15.4 a etapa que faltava é recusada');
-        $this->assertSame("Esta etapa não pode ser feita: a vaca nº {$vacaDoProtocolo} saiu do rebanho em 12/12/2026.", $recusa->retorno->json('mensagem'));
+        $recusa = Efeitos::de(fn () => $this->chamar('POST', "/api/protocolos-reprodutivos/{$protocolo}/etapas", ['fazenda_id' => $boa, 'tipo_etapa' => 'retirada_ia', 'data_realizada' => '2026-12-13'])->assertStatus(422));
+        $recusa->nadaNovo('15.4 a etapa que faltava é recusada com data depois da saída (até o dia dela se marca: QL4)');
+        $this->assertSame("A vaca nº {$vacaDoProtocolo} saiu do rebanho em 12/12/2026. A data não pode ser depois disso.", $recusa->retorno->json('mensagem'));
 
         // ---- 17 Ana arrenda o pasto de João Pereira: R$ 2.250,00 por mês, 24 parcelas -------------------
         Efeitos::de(fn () => $this->acao('/api/fornecedores', ['nome' => 'João Pereira', 'chave_idempotencia' => 'j4a-forn-joao'])->assertCreated())
