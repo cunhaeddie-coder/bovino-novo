@@ -474,6 +474,53 @@ class DividirEJuntarTest extends TestCase
         $this->assertSame($antes, $this->fotografia());
     }
 
+    public function test_quem_entrou_no_lote_novo_e_ja_saiu_dele_nao_segura_o_desfazer_da_divisao(): void
+    {
+        [$operacao, $novo, $leva] = $this->dividirTresDeSeis();
+        $livre = $this->garrote(2890.40)->id;
+        $this->como($this->token)->postJson("/api/lotes/{$novo}/colocar", ['fazenda_id' => $this->fazenda, 'animal_ids' => [$livre], 'chave_idempotencia' => 'entra-e-sai-1'])->assertOk();
+        $this->como($this->token)->postJson("/api/lotes/{$novo}/tirar", ['fazenda_id' => $this->fazenda, 'animal_ids' => [$livre], 'chave_idempotencia' => 'entra-e-sai-2'])->assertOk();
+
+        $this->desfazerOperacao($operacao, 'desfaz-div-saiu')->assertCreated()->assertJsonPath('lote.qtd_animais', 6);
+
+        $this->assertSame(array_fill_keys($leva, $this->lote), $this->lotesDe($leva));
+        $this->assertSame([$livre => null], $this->lotesDe([$livre]));
+        $this->assertSame(['animal_ids' => $leva], json_decode(DB::table('desfazeres')->where('tipo', 'lote_operacao')->sole()->detalhe, true));
+    }
+
+    public function test_quem_entrou_no_lote_novo_e_saiu_do_rebanho_nao_segura_e_fica_sem_lote(): void
+    {
+        [$operacao, $novo, $leva] = $this->dividirTresDeSeis();
+        $morto = $this->garrote(2890.40)->id;
+        $this->como($this->token)->postJson("/api/lotes/{$novo}/colocar", ['fazenda_id' => $this->fazenda, 'animal_ids' => [$morto], 'chave_idempotencia' => 'entra-e-morre'])->assertOk();
+        Animal::findOrFail($morto)->update(['status' => 'morto', 'data_saida' => now()->toDateString()]);
+        $this->assertSame([$morto => $novo], $this->lotesDe([$morto]), 'quem sai do rebanho continua apontando para o lote');
+
+        $this->desfazerOperacao($operacao, 'desfaz-div-morto')->assertCreated()->assertJsonPath('lote.custo_total', '12475.75');
+
+        $this->assertSame(array_fill_keys($leva, $this->lote), $this->lotesDe($leva));
+        $this->assertSame(0, DB::table('animais')->where('lote_id', $novo)->count(), 'nenhum animal aponta para lote desfeito');
+        $this->assertSame('morto', DB::table('animais')->where('id', $morto)->value('status'));
+        $this->assertSame([$morto], json_decode(DB::table('desfazeres')->where('tipo', 'lote_operacao')->sole()->detalhe, true)['ficaram_sem_lote']);
+    }
+
+    public function test_quem_saiu_e_voltou_ao_lote_novo_segura_com_a_data_da_volta(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-09 15:00:00', 'UTC'));
+        [$operacao, $novo] = $this->dividirTresDeSeis();
+        $livre = $this->garrote(2890.40)->id;
+        foreach ([['2026-12-10', 'colocar'], ['2026-12-11', 'tirar'], ['2026-12-13', 'colocar']] as [$dia, $acao]) {
+            $this->travelTo(Carbon::parse("{$dia} 15:00:00", 'UTC'));
+            $this->como($this->token)->postJson("/api/lotes/{$novo}/{$acao}", ['fazenda_id' => $this->fazenda, 'animal_ids' => [$livre], 'chave_idempotencia' => "volta-{$dia}"])->assertOk();
+        }
+        $antes = $this->fotografia();
+
+        $this->desfazerOperacao($operacao, 'desfaz-div-volta')->assertStatus(422)
+            ->assertJsonPath('mensagem', "Não dá para desfazer: o garrote nº {$livre} entrou no lote Garrotes pesados em 13/12/2026, depois da divisão. Para voltar os animais, use Colocar e Tirar.");
+
+        $this->assertSame($antes, $this->fotografia());
+    }
+
     public function test_na_recusa_o_animal_da_operacao_que_mudou_vem_antes_do_que_entrou(): void
     {
         $this->travelTo(Carbon::parse('2026-12-09 15:00:00', 'UTC'));
