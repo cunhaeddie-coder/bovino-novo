@@ -20,9 +20,9 @@ class PesagemController extends Controller
 
     public function index(Request $request, LeiturasDaPesagem $leituras)
     {
-        $dados = $request->validate(['fazenda_id' => ['required', 'integer']]);
+        $dados = $request->validate(['fazenda_id' => ['required', 'integer'], 'pagina' => ['sometimes', 'integer', 'min:1']]);
 
-        return response()->json($leituras->lista($request->user()->id, (int) $dados['fazenda_id']));
+        return response()->json($leituras->lista($request->user()->id, (int) $dados['fazenda_id'], isset($dados['pagina']) ? (int) $dados['pagina'] : null));
     }
 
     public function animais(Request $request, LeiturasDaPesagem $leituras)

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\CompraInsumo;
 use App\Models\ConsumoInsumo;
 use App\Models\Insumo;
 use App\Models\Papel;
@@ -72,10 +73,10 @@ class ConsumoInsumoService
             throw new DomainException('O "Para quê" pode ter no máximo '.self::FINALIDADE_MAXIMA.' letras.');
         }
 
-        return $this->registrar($usuarioId, $fazendaId, $insumoId, $quantidade, $dia->format('Y-m-d'), $chaveIdempotencia, $unidade, $finalidade);
+        return $this->registrar($usuarioId, $fazendaId, $insumoId, $quantidade, $dia->format('Y-m-d'), $chaveIdempotencia, $unidade, $finalidade, true);
     }
 
-    public function registrar(int $usuarioId, int $fazendaId, int $insumoId, float $quantidade, string $dataConsumo, string $chaveIdempotencia, ?string $unidade = null, ?string $finalidade = null): array
+    public function registrar(int $usuarioId, int $fazendaId, int $insumoId, float $quantidade, string $dataConsumo, string $chaveIdempotencia, ?string $unidade = null, ?string $finalidade = null, bool $naoAntesDaPrimeiraCompra = false): array
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
@@ -90,7 +91,7 @@ class ConsumoInsumoService
         }
 
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $insumoId, $quantidade, $dataConsumo, $chaveIdempotencia, $unidade, $finalidade) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $insumoId, $quantidade, $dataConsumo, $chaveIdempotencia, $unidade, $finalidade, $naoAntesDaPrimeiraCompra) {
                 $insumo = Insumo::where('id', $insumoId)
                     ->where('fazenda_id', $fazendaId)
                     ->lockForUpdate()
@@ -112,6 +113,15 @@ class ConsumoInsumoService
                 // LP24: a unidade que a tela mostrou tem de ser a do insumo travado (opcional: o site velho não a manda).
                 if ($unidade !== null && $insumo->unidade !== null && $unidade !== $insumo->unidade) {
                     throw new DomainException("A unidade de {$insumo->nome} mudou para ".UnidadeDoInsumo::nome($insumo->unidade, false).'. Confira a quantidade.');
+                }
+
+                // INV-008 (21/12/2026): o uso direto não vem antes de o insumo existir na fazenda. A compra desfeita não conta.
+                if ($naoAntesDaPrimeiraCompra) {
+                    $primeira = CompraInsumo::where('fazenda_id', $fazendaId)->whereDoesntHave('desfeita')
+                        ->whereHas('itens', fn ($q) => $q->where('insumo_id', $insumoId))->orderBy('data_compra')->first();
+                    if ($primeira !== null && $dataConsumo < $primeira->data_compra->format('Y-m-d')) {
+                        throw new DomainException('A data não pode ser antes da primeira compra ('.$primeira->data_compra->format('d/m/Y').').');
+                    }
                 }
 
                 // INV-035 — recheck dentro da transação, sob lockForUpdate:

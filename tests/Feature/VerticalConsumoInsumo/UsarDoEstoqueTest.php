@@ -143,11 +143,35 @@ class UsarDoEstoqueTest extends TestCase
         $amanha = Carbon::parse(HojeDaFazenda::de($this->fazenda)->data())->addDay()->toDateString();
 
         $this->usar(['data' => $amanha], 'uso-12')->assertStatus(422)->assertJsonPath('mensagem', 'A data não pode ser depois de hoje.');
-        $this->usar(['data' => '2026-11-20', 'quantidade' => 75.5], 'uso-13')->assertStatus(201);
+        $this->usar(['data' => '2026-12-02', 'quantidade' => 75.5], 'uso-13')->assertStatus(201);
         $this->usar(['data' => HojeDaFazenda::de($this->fazenda)->data(), 'quantidade' => 120], 'uso-14')->assertStatus(201);
 
         $this->assertSame(2, DB::table('consumos_insumo')->count());
         $this->assertEquals(8350 - 75.5 - 120, $this->saldo());
+    }
+
+    public function test_a_data_nao_pode_ser_antes_da_primeira_compra_e_no_dia_dela_vale(): void
+    {
+        // A segunda compra lançada é de um dia anterior: a primeira é a da data mais antiga, não a do registro.
+        $this->comprarOk([['insumo_id' => $this->arame, 'quantidade' => 240, 'valor_unitario' => 0.71]], '2026-11-25', 'arame-de-antes');
+
+        $this->usar(['data' => '2026-11-24', 'quantidade' => 75.5], 'uso-antes')->assertStatus(422)
+            ->assertJsonPath('mensagem', 'A data não pode ser antes da primeira compra (25/11/2026).');
+        $this->assertEquals(8590, $this->saldo());
+        $this->assertSame(0, DB::table('consumos_insumo')->count());
+
+        $this->usar(['data' => '2026-11-25', 'quantidade' => 120], 'uso-no-dia')->assertStatus(201);
+        $this->assertEquals(8470, $this->saldo());
+    }
+
+    public function test_a_compra_desfeita_nao_conta_como_a_primeira(): void
+    {
+        $antiga = $this->comprarOk([['insumo_id' => $this->arame, 'quantidade' => 240, 'valor_unitario' => 0.71]], '2026-11-25', 'arame-desfeito');
+        $this->auth()->postJson("/api/compras-insumo/{$antiga}/desfazer", ['fazenda_id' => $this->fazenda, 'motivo' => 'engano', 'chave_idempotencia' => 'desfaz-antiga'])->assertSuccessful();
+
+        $this->usar(['data' => '2026-11-28', 'quantidade' => 75.5], 'uso-entre')->assertStatus(422)
+            ->assertJsonPath('mensagem', 'A data não pode ser antes da primeira compra (01/12/2026).');
+        $this->assertEquals(8350, $this->saldo());
     }
 
     public function test_as_recusas_de_formato_e_de_fazenda_nao_deixam_efeito(): void

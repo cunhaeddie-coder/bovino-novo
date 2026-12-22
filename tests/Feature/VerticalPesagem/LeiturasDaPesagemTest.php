@@ -115,6 +115,28 @@ class LeiturasDaPesagemTest extends TestCase
         $this->assertNull($velha['media_dos_ganhos'], 'sem anterior, sem ganho');
     }
 
+    public function test_a_lista_em_paginas_de_20_da_o_mesmo_que_a_lista_inteira(): void
+    {
+        [$a, $b] = $this->bovinos(2);
+        for ($i = 1; $i <= 23; $i++) {
+            $this->pesar([$i % 2 ? $a : $b => 300 + $i * 1.5], $this->diaAtras(40 - $i), null, "p-{$i}")->assertStatus(201);
+        }
+        $inteira = $this->lista()->assertStatus(200);
+        $this->assertCount(23, $inteira->json('sessoes'));
+        $this->assertArrayNotHasKey('ha_mais', $inteira->json(), 'sem `pagina`, a resposta de sempre');
+
+        $url = "/api/pesagens?fazenda_id={$this->fazenda}&pagina=";
+        $um = $this->auth()->getJson($url.'1')->assertStatus(200)->assertJsonPath('pagina', 1)->assertJsonPath('ha_mais', true);
+        $dois = $this->auth()->getJson($url.'2')->assertStatus(200)->assertJsonPath('pagina', 2)->assertJsonPath('ha_mais', false);
+        $this->assertCount(20, $um->json('sessoes'));
+        // Os ganhos da 1ª página dependem de pesagens que estão na 2ª: têm de sair iguais.
+        $this->assertSame($inteira->json('sessoes'), array_merge($um->json('sessoes'), $dois->json('sessoes')));
+        $this->assertNotNull($um->json('sessoes.19.media_dos_ganhos'));
+
+        $this->auth()->getJson($url.'3')->assertStatus(200)->assertJsonPath('sessoes', [])->assertJsonPath('ha_mais', false);
+        $this->auth()->getJson($url.'0')->assertStatus(422);
+    }
+
     public function test_a_media_dos_ganhos_so_conta_quem_tem_anterior(): void
     {
         [$a, $b, $c] = $this->bovinos(3);
