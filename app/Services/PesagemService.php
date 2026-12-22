@@ -154,7 +154,7 @@ class PesagemService
             throw new DomainException('A data não pode ser depois de hoje.');
         }
         // O dia escolhido com a hora do relógio da fazenda (DAr11); o atalho guarda a hora que veio.
-        // A hora do aparelho (a pesagem direta de quem opera, LVQ7): do mesmo dia e não depois do agora da fazenda.
+        // A hora do aparelho (a pesagem direta de quem opera, LVQ7): do mesmo dia; adiantada até a folga, vale o agora da fazenda.
         $doAparelho = EnvioDoCampoService::instanteDoAparelho($dados['terminado_em'] ?? null, $dia, $hoje);
         $instante = $dataPesagemDoAtalho ?? $doAparelho ?? ($dia.' '.substr($hoje->agora(), 11));
         $loteId = isset($dados['lote_id']) ? (int) $dados['lote_id'] : null;
