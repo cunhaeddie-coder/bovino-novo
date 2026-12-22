@@ -14,13 +14,16 @@ use App\Models\Titular;
 use App\Models\Usuario;
 use App\Models\Venda;
 use App\Services\ConfirmacaoPrenhezService;
+use App\Services\CorrecaoCadastroService;
 use App\Services\Desfazer\DesfazerNascimentoService;
 use App\Services\MarcacaoCioService;
 use App\Services\MorteService;
 use App\Services\NascimentoService;
 use App\Services\NegociacaoService;
+use App\Services\NomeDoAnimalService;
 use App\Services\OutboxService;
 use App\Services\PesagemService;
+use App\Services\SeparacaoVendaService;
 use App\Services\TransferenciaFazendaService;
 use App\Services\VendaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -260,6 +263,36 @@ class DesfazerCompraTest extends TestCase
         $this->recusadoSemEfeito($c['compra'], "Não dá para desfazer: o garrote nº {$animal} tomou Vacina contra aftosa em 05/12/2026. Desfaça a vacina antes.", [
             'tipo' => 'evento_saude', 'id' => $evento, 'animal_id' => $animal, 'data' => '2026-12-05',
         ]);
+    }
+
+    public function test_a_separacao_aberta_segura_o_desfazer_e_cancelada_deixa_passar(): void
+    {
+        $c = $this->comprarGarrotes();
+        $animal = $c['animais'][3];
+        $separacao = app(SeparacaoVendaService::class)->registrar($this->usuarioId, $this->fazenda, [$animal, $c['animais'][4]], 6150.00, '2026-12-05', 'separacao-1', 'Frigorífico Rio Verde')['separacao'];
+
+        $this->recusadoSemEfeito($c['compra'], "Não dá para desfazer: o garrote nº {$animal} está separado para venda desde 05/12/2026. Cancele a separação antes.", [
+            'tipo' => 'separacao_venda', 'id' => $separacao->id, 'animal_id' => $animal, 'data' => '2026-12-05',
+        ]);
+
+        // controle: a mesma separação cancelada deixa a compra se desfazer
+        app(SeparacaoVendaService::class)->cancelar($this->usuarioId, $separacao->id, 'o comprador desistiu', 'separacao-1-cancelar');
+        $this->desfazerCompra($c['compra'], 'desfaz-depois-de-cancelar')->assertStatus(201);
+        $this->assertSame(['desfeito'], DB::table('animais')->whereIn('id', $c['animais'])->pluck('status')->unique()->values()->all());
+    }
+
+    public function test_nome_brinco_e_correcao_de_cadastro_nao_seguram_o_desfazer(): void
+    {
+        $c = $this->comprarGarrotes();
+        [$a, $b, $d] = [$c['animais'][0], $c['animais'][1], $c['animais'][2]];
+        app(NomeDoAnimalService::class)->nomear($this->usuarioId, $this->fazenda, $a, 'Trovão', 'nome-1');
+        app(CorrecaoCadastroService::class)->corrigir($this->usuarioId, $this->fazenda, $b, ['identificacao' => '2041'], 'brinco errado', 'corrige-brinco');
+        app(CorrecaoCadastroService::class)->corrigir($this->usuarioId, $this->fazenda, $d, ['raca' => 'Girolando'], null, 'corrige-raca');
+        $this->assertSame(['Trovão', '2041', 'Girolando'], [DB::table('animais')->where('id', $a)->value('nome'), DB::table('animais')->where('id', $b)->value('identificacao'), DB::table('animais')->where('id', $d)->value('raca')]);
+
+        $this->desfazerCompra($c['compra'], 'desfaz-com-nome')->assertStatus(201);
+
+        $this->assertSame(['desfeito'], DB::table('animais')->whereIn('id', $c['animais'])->pluck('status')->unique()->values()->all());
     }
 
     public function test_recusa_a_pesagem(): void

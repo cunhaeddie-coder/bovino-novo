@@ -29,7 +29,7 @@ use Tests\TestCase;
  *  - Passo 3: o "piquete da mãe" pede um piquete, que a DE20 não cria: a Estrela vai a "Piquete Maternidade" antes do parto.
  *  - Passo 11: "3 novilhas, uma do lote" pede 3 novilhas; só 2 fêmeas foram desmamadas no passo 4 (e uma virou vaca no 5). O teste desmama mais 2 e forma o
  *    lote "Novilhas" com uma delas antes de transferir.
- *  - Passo 12: os 4 separados são 4 machos nascidos na fazenda (2 desmamados, de R$ 1.950,00, e 2 ainda bezerros, de custo zero); os 3 que saem e o quarto, que volta a ficar livre.
+ *  - Passo 12: os 4 separados são 4 machos nascidos na fazenda (um desmamado no passo 4, de R$ 1.950,00, um desmamado no 11.0 com o valor novo de R$ 2.100,00 e 2 ainda bezerros, de custo zero; os 3 que saem têm custos diferentes: 1.950,00, 2.100,00 e zero, CPV 4.050,00); os 3 que saem e o quarto, que volta a ficar livre.
  *    O passo 13 emite a GTA de 2 dos garrotes comprados (a frase do bem é "boi" só para o macho adulto; aqui o rótulo não é conferido). A venda da
  *    GTA, ao ser corrigida, grava só a diferença: o lançamento contrário de R$ 1.180,00 (a Carteira soma 7.900,00 - 1.180,00 = 6.720,00).
  *  - Passo 16: a DE20 pede só "desliga um funcionário"; o teste o contrata antes (16.1) pela rota, e o "Desligado em" é conferido na leitura.
@@ -175,7 +175,7 @@ class J4aRebanhoCompletoTest extends TestCase
 
         // ---- 4 Bruno desmama 2 machos e 2 fêmeas nascidos na fazenda --------------------------
         $this->usarSessao($sessaoBruno);
-        $desmamados = [$machos[0], $machos[1], $femeas[0], $femeas[1]];
+        $desmamados = [$machos[0], $machos[4], $femeas[0], $femeas[1]];
         Efeitos::de(fn () => $this->acao('/api/desmamas', ['animal_ids' => $desmamados, 'data' => '2026-12-10', 'chave_idempotencia' => 'j4a-desmama'])->assertCreated())
             ->exatamente(['desmamas' => 1], ['desmama_registrada'], '4 a desmama');
         Efeitos::de(fn () => $this->acao('/api/desmamas', ['animal_ids' => $desmamados, 'data' => '2026-12-10', 'chave_idempotencia' => 'j4a-desmama'])->assertOk()->assertJsonPath('reenvio_detectado', true))->nadaNovo('4 reenvio da desmama');
@@ -186,7 +186,7 @@ class J4aRebanhoCompletoTest extends TestCase
         $this->assertSame(['jovem'], $linhas->pluck('categoria')->unique()->values()->all());
         $this->assertSame(['1950.00', '1950.00', '1780.00', '1780.00'], $linhas->pluck('custo_aquisicao')->map(fn ($v) => $this->d($v))->all());
         $this->assertSame([1], $linhas->pluck('custo_e_estimativa')->map(fn ($v) => (int) $v)->unique()->values()->all(), 'marcados "estimado"');
-        $this->assertSame(['0.00'], DB::table('animais')->whereIn('id', [$machos[2], $femeas[2]])->pluck('custo_aquisicao')->map(fn ($v) => $this->d($v))->unique()->values()->all(), 'quem não desmamou fica com custo zero');
+        $this->assertSame(['0.00'], DB::table('animais')->whereIn('id', [$machos[1], $machos[2], $femeas[2]])->pluck('custo_aquisicao')->map(fn ($v) => $this->d($v))->unique()->values()->all(), 'quem não desmamou fica com custo zero');
 
         // ---- 5 Ana muda uma novilha para vaca, corrige a raça de um garrote e dá o brinco 2041 ----
         $this->usarSessao($sessaoAna);
@@ -281,9 +281,15 @@ class J4aRebanhoCompletoTest extends TestCase
         $this->assertSame(0, DB::table('obrigacoes_financeiras')->where('valor', 5900)->count(), 'a troca não cria conta nenhuma');
 
         // ---- 11 Ana transfere 3 novilhas, uma delas do lote, para a Santa Luzia ----------------------
+        // O valor de desmama do macho sobe para R$ 2.100,00: o garrote desmamado agora (machos[1]) custa diferente do desmamado no passo 4 (R$ 1.950,00)
+        // e do que não desmamou (custo zero): os 3 que saem na separação do passo 12 têm custos diferentes entre si (R3).
+        Efeitos::de(fn () => $this->chamar('PUT', '/api/configuracoes/desmama', [
+            'fazenda_id' => $boa, 'valor_macho' => 2100.00, 'valor_femea' => 1780.00, 'chave_idempotencia' => 'j4a-desmama-valor-2',
+        ])->assertOk())->exatamente(['configuracao_fazenda_historico' => 1], ['configuracao_fazenda_alterada'], '11.0 o valor de desmama do macho sobe para R$ 2.100,00');
         $this->usarSessao($sessaoBruno);
-        Efeitos::de(fn () => $this->acao('/api/desmamas', ['animal_ids' => [$femeas[2], $femeas[3]], 'data' => '2026-12-11', 'chave_idempotencia' => 'j4a-desmama-2'])->assertCreated())
-            ->exatamente(['desmamas' => 1], ['desmama_registrada'], '11.0 mais duas novilhas desmamadas');
+        Efeitos::de(fn () => $this->acao('/api/desmamas', ['animal_ids' => [$machos[1], $femeas[2], $femeas[3]], 'data' => '2026-12-11', 'chave_idempotencia' => 'j4a-desmama-2'])->assertCreated())
+            ->exatamente(['desmamas' => 1], ['desmama_registrada'], '11.0 um garrote e mais duas novilhas desmamadas');
+        $this->assertSame(['2100.00', '1780.00', '1780.00'], DB::table('animais')->whereIn('id', [$machos[1], $femeas[2], $femeas[3]])->orderBy('id')->pluck('custo_aquisicao')->map(fn ($v) => $this->d($v))->all(), '11.0 o garrote leva o valor novo; as novilhas, o das fêmeas');
         $this->usarSessao($sessaoAna);
         Efeitos::de(fn () => $this->acao('/api/lotes', ['nome' => 'Novilhas', 'animal_ids' => [$femeas[1]], 'chave_idempotencia' => 'j4a-lote-novilhas'])->assertCreated())
             ->exatamente(['lote_historico' => 1, 'lotes' => 1], ['lote_criado'], '11.0 o lote das novilhas');
@@ -326,6 +332,11 @@ class J4aRebanhoCompletoTest extends TestCase
         $this->assertSame(['concluida', '8400.00', '11000.00'], [$sepLinha->status, $this->d($sepLinha->valor_final), $this->d($sepLinha->valor_total)], 'o combinado fica como estava');
         $vendaSep = DB::table('vendas')->where('id', $sepLinha->venda_id)->first();
         $this->assertSame(['8400.00', '2026-12-11'], [$this->d($vendaSep->valor_bruto), substr((string) $vendaSep->data_venda, 0, 10)], 'a venda nasce com o valor final e o dia escolhido');
+        // O CPV da separação: o custo de cada um dos 3 (R$ 1.950,00, R$ 2.100,00 e zero, todos diferentes) sai do rebanho e fica gravado na venda.
+        $custosDaSeparacao = DB::table('venda_animal')->where('venda_id', $vendaSep->id)->pluck('custo', 'animal_id')->map(fn ($v) => $this->d($v))->all();
+        $this->assertSame(['1950.00', '2100.00', '0.00'], [$custosDaSeparacao[$machos[0]], $custosDaSeparacao[$machos[1]], $custosDaSeparacao[$machos[2]]], 'cada animal que sai leva o próprio custo');
+        $this->assertSame('4050.00', $this->d($vendaSep->cpv), 'o CPV da separação é a soma dos 3 custos (1.950,00 + 2.100,00 + 0,00)');
+        $this->assertSame('4350.00', $this->d($vendaSep->receita_liquida + $vendaSep->deducao_fiscal), 'receita líquida + dedução = 8.400,00 - CPV 4.050,00');
         $this->assertSame(['vendido'], DB::table('animais')->whereIn('id', $quemSaiu)->pluck('status')->unique()->values()->all());
         $this->assertSame(['2026-12-11'], DB::table('animais')->whereIn('id', $quemSaiu)->pluck('data_saida')->map(fn ($d) => substr((string) $d, 0, 10))->unique()->values()->all());
         $this->assertSame(['ativo', null], [DB::table('animais')->where('id', $machos[3])->value('status'), DB::table('animais')->where('id', $machos[3])->value('data_saida')], 'o quarto volta a ficar livre');

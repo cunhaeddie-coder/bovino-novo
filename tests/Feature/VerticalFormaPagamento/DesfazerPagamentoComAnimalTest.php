@@ -12,6 +12,7 @@ use App\Models\Venda;
 use App\Services\Desfazer\DesfazerNascimentoService;
 use App\Services\NascimentoService;
 use App\Services\OutboxService;
+use App\Services\ProtocoloReprodutivoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -120,6 +121,38 @@ class DesfazerPagamentoComAnimalTest extends TestCase
         $this->assertSame($diaDoPagamento, $this->lancamentoDe($dif, ':desfeito')->data_lancamento->toDateString(), 'na data em que a diferença foi paga');
         $this->assertSame('saida', $this->lancamentoDe($troca, ':desfeito')->tipo, 'a parcela da troca, na venda, também volta (um contrário por pagamento desfeito)');
         $this->assertSame(6, Lancamento::count(), 'três pagamentos, três contrários');
+    }
+
+    public function test_o_protocolo_fechado_pelo_pagamento_com_animal_reabre_ao_desfazer_e_o_dos_outros_nao_muda(): void
+    {
+        [$fazenda, $usuario, $token] = $this->fazendaComDono('jose@x.com');
+        $piquete = $this->piquete($fazenda, 'Sede');
+        $vaca = $this->animal($fazenda, 2310.70, $piquete->id);
+        $outra = $this->animal($fazenda, 1875.15, $piquete->id);
+        $vaca->update(['sexo' => 'femea', 'categoria' => 'adulto']);
+        $outra->update(['sexo' => 'femea', 'categoria' => 'adulto']);
+        $servico = app(ProtocoloReprodutivoService::class);
+        $protocoloDaVaca = $servico->iniciar($usuario, $fazenda, [$vaca->id], $this->hoje($fazenda).' 08:00:00', 'protocolo-da-vaca')['protocolo']->id;
+        $protocoloDaOutra = $servico->iniciar($usuario, $fazenda, [$outra->id], $this->hoje($fazenda).' 08:00:00', 'protocolo-da-outra')['protocolo']->id;
+        $fechadas = fn (int $protocolo) => DB::table('etapas_protocolo')->where('protocolo_reprodutivo_id', $protocolo)->whereNotNull('nao_feita_em')->count();
+
+        $p = $this->parcela($fazenda, 'a_pagar', 1480.35, 'Frete #9');
+        $this->liquidar($token, $p->id, ['meio' => 'especie', 'animal_id' => $vaca->id, 'valor_animal' => 2790.60, 'acerto_diferenca' => 'dinheiro'])->assertOk();
+        $venda = $this->vendaDaTroca($p);
+        $etapasDaVaca = DB::table('etapas_protocolo')->where('protocolo_reprodutivo_id', $protocoloDaVaca)->whereNotNull('nao_feita_em')->get();
+        $this->assertSame(2, $etapasDaVaca->count(), 'o pagamento fecha as etapas abertas do protocolo da vaca entregue');
+        $this->assertSame(['venda'], $etapasDaVaca->pluck('saida_tipo')->unique()->all());
+        $this->assertSame([(int) $venda->id], $etapasDaVaca->pluck('saida_id')->map(fn ($id) => (int) $id)->unique()->all());
+        $this->assertNotNull(DB::table('protocolos_reprodutivos')->where('id', $protocoloDaVaca)->value('interrompido_em'));
+        $this->assertSame(0, $fechadas($protocoloDaOutra));
+
+        $this->desfazer($token, $p->id)->assertStatus(201);
+
+        $this->assertSame(0, $fechadas($protocoloDaVaca), 'as etapas que a saída fechou voltam a ficar abertas');
+        $this->assertSame(0, DB::table('etapas_protocolo')->where('protocolo_reprodutivo_id', $protocoloDaVaca)->whereNotNull('saida_tipo')->count());
+        $this->assertNull(DB::table('protocolos_reprodutivos')->where('id', $protocoloDaVaca)->value('interrompido_em'));
+        $this->assertSame(0, $fechadas($protocoloDaOutra), 'o protocolo do outro animal não muda');
+        $this->assertNull(DB::table('protocolos_reprodutivos')->where('id', $protocoloDaOutra)->value('interrompido_em'));
     }
 
     public function test_a_troca_e_a_diferenca_pedidas_direto_so_se_desfazem_pela_parcela_de_origem(): void

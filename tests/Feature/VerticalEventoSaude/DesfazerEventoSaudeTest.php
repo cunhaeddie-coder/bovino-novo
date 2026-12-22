@@ -12,6 +12,9 @@ use App\Models\Usuario;
 use App\Services\AuthService;
 use App\Services\EstoqueDoInsumo;
 use App\Services\EventoSaudeService;
+use App\Services\GtaService;
+use App\Services\PesagemService;
+use App\Services\VendaService;
 use App\Support\HojeDaFazenda;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -110,6 +113,24 @@ class DesfazerEventoSaudeTest extends TestCase
         $this->assertSame($evento->consumo_insumo_id, (int) $doConsumo->registro_id);
         $this->assertSame('desfaz-1:consumo', $doConsumo->chave_idempotencia);
         $this->assertSame(2, DB::table('desfazeres')->count());
+    }
+
+    /** DE12: nada segura o desfazer da saúde; nem a pesagem, nem a venda, nem a GTA emitida depois da vacina (LC23). */
+    public function test_nada_segura_o_desfazer_nem_a_pesagem_nem_a_venda_nem_a_gta_depois_da_vacina(): void
+    {
+        $evento = $this->vacinar(3, 27.5, 'saude-nada-segura');
+        $animais = EventoSaude::findOrFail($evento->id)->animal_ids;
+        $this->assertCount(3, $animais);
+        app(PesagemService::class)->registrar($this->usuario, $this->fazenda, $animais[0], 431.5, '2026-12-05', 'pesagem-depois');
+        app(GtaService::class)->registrar($this->usuario, $this->fazenda, [$animais[1]], 'Frigorífico Pantanal', 1, 4720.00, '2026-12-06 08:00:00', 'gta-depois');
+        app(VendaService::class)->registrar($this->usuario, $this->fazenda, [$animais[2]], 3890.00, '2026-12-07 10:00:00', 'venda-depois');
+        $this->assertEqualsWithDelta(72.5, $this->estoque(), 0.001);
+
+        $this->desfazer($evento->id, 'desfaz-com-fatos-depois')->assertStatus(201);
+
+        $this->assertEqualsWithDelta(100.0, $this->estoque(), 0.001, 'o insumo volta ao estoque');
+        $this->assertSame(1, DB::table('desfazeres')->where('tipo', 'evento_saude')->count());
+        $this->assertSame(['ativo', 'ativo', 'vendido'], Animal::whereIn('id', $animais)->orderBy('id')->pluck('status')->all(), 'os fatos de depois ficam como estavam');
     }
 
     /** INV-026: o fato original não muda nem some. */
