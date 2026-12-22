@@ -24,6 +24,8 @@ class PropostaFreteService
 
     private const FRASE_NAO_ABERTO = 'Este pedido não está mais aberto.';
 
+    private const FRASE_DATA_PASSOU = 'A data deste pedido já passou, e ninguém foi contratado. Cancele o pedido ou peça de novo.';
+
     private const FRASE_NAO_APROVADO = 'Seu cadastro de motorista ainda não foi aprovado.';
 
     public function __construct(private readonly EmailsDoFrete $emails) {}
@@ -177,6 +179,11 @@ class PropostaFreteService
             }
             if ($ordem->status !== 'aguardando_lance') {
                 throw new DomainException('Este pedido foi cancelado e não pode mais ser contratado.');
+            }
+            // FR1: o pedido com a data passada não recebe lance nem se contrata; no próprio dia ainda vale. O reenvio de uma contratação
+            // já feita respondeu acima, e o pedido antigo, sem a data, segue como era.
+            if ($ordem->data_desejada !== null && $ordem->data_desejada->format('Y-m-d') < $hoje->data()) {
+                throw new DomainException(self::FRASE_DATA_PASSOU);
             }
             if ($proposta->status === 'retirada') {
                 throw new DomainException('Este lance foi retirado pelo motorista.');
