@@ -43,6 +43,9 @@ class EnvioDoCampoService
 
     public const MAXIMO_DO_TEXTO = 500;
 
+    /** O relógio do aparelho adiantado até isto não recusa: vale o agora da fazenda (LVQ7, produtor, 22/12/2026). */
+    public const FOLGA_DO_RELOGIO_EM_MINUTOS = 5;
+
     public const FRASE_DO_ALVO = 'Escolha sobre o quê: um animal, um lote, um piquete ou outra coisa.';
 
     public const FRASE_DA_CHAVE = 'A chave de reenvio já pertence a outro envio: nenhum efeito aplicado.';
@@ -256,7 +259,10 @@ class EnvioDoCampoService
         return [...$f, 'animais' => array_column($pesagens, 'animal_id'), 'conteudo' => ['pesagens' => $pesagens, 'lote_id' => $loteId]];
     }
 
-    /** O instante do aparelho: do mesmo dia do fato e não depois do agora da fazenda (LVQ7). Sem ele, nulo. */
+    /**
+     * O instante do aparelho, do mesmo dia do fato (LVQ7). Sem ele, nulo. O relógio do celular anda alguns segundos na frente do servidor, e
+     * o envio com sinal chega na hora: adiantado até a folga, grava o agora da fazenda (nunca uma hora futura); acima dela, recusa.
+     */
     public static function instanteDoAparelho(mixed $instante, string $dia, HojeDaFazenda $hoje): ?string
     {
         if ($instante === null || $instante === '') {
@@ -267,11 +273,13 @@ class EnvioDoCampoService
         } catch (\Throwable) {
             throw new DomainException('A hora do aparelho não confere com o dia do envio.');
         }
-        if (substr($texto, 0, 10) !== $dia || $texto > $hoje->agora()) {
+        $agora = $hoje->agora();
+        $limite = Carbon::parse($agora)->addMinutes(self::FOLGA_DO_RELOGIO_EM_MINUTOS)->format('Y-m-d H:i:s');
+        if (substr($texto, 0, 10) !== $dia || $texto > $limite) {
             throw new DomainException('A hora do aparelho não confere com o dia do envio.');
         }
 
-        return $texto;
+        return min($texto, $agora);
     }
 
     /**

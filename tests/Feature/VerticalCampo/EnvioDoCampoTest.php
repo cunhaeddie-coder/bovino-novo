@@ -221,6 +221,43 @@ class EnvioDoCampoTest extends TestCase
         $this->assertSame($antes, $this->retratoDaPesagem());
     }
 
+    /** LVQ7 (22/12/2026): o relógio do celular adiantado até 5 minutos não recusa, e a hora gravada é a da fazenda, nunca uma futura. */
+    public function test_o_relogio_do_aparelho_adiantado_ate_cinco_minutos_entra_com_a_hora_da_fazenda(): void
+    {
+        [$a, $b] = $this->bovinos(2);
+        // O agora da fazenda: 12:00:00 em Brasília.
+        $hoje = '2026-12-08';
+
+        $this->como('vaqueiro')->enviarPesagem([$a => 301.5, $b => 322.25], 'adiantado-12s', ['dia' => $hoje, 'terminado_em' => "{$hoje} 12:00:12"])->assertStatus(201);
+        $this->como('vaqueiro')->contar('adiantado-5min', ['dia' => $hoje, 'terminado_em' => "{$hoje} 12:05:00"])->assertStatus(201);
+        $this->como('vaqueiro')->contar('atrasado', ['dia' => $hoje, 'terminado_em' => "{$hoje} 11:58:47"])->assertStatus(201);
+        $this->como('gerente')->pesar([$a => 303.75], $hoje, null, 'direta-adiantada', ['terminado_em' => "{$hoje} 12:03:20"])->assertStatus(201);
+
+        $gravada = fn (string $chave) => substr((string) DB::table('envios_campo')->where('chave_idempotencia', $chave)->value('terminado_em'), 0, 19);
+        $this->assertSame("{$hoje} 12:00:00", $gravada('adiantado-12s'));
+        $this->assertSame("{$hoje} 12:00:00", $gravada('adiantado-5min'));
+        $this->assertSame("{$hoje} 11:58:47", $gravada('atrasado'), 'a hora que já passou fica como veio');
+        $this->assertSame("{$hoje} 12:00:00", substr((string) DB::table('pesagens')->where('peso', 303.75)->value('data_pesagem'), 0, 19));
+
+        // O mesmo envio de novo, um minuto depois: vale um só, e a hora gravada não muda.
+        Carbon::setTestNow('2026-12-08 15:01:00');
+        $this->como('vaqueiro')->enviarPesagem([$a => 301.5, $b => 322.25], 'adiantado-12s', ['dia' => $hoje, 'terminado_em' => "{$hoje} 12:00:12"])->assertStatus(200)->assertJsonPath('reenvio_detectado', true);
+        $this->assertSame("{$hoje} 12:00:00", $gravada('adiantado-12s'));
+        $this->assertSame(1, DB::table('envios_campo')->where('chave_idempotencia', 'adiantado-12s')->count());
+    }
+
+    public function test_o_relogio_adiantado_alem_da_folga_ou_de_outro_dia_continua_recusado(): void
+    {
+        [$a] = $this->bovinos(1);
+        $antes = $this->retratoDoCampo();
+        $frase = ['mensagem' => 'A hora do aparelho não confere com o dia do envio.'];
+
+        $this->como('vaqueiro')->enviarPesagem([$a => 298.5], 'alem-da-folga', ['dia' => '2026-12-08', 'terminado_em' => '2026-12-08 12:05:01'])->assertStatus(422)->assertJson($frase);
+        $this->como('vaqueiro')->contar('outro-dia', ['dia' => '2026-12-07', 'terminado_em' => '2026-12-08 12:00:12'])->assertStatus(422)->assertJson($frase);
+
+        $this->assertSame($antes, $this->retratoDoCampo());
+    }
+
     /** VC5 = A: quem saiu da equipe recebe a recusa uniforme, sem efeito, no envio que estava guardado no celular. */
     public function test_o_envio_do_vaqueiro_tirado_da_equipe_recebe_a_recusa_uniforme(): void
     {
