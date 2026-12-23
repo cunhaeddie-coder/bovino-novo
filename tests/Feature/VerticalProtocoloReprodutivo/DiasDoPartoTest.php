@@ -4,10 +4,15 @@ namespace Tests\Feature\VerticalProtocoloReprodutivo;
 
 use App\Models\Animal;
 use App\Models\ConfiguracaoFazenda;
+use App\Models\Fazenda;
+use App\Models\Papel;
 use App\Models\ProtocoloReprodutivo;
+use App\Models\Titular;
 use App\Services\NascimentoService;
+use App\Services\TransferenciaFazendaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use Tests\Concerns\PreparaRebanhoDoPacote2;
 use Tests\TestCase;
@@ -73,5 +78,39 @@ class DiasDoPartoTest extends TestCase
         $this->protocolo([$antes, $depois, $semParto], '2027-01-10', 'p-3')->assertStatus(422)
             ->assertJsonPath('mensagem', "A vaca nº {$depois} pariu em 20/12/2026. Na inseminação, em 19/01/2027, serão 30 dias. O costume é esperar 60. Começar mesmo assim?")
             ->assertJsonPath('pergunta.animal_ids', [$depois, $antes]);
+    }
+
+    public function test_no_empate_de_dias_a_frase_e_a_da_vaca_de_menor_numero(): void
+    {
+        $menor = $this->animal()->id;
+        $maior = $this->animal()->id;
+        // O parto da vaca de maior número é lançado primeiro, e ela vai primeiro no pedido: nada disso decide.
+        foreach ([$maior, $menor] as $vaca) {
+            app(NascimentoService::class)->registrar($this->bruno, $this->fazenda, [['mae_id' => $vaca, 'sexo' => 'femea']], '2026-12-18', "parto-{$vaca}");
+        }
+        $folgada = $this->parida('2026-12-10')->id;
+
+        $this->protocolo([$folgada, $maior, $menor], '2027-01-10', 'p-4')->assertStatus(422)
+            ->assertJsonPath('mensagem', "A vaca nº {$menor} pariu em 18/12/2026. Na inseminação, em 19/01/2027, serão 32 dias. O costume é esperar 45. Começar mesmo assim?")
+            ->assertJsonPath('pergunta.animal_ids', [$menor, $maior, $folgada]);
+        $this->assertSame(0, ProtocoloReprodutivo::count());
+    }
+
+    public function test_a_vaca_transferida_leva_o_parto_da_fazenda_de_origem(): void
+    {
+        $titular = Titular::create(['documento' => '52998224725', 'tipo_documento' => 'cpf'])->id;
+        $destino = Fazenda::create(['nome' => 'Fazenda Lagoa Funda', 'titular_id' => $titular])->id;
+        Fazenda::whereKey($this->fazenda)->update(['titular_id' => $titular]);
+        Papel::create(['usuario_id' => $this->bruno, 'fazenda_id' => $destino, 'papel' => 'dono']);
+        $vaca = $this->parida('2026-12-12')->id;
+        app(TransferenciaFazendaService::class)->transferir($this->bruno, $this->fazenda, $destino, [$vaca], 'transfere-parida');
+        $novo = (int) DB::table('transferencia_animal')->where('animal_origem_id', $vaca)->value('animal_destino_id');
+
+        $this->fazenda = $destino;
+        $this->protocolo([$novo], '2027-01-12', 'p-5')->assertStatus(422)
+            ->assertJsonPath('mensagem', "A vaca nº {$novo} pariu em 12/12/2026. Na inseminação, em 21/01/2027, serão 40 dias. O costume é esperar 45. Começar mesmo assim?")
+            ->assertJsonPath('codigo', 'protocolo_pede_confirmacao')
+            ->assertJsonPath('pergunta.animal_ids', [$novo]);
+        $this->assertSame(0, ProtocoloReprodutivo::count());
     }
 }

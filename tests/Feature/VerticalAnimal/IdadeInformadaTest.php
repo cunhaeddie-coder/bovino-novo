@@ -129,6 +129,36 @@ class IdadeInformadaTest extends TestCase
         $this->assertSame(['rebanho_existente', 'troca'], InformacaoDeIdade::orderBy('id')->pluck('origem')->all());
     }
 
+    public function test_a_idade_fora_de_0_a_240_e_recusada_na_troca_e_no_rebanho_existente_sem_gravar_nada(): void
+    {
+        $sai = $this->animal()->id;
+        $grupo = fn (int $quantidade, int $valor, mixed $idade) => [
+            'quantidade' => $quantidade, 'sexo' => 'femea', 'categoria' => 'adulto', 'valor_por_cabeca' => $valor, 'idade_na_chegada_meses' => $idade,
+        ];
+        $retrato = fn () => $this->fotografia() + $this->contas() + [
+            'entradas' => DB::table('entradas_patrimonio_inicial')->count(),
+            'trocas' => DB::table('trocas_animais')->count(),
+            'idades' => DB::table('informacoes_de_idade')->count() + DB::table('informacao_idade_animais')->count(),
+        ];
+        $antes = $retrato();
+        $frase = 'Grupo 2: a idade tem de ser um número inteiro de meses, de 0 a 240.';
+
+        foreach ([-1, 241, 12.5, '12,5'] as $i => $idade) {
+            $this->auth()->postJson('/api/patrimonio-inicial', [
+                'fazenda_id' => $this->fazenda, 'data_referencia' => '2027-02-10', 'chave_idempotencia' => "rebanho-fora-{$i}",
+                'grupos' => [$grupo(1, 3150, 29), $grupo(2, 2275, $idade)],
+            ])->assertStatus(422)->assertJsonPath('mensagem', $frase);
+
+            $this->auth()->postJson('/api/trocas', [
+                'fazenda_id' => $this->fazenda, 'contraparte' => 'Sítio Novo', 'data' => '2027-03-05', 'animal_ids' => [$sai],
+                'grupos' => [$grupo(1, 1850, 17), $grupo(1, 1640, $idade)],
+                'valor_combinado' => 3490, 'chave_idempotencia' => "troca-fora-{$i}",
+            ])->assertStatus(422)->assertJsonPath('mensagem', $frase);
+        }
+
+        $this->assertSame($antes, $retrato());
+    }
+
     public function test_desfazer_a_compra_com_idade_funciona_e_a_informacao_fica(): void
     {
         $compra = $this->compra([$this->grupo(2, 2050, 14)])->assertCreated()->json('compra.id');
