@@ -363,7 +363,16 @@ class NegociacaoService
         ];
     }
 
-    private function cancelarNegociacao(Negociacao $negociacao, ?int $fazendaQueCancelaId, string $motivo, ?int $usuarioId): void
+    /**
+     * O cancelamento que não vem de um dos lados (o anúncio tirado do ar e a suspensão), sobre a linha que quem chama já travou,
+     * depois do anúncio. Sem motivo, o outro lado lê só "A negociação foi cancelada." (SQ1).
+     */
+    public function cancelarTravada(Negociacao $negociacao, ?string $motivo, int $usuarioId): void
+    {
+        $this->cancelarNegociacao($negociacao, null, $motivo, $usuarioId);
+    }
+
+    private function cancelarNegociacao(Negociacao $negociacao, ?int $fazendaQueCancelaId, ?string $motivo, ?int $usuarioId): void
     {
         $negociacao->update([
             'status' => 'cancelada',

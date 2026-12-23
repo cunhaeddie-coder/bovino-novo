@@ -55,6 +55,8 @@ class OutboxService
                 'sugestao_respondida' => app(NotificacaoService::class)->processarSugestaoRespondida($evento),
                 'conversa_suporte_aberta' => app(NotificacaoService::class)->processarConversaSuporteAberta($evento),
                 'conversa_suporte_respondida' => app(NotificacaoService::class)->processarConversaSuporteRespondida($evento),
+                'verificacao_suspensa' => app(NotificacaoService::class)->processarVerificacaoSuspensa($evento),
+                'verificacao_reativada' => app(NotificacaoService::class)->processarVerificacaoReativada($evento),
                 default => null,
             };
 

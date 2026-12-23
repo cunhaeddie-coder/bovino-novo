@@ -150,6 +150,20 @@ class Travas
         return ($compartilhada ? $consulta->sharedLock() : $consulta->lockForUpdate())->first();
     }
 
+    /**
+     * Os anúncios, só pela chave, em ordem de id, exclusivas: a suspensão trava todos de uma vez, antes das negociações (DQ13-R).
+     * O estado se confere em PHP, nas linhas travadas.
+     *
+     * @param  array<int, int>  $ids
+     * @return Collection<int, Anuncio>
+     */
+    public function anuncios(array $ids): Collection
+    {
+        $ids = $this->ids($ids);
+
+        return $ids === [] ? collect() : Anuncio::whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+    }
+
     /** A negociação, só pela chave (exclusiva). */
     public function negociacao(int $id): ?Negociacao
     {

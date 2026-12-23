@@ -58,6 +58,11 @@ class TravasQueAnotam extends Travas
         return $this->anotando('anuncio', fn () => parent::anuncio($id, $compartilhada), [$id, $compartilhada]);
     }
 
+    public function anuncios(array $ids): Collection
+    {
+        return $this->anotando('anuncios', fn () => parent::anuncios($ids), [$ids]);
+    }
+
     public function negociacao(int $id): ?Negociacao
     {
         return $this->anotando('negociacao', fn () => parent::negociacao($id), [$id]);

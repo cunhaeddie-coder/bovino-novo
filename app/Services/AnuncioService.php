@@ -4,10 +4,13 @@ namespace App\Services;
 
 use App\Models\Animal;
 use App\Models\Anuncio;
+use App\Models\Negociacao;
+use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Rebanho\PendenciasDoRebanho;
 use App\Support\Rebanho\ReservaDeVenda;
 use DomainException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -22,6 +25,11 @@ use Illuminate\Support\Facades\DB;
  */
 class AnuncioService
 {
+    use RegistraEventoDominio;
+
+    /** DQ14 e SQ2: o motivo que lê quem tinha proposta num anúncio tirado do ar. */
+    public const TIRADO_DO_AR = 'anúncio tirado do ar';
+
     /** VP3 = A (aprovada): o valor de desmama do sexo não está nas Configurações. */
     public const CUSTO_PENDENTE_SEM_VALOR = '%s está com o custo pendente. Informe o valor de desmama nas Configurações antes de anunciar.';
 
@@ -95,6 +103,27 @@ class AnuncioService
                 return ['reenvio_detectado' => true, 'anuncio' => $existente];
             }
             throw $e;
+        }
+    }
+
+    /**
+     * Tira o anúncio do ar (`retirado`, que não volta) e cancela as negociações abertas dele. Só dentro da transação de quem chama,
+     * que já travou o anúncio, depois as negociações e depois as fazendas (a do anúncio e as compradoras): aqui não há trava nova.
+     *
+     * @param  Collection<int, Negociacao>  $abertas  as negociações em proposta ou aceita do anúncio, travadas
+     * @param  array<string, mixed>  $detalhe  o porquê, no evento `anuncio_retirado`
+     */
+    public function retirar(Anuncio $anuncio, Collection $abertas, int $usuarioId, array $detalhe = []): void
+    {
+        $anuncio->update(['status' => 'retirado', 'encerrado_em' => now()]);
+
+        $this->registrarEvento('anuncio_retirado', $anuncio->fazenda_id, "anuncio-{$anuncio->id}-retirado", [
+            'tipo' => 'anuncio_retirado', 'anuncio_id' => $anuncio->id, ...$detalhe,
+        ], $usuarioId);
+
+        $negociacoes = app(NegociacaoService::class);
+        foreach ($abertas as $negociacao) {
+            $negociacoes->cancelarTravada($negociacao, self::TIRADO_DO_AR, $usuarioId);
         }
     }
 
