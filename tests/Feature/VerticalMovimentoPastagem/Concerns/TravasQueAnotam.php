@@ -7,6 +7,7 @@ use App\Models\Fornecedor;
 use App\Models\Lote;
 use App\Models\MovimentoPastagem;
 use App\Models\Negociacao;
+use App\Models\Titular;
 use App\Services\Travas;
 use Illuminate\Support\Collection;
 
@@ -79,6 +80,24 @@ class TravasQueAnotam extends Travas
         $this->chamadas[array_key_last($this->chamadas)][1] = [$fazendas->pluck('id')->all()];
 
         return $fazendas;
+    }
+
+    // As travas do titular (DQ13-R).
+    public function contaCompartilhada(int $id): void
+    {
+        $this->anotando('contaCompartilhada', function () use ($id) {
+            parent::contaCompartilhada($id);
+        }, [$id]);
+    }
+
+    public function titular(int $id, bool $compartilhada = false): ?Titular
+    {
+        return $this->anotando('titular', fn () => parent::titular($id, $compartilhada), [$id, $compartilhada]);
+    }
+
+    public function papelAtivoCompartilhado(int $usuarioId, int $fazendaId, array $papeis): bool
+    {
+        return $this->anotando('papelAtivoCompartilhado', fn () => parent::papelAtivoCompartilhado($usuarioId, $fazendaId, $papeis), [$fazendaId]);
     }
 
     private function anotando(string $metodo, callable $trava, array $argumentos = []): mixed

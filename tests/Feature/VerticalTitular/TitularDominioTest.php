@@ -59,26 +59,32 @@ class TitularDominioTest extends TestCase
         $this->assertSame(2, $fazenda2->titular->fazendas()->count());
     }
 
-    /** Decisão do produtor: pode trocar de Titular, substitui o anterior. */
-    public function test_vincular_de_novo_substitui_o_titular_anterior(): void
-    {
-        $this->service->vincular($this->usuarioId, $this->fazendaId, '11144477735', 'cpf');
-        $fazenda = $this->service->vincular($this->usuarioId, $this->fazendaId, '11222333000181', 'cnpj');
-
-        $this->assertSame('11222333000181', $fazenda->titular->documento);
-        $this->assertSame(2, Titular::count()); // o antigo continua existindo, só não vinculado mais
-    }
-
-    /** Decisão do produtor: trocar de Titular sempre exige novo KYC. */
-    public function test_trocar_de_titular_deixa_fazenda_sem_kyc_aprovado(): void
+    /** A10 (etapa 5): o titular da fazenda não se troca pelo vincular; o documento errado se corrige no titular. */
+    public function test_vincular_nao_troca_o_titular_da_fazenda(): void
     {
         $this->service->vincular($this->usuarioId, $this->fazendaId, '11144477735', 'cpf');
         app(KycService::class)->submeter($this->usuarioId, $this->fazendaId);
+        $titularId = Fazenda::findOrFail($this->fazendaId)->titular_id;
 
-        $fazenda = $this->service->vincular($this->usuarioId, $this->fazendaId, '11222333000181', 'cnpj');
+        try {
+            $this->service->vincular($this->usuarioId, $this->fazendaId, '11222333000181', 'cnpj');
+            $this->fail('o vincular devia recusar');
+        } catch (DomainException $e) {
+            $this->assertSame(TitularService::JA_TEM_TITULAR, $e->getMessage());
+        }
 
-        $kycDoNovoTitular = Kyc::where('titular_id', $fazenda->titular_id)->first();
-        $this->assertNull($kycDoNovoTitular, 'novo_titular_nunca_teve_kyc_submetido');
+        $this->assertSame($titularId, Fazenda::findOrFail($this->fazendaId)->titular_id);
+        $this->assertSame(1, Titular::count(), 'a recusa não cria titular');
+        $this->assertSame('aprovado', Kyc::where('titular_id', $titularId)->value('status'));
+    }
+
+    public function test_vincular_de_novo_o_mesmo_documento_nao_muda_nada(): void
+    {
+        $primeira = $this->service->vincular($this->usuarioId, $this->fazendaId, '11144477735', 'cpf');
+        $segunda = $this->service->vincular($this->usuarioId, $this->fazendaId, '111.444.777-35', 'cpf');
+
+        $this->assertSame($primeira->titular_id, $segunda->titular_id);
+        $this->assertSame(1, Titular::count());
     }
 
     public function test_usuario_sem_relacao_com_fazenda_nao_pode_vincular(): void

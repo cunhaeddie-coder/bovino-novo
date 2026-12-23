@@ -58,6 +58,8 @@ class EquipeService
                 'estado' => $fazenda->estado,
                 'fuso' => $fazenda->fuso,
                 'titular' => $fazenda->titular === null ? null : [
+                    'id' => $fazenda->titular->id,
+                    'nome' => $fazenda->titular->nome,
                     'tipo' => $fazenda->titular->tipo_documento,
                     'documento' => DocumentoBrasileiro::formatar($fazenda->titular->documento),
                 ],

@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Animal;
+use App\Models\Fazenda;
 use App\Models\Fornecedor;
 use App\Models\Insumo;
 use App\Models\Lote;
@@ -48,6 +49,8 @@ $linha = fn (string $caminho, ?string $tipo = null, array $ids = []): array => [
 
 return [
     'registros' => [
+        // O titular da fazenda da dona (o do cadastro dela).
+        'titular' => fn (Cenario $c): int => (int) Fazenda::findOrFail($c->fazendaDaDona)->titular_id,
         'fornecedor' => fn (Cenario $c): int => Fornecedor::create(['nome' => 'Fazenda Marília', 'fazenda_dona_id' => $c->fazendaDaDona])->id,
         // A compra de animais nasce com dois animais de valores diferentes (R3); o 'animal' é o primeiro.
         'compra' => fn (Cenario $c): int => app(CompraService::class)->registrar(
@@ -92,6 +95,8 @@ return [
             'piquete_id' => ['tipo' => 'piquete', 'pedido' => fn (Cenario $c): array => ['piquete_id' => $c->registro('piquete')]],
         ]),
         $linha('api/anuncios'),
+        // TIT1: o titular é do dono; não leva `fazenda_id`, e o que vai na consulta é ignorado.
+        ['acesso' => 'dono'] + $linha('api/titulares/{titular}', 'titular'),
         $linha('api/arrendamentos'),
         // PA11: a prévia só lê; o pedido é válido e de valores próprios (R$ 1.875,40 por mês).
         ['pedido' => fn (Cenario $c): array => [

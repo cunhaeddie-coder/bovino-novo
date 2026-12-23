@@ -141,19 +141,21 @@ class KycDominioTest extends TestCase
         $this->assertSame(1, Kyc::count());
     }
 
-    /** Decisão do produtor: trocar de Titular (documento diferente) sempre exige novo KYC — nunca reaproveita o Kyc do Titular anterior. */
-    public function test_trocar_de_titular_cria_kyc_novo_nunca_reaproveita_o_anterior(): void
+    /** A10 (etapa 5): a fazenda não troca de titular, então a verificação de um documento nunca passa para outro. */
+    public function test_a_fazenda_nao_troca_de_titular_e_o_kyc_fica_onde_estava(): void
     {
         $this->titulares->vincular($this->usuarioId, $this->fazendaId, '11144477736', 'cpf'); // inválido
         $primeiro = $this->kyc->submeter($this->usuarioId, $this->fazendaId);
 
-        $this->titulares->vincular($this->usuarioId, $this->fazendaId, self::CPF_VALIDO, 'cpf'); // Titular DIFERENTE (documento mudou)
-        $segundo = $this->kyc->submeter($this->usuarioId, $this->fazendaId);
+        try {
+            $this->titulares->vincular($this->usuarioId, $this->fazendaId, self::CPF_VALIDO, 'cpf');
+            $this->fail('o vincular devia recusar');
+        } catch (DomainException $e) {
+            $this->assertSame(TitularService::JA_TEM_TITULAR, $e->getMessage());
+        }
 
-        $this->assertNotSame($primeiro->id, $segundo->id);
-        $this->assertSame('reprovado', $primeiro->fresh()->status, 'kyc_do_titular_antigo_permanece_intocado');
-        $this->assertSame('aprovado', $segundo->status);
-        $this->assertSame(2, Kyc::count());
+        $this->assertSame('reprovado', $primeiro->fresh()->status);
+        $this->assertSame(1, Kyc::count());
     }
 
     /** Titular do Vertical 25 — duas Fazendas do mesmo documento compartilham o Kyc. */
