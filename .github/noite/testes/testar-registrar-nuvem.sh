@@ -57,7 +57,7 @@ confere "a sessão" [ "$(coluna 16)" = "$S" ]
 echo "2. falha que passou ao repetir, e falha que ficou"
 novo c2; rodar 7 abcdef1 "$API" celular produtor 178 167 1 10 passou 17 "$S"
 confere "VERDE_NA_REPETICAO, 168 testes" [ "$(coluna 11) $(coluna 12) $(coluna 13)" = "VERDE_NA_REPETICAO 168 1" ]
-rodar 7 abcdef1 "$API" celular proprias 167 163 2 2 falhou 16 "$S"
+rodar 7 abcdef1 "$API" celular proprias 167 163 2 2 falhou 16 "${S}2"
 confere "VERMELHO" [ "$(coluna 11)" = VERMELHO ]
 
 echo "3. o que ele recusa, sem gravar"
@@ -84,6 +84,10 @@ echo "4. a mesma sessão duas vezes"
 novo c4; rodar 7 abcdef1 "$API" celular produtor 178 171 0 7 - 9 "$S"
 rodar 7 abcdef1 "$API" celular produtor 178 171 0 7 - 9 "$S"
 confere "a segunda é recusada" [ "$RC $(linhas)" = "1 1" ]
+rodar 7 abcdef1 "$API" computador proprias 167 160 0 7 - 16 "$S"
+confere "e também em outra parte" [ "$RC $(linhas)" = "1 1" ]
+rodar 7 abcdef1 "$API" computador proprias 167 160 0 7 - 16 "${S}2"
+confere "a sessão própria da outra parte entra" [ "$RC $(linhas)" = "0 2" ]
 
 echo "5. sem resposta do GitHub ou da pasta do site"
 novo c5; GH_FALHA=1 rodar 7 abcdef1 "$API" celular produtor 178 171 0 7 - 9 "$S"

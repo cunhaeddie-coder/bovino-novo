@@ -87,8 +87,8 @@ rc=0; git -C "$SITE" merge-base --is-ancestor "$MAIN_SITE" "$ULTIMO" || rc=$?
 read -r _ ARVORE_SITE < <(commit_e_arvore "$REPO_SITE" "$ULTIMO") || falha "não li o commit $ULTIMO do site"
 read -r COMMIT_API ARVORE_API < <(commit_e_arvore "$REPO_API" "$C_API") || falha "não li o commit $C_API da API"
 
-if [ -f "$TSV" ] && awk -F'\t' -v s="$SESSAO" -v p="$PROJETO" -v q="$PARTE" '$16 == s && $9 == p && $10 == q { a = 1 } END { exit !a }' "$TSV"; then
-  recusa "essa sessão já está no registro para $PROJETO/$PARTE"
+if [ -f "$TSV" ] && awk -F'\t' -v s="$SESSAO" '$16 == s { a = 1 } END { exit !a }' "$TSV"; then
+  recusa "essa sessão já está no registro: cada parte tem a sua"
 fi
 
 mkdir -p "$NOITE_DADOS" || falha "não criei $NOITE_DADOS"

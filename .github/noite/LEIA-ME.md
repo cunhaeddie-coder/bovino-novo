@@ -67,7 +67,7 @@ A máquina da nuvem traz um Chromium de outra versão que não a do Playwright d
 
 ## Quando os minutos voltam
 
-A CI faz tudo no PR pronto; a noite acha o par com o resultado da CI e não roda nada. A tarefa fica ligada: sem nada para fazer, só registra que não havia PR sem resultado. Para desligar: `instalar-tarefa-noite.ps1 -Desligar`.
+A CI faz tudo no PR pronto; a noite acha o par com o resultado da CI e não roda nada. A tarefa está desligada desde 23/12/2026, porque a suíte passou para a nuvem. Para religar: `instalar-tarefa-noite.ps1 -Ligar`.
 
 ## Os testes dos scripts
 
