@@ -63,8 +63,8 @@ class TitularDominioTest extends TestCase
     public function test_vincular_nao_troca_o_titular_da_fazenda(): void
     {
         $this->service->vincular($this->usuarioId, $this->fazendaId, '11144477735', 'cpf');
-        app(KycService::class)->submeter($this->usuarioId, $this->fazendaId);
         $titularId = Fazenda::findOrFail($this->fazendaId)->titular_id;
+        app(KycService::class)->enviar($this->usuarioId, $titularId, 'José da Silva', true, true, 'envio-dominio');
 
         try {
             $this->service->vincular($this->usuarioId, $this->fazendaId, '11222333000181', 'cnpj');

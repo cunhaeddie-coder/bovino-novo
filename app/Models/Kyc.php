@@ -13,11 +13,8 @@ class Kyc extends Model
         'verificado_em' => 'datetime',
     ];
 
-    // SCHEMA-CONTRATO-KYC.md §3/§8 (reabertura) - sem guard de
-    // terminalidade: resubmissao e esperada e valida (um documento
-    // corrigido pode ser reenviado, mudando status de reprovado pra
-    // aprovado ou vice-versa). Kyc e 1:1 com Titular, nao mais com Fazenda
-    // (Vertical 25) - documento/tipo_documento vivem so em Titular agora.
+    // DQ13-R: `nao_enviada`, `aprovado` ou `suspenso` (o `reprovado` é de antes e não se grava mais). Kyc é 1:1 com o Titular,
+    // onde moram o documento e o nome. Só muda sob a trava exclusiva do titular (ver `Travas`).
     public function titular(): BelongsTo
     {
         return $this->belongsTo(Titular::class);

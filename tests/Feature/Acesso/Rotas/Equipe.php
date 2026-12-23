@@ -64,6 +64,14 @@ return [
 
             return $titular;
         },
+        // VF1: outro titular, sem verificação, com o dígito certo.
+        'titular_para_verificar' => function (Cenario $c): int {
+            $titular = Titular::create(['documento' => '27182818205', 'tipo_documento' => 'cpf'])->id;
+            $fazenda = Fazenda::create(['nome' => 'Fazenda do Titular para Verificar', 'estado' => 'GO', 'titular_id' => $titular])->id;
+            Papel::create(['usuario_id' => $c->donaId, 'fazenda_id' => $fazenda, 'papel' => 'dono']);
+
+            return $titular;
+        },
         'fazenda_para_editar' => fn (Cenario $c): int => $fazendaNova($c, 'Fazenda para Editar', true),
         'fazenda_para_sair' => fn (Cenario $c): int => $fazendaNova($c, 'Fazenda para Sair', true),
         'fazenda_para_apagar' => fn (Cenario $c): int => $fazendaNova($c, 'Fazenda para Apagar', false),
@@ -96,6 +104,14 @@ return [
             'fazenda' => 'corpo',
             'tipo' => 'titular_para_corrigir',
             'pedido' => fn (Cenario $c): array => ['documento' => '11.222.333/0001-81', 'chave_idempotencia' => $c->chave('titular')],
+        ]),
+        $linha('POST', 'api/titulares/{titular}/verificacao', [
+            'fazenda' => 'corpo',
+            'tipo' => 'titular_para_verificar',
+            'pedido' => fn (Cenario $c): array => [
+                'nome' => 'Titular do Elenco', 'declara_uso_do_documento' => true, 'declara_regularidade_ibama' => true,
+                'chave_idempotencia' => $c->chave('verificacao'),
+            ],
         ]),
     ],
 ];

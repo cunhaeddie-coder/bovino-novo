@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\TitularController;
+use App\Http\Controllers\Api\VerificacaoController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -9,3 +10,4 @@ use Illuminate\Support\Facades\Route;
  */
 Route::get('/titulares/{titular}', [TitularController::class, 'show'])->whereNumber('titular');
 Route::post('/titulares/{titular}/corrigir-documento', [TitularController::class, 'corrigir'])->whereNumber('titular');
+Route::post('/titulares/{titular}/verificacao', [VerificacaoController::class, 'store'])->whereNumber('titular');

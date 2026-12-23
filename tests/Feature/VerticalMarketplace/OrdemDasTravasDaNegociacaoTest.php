@@ -22,6 +22,7 @@ use Tests\Feature\VerticalMovimentoPastagem\Concerns\TravasQueAnotam;
 use Tests\TestCase;
 
 /**
+ * DQ13-R: no propor, o titular de quem compra vem antes do anúncio.
  * DA23, decisão 4: a ordem das travas da negociação. Na conclusão (2ª confirmação):
  * anúncio, negociação, as outras negociações abertas do anúncio, animais, fornecedor-ponte
  * e fazendas (em ordem de id), e só então as gravações; o fornecedor-ponte nasce antes da
@@ -396,7 +397,7 @@ class OrdemDasTravasDaNegociacaoTest extends TestCase
 
     // ---- propor ---------------------------------------------------------------------------------
 
-    public function test_propor_trava_o_anuncio_compartilhada_antes_do_insert(): void
+    public function test_propor_trava_o_titular_e_o_anuncio_compartilhadas_antes_do_insert(): void
     {
         $this->anunciarComTresPropostas('propor-1');
         $novo = $this->fazenda('Estância Nova');
@@ -406,9 +407,10 @@ class OrdemDasTravasDaNegociacaoTest extends TestCase
         $r = app(NegociacaoService::class)->propor($quem, $this->anuncio->id, $novo, 40111.25, 'propor-nova');
 
         $this->assertFalse($r['reenvio_detectado']);
-        $this->assertSame([['anuncio', [$this->anuncio->id, true]]], $espia->chamadas);
+        $titular = Fazenda::findOrFail($novo)->titular_id;
+        $this->assertSame([['titular', [$titular, true]], ['anuncio', [$this->anuncio->id, true]]], $espia->chamadas);
         [, $dentro] = $this->partes($espia);
-        $this->assertSame('trava:anuncio', $dentro[0]);
+        $this->assertSame(['trava:titular', 'trava:anuncio'], array_slice($dentro, 0, 2), 'as duas travas antes de qualquer leitura');
         $insert = null;
         foreach ($dentro as $i => $item) {
             if (str_starts_with($item, 'insert into "negociacoes"')) {
