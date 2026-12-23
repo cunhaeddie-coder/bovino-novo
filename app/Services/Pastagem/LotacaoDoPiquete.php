@@ -7,8 +7,8 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * A ocupação e a lotação do piquete (DAp6, INV-070). Adulto e reprodutor contam
- * 1; bezerro e jovem, o número configurado na fazenda (0 a 1); o animal sem
- * categoria da lista fica à parte, fora da conta. Só leitura.
+ * 1; bezerro e jovem, a proporção da fazenda (cabeças ÷ animais, a forma C da
+ * DQ18); o animal sem categoria da lista fica à parte, fora da conta. Só leitura.
  */
 class LotacaoDoPiquete
 {
@@ -94,8 +94,8 @@ class LotacaoDoPiquete
      */
     public static function cabecasAdultas(array $porCategoria, array $configuracao): ?float
     {
-        $contaBezerro = isset($configuracao['conta_bezerro']) ? (float) $configuracao['conta_bezerro'] : null;
-        $contaJovem = isset($configuracao['conta_jovem']) ? (float) $configuracao['conta_jovem'] : null;
+        $contaBezerro = self::conta($configuracao, 'bezerro');
+        $contaJovem = self::conta($configuracao, 'jovem');
         $bezerros = (int) ($porCategoria['bezerro'] ?? 0);
         $jovens = (int) ($porCategoria['jovem'] ?? 0);
         if (($bezerros > 0 && $contaBezerro === null) || ($jovens > 0 && $contaJovem === null)) {
@@ -107,6 +107,18 @@ class LotacaoDoPiquete
             + $bezerros * ($contaBezerro ?? 0) + $jovens * ($contaJovem ?? 0),
             2
         );
+    }
+
+    /** A fração "cabeças ÷ animais", nunca o decimal arredondado; sem a proporção, o decimal; sem nenhum, nulo. */
+    private static function conta(array $configuracao, string $categoria): ?float
+    {
+        $animais = (int) ($configuracao["conta_{$categoria}_animais"] ?? 0);
+        $cabecas = $configuracao["conta_{$categoria}_cabecas"] ?? null;
+        if ($animais > 0 && $cabecas !== null) {
+            return (int) $cabecas / $animais;
+        }
+
+        return isset($configuracao["conta_{$categoria}"]) ? (float) $configuracao["conta_{$categoria}"] : null;
     }
 
     /** A média, ou a das águas ou a da seca pelo mês de hoje e os meses de seca da fazenda. */

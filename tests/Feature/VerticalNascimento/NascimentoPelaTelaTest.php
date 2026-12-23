@@ -514,7 +514,7 @@ class NascimentoPelaTelaTest extends TestCase
     {
         $vaca = $this->vaca();
         $r = $this->parir([['mae_id' => $vaca->id, 'sexo' => 'macho']], $this->dia(-40));
-        app(DesmamaService::class)->registrar($this->bruno, $this->fazenda, $r['nascimento']->animal_ids, $this->dia(-3), 'desmama-1');
+        app(DesmamaService::class)->registrar($this->bruno, $this->fazenda, $r['nascimento']->animal_ids, $this->dia(-3), 'desmama-1', confirmaCedo: true);
 
         try {
             $this->desfazer($r['nascimento']->id);

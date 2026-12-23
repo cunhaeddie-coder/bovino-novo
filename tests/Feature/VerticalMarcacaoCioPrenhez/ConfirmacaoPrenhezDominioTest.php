@@ -39,7 +39,7 @@ class ConfirmacaoPrenhezDominioTest extends TestCase
         $this->vaca = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 5000, 'status' => 'ativo', 'sexo' => 'femea'])->id;
     }
 
-    /** Duração de gestação bovina padrão: 283 dias, contados da cobertura (P10 (a)); o detalhe está no PartoPrevistoTest. */
+    /** Duração de gestação bovina padrão: 285 dias, contados da cobertura (P10 (a)); o detalhe está no PartoPrevistoTest. */
     public function test_resultado_positivo_calcula_data_parto_estimada(): void
     {
         $rufiao = Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => 8000, 'status' => 'ativo', 'sexo' => 'macho', 'categoria' => 'reprodutor'])->id;
@@ -48,7 +48,7 @@ class ConfirmacaoPrenhezDominioTest extends TestCase
         $registro = $this->confirmacoes->registrar($this->jose, $this->fazenda, $this->vaca, 'positivo', 'ultrassom', '2026-01-01 08:00:00', 'confirmacao-1');
 
         $this->assertFalse($registro['reenvio_detectado']);
-        $this->assertSame('2026-10-11', $registro['confirmacao']->data_parto_estimada->toDateString());
+        $this->assertSame('2026-10-13', $registro['confirmacao']->data_parto_estimada->toDateString());
 
         $evento = EventoDominio::where('fazenda_id', $this->fazenda)->where('tipo', 'confirmacao_prenhez_registrada')->first();
         $this->assertNotNull($evento);

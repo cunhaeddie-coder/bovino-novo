@@ -139,6 +139,39 @@ class VendaRecusaCustoPendenteTest extends TestCase
         $this->assertSame($antes, $this->retrato());
     }
 
+    public function test_com_o_valor_na_linha_da_raca_dele_a_recusa_manda_usar_o_valor_e_nada_se_grava(): void
+    {
+        // "Outras raças" sem valor para o macho: só a linha da raça (escrita sem acento e em maiúsculas no animal) tem.
+        app(ConfiguracaoFazendaService::class)->gravarDesmama($this->donoA, $this->fazendaA, [
+            'valor_desmama_femea' => 1760.00,
+            'racas' => [['raca' => 'Guzerá', 'valor_macho' => 2385.50, 'valor_femea' => 2015.25]],
+        ], 'cfg-raca-com-valor');
+        $pendente = $this->nascido('jovem', 'macho');
+        $pendente->update(['raca' => 'GUZERA']);
+        $antes = $this->retrato();
+
+        $this->venderPorHttp([$pendente], 4415.00, 'cvp-raca-com')->assertStatus(422)->assertJsonPath('mensagem', sprintf(self::F2, $pendente->id));
+
+        $this->assertSame($antes, $this->retrato());
+        $this->assertSame('ativo', $pendente->fresh()->status);
+    }
+
+    public function test_com_a_linha_da_raca_sem_o_valor_do_sexo_a_recusa_pede_o_valor_mesmo_com_o_de_outras_racas(): void
+    {
+        app(ConfiguracaoFazendaService::class)->gravarDesmama($this->donoA, $this->fazendaA, [
+            'valor_desmama_macho' => 1945.75, 'valor_desmama_femea' => 1765.00,
+            'racas' => [['raca' => 'Tabapuã', 'valor_femea' => 2095.40]],
+        ], 'cfg-raca-sem-valor');
+        $pendente = $this->nascido('jovem', 'macho');
+        $pendente->update(['raca' => 'Tabapuã']);
+        $antes = $this->retrato();
+
+        $this->venderPorHttp([$pendente], 4525.00, 'cvp-raca-sem')->assertStatus(422)->assertJsonPath('mensagem', sprintf(self::F1, $pendente->id));
+
+        $this->assertSame($antes, $this->retrato());
+        $this->assertSame('ativo', $pendente->fresh()->status);
+    }
+
     public function test_com_um_comprado_e_dois_pendentes_a_frase_cita_o_de_menor_id_e_o_comprado_continua_ativo(): void
     {
         $comprado = $this->comprado(2730.00);

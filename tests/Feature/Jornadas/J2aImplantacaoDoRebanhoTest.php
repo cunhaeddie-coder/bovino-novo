@@ -26,7 +26,7 @@ use Tests\TestCase;
  * | B9 | a Saúde mostra o insumo, a unidade e os animais inteiros | 2a.10 | `GET /api/eventos-saude`: dose, 3, três vacas |
  * | P3, P4 | o boi do rebanho existente ganha nome e marca de rufião | 2a.10a | +1 trilha e `nome_do_animal_alterado`; +1 trilha e `funcao_reprodutiva_marcada`; sem marca, 422 sem rastro |
  * | P3 (a) | só rufião ou touro monta: bezerro e garrote futuro touro recusados | 2a.11 | 422 sem rastro nos dois |
- * | P10 (a) | o parto previsto conta do cio (02/05/2026), não do exame | 2a.11 | `2027-02-09`, `base_parto = cio` |
+ * | P10 (a) | o parto previsto conta do cio (02/05/2026), não do exame | 2a.11 | `2027-02-18`, `base_parto = cio` |
  * | B10 | a ficha do animal traz cio, quem montou, prenhez e a trilha | 2a.11 | ficha da vaca (prenhez, cio com Faísca); ficha de Faísca (marca, nome, montou) |
  * | B13 | pagos e recebidos batem com a Carteira | 2a.16 | pago 26.228,00 (14.100,00 + 12.000,00 + 128,00); recebido 11.500,00 (5.600,00 + 5.900,00); diferença -14.728,00 |
  */
@@ -90,7 +90,7 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
         $this->assertCount(12, $vacas);
         $this->assertCount(5, $bezerros);
         $pend = $this->ler('/api/animais')->assertOk()->json('pendencias');
-        $this->assertEquals(['a_sexar' => 5, 'sem_categoria' => 0, 'valor_de_desmama' => 0, 'sugestoes' => []], $pend);
+        $this->assertEquals(['a_sexar' => 5, 'sem_categoria' => 0, 'valor_de_desmama' => 0, 'sugestoes' => [], 'sugestoes_de_idade' => []], $pend);
 
         // ---- 2a.4 informar o sexo dos bezerros: 3 machos e 2 fêmeas (E5, completar dados) ----
         Efeitos::de(fn () => $this->acao('/api/animais/completar', [
@@ -103,7 +103,7 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
             ->exatamente(['animal_cadastro_historico' => 1], ['cadastro_do_animal_completado'], '2a.4 informar o sexo');
         $this->assertSame(3, DB::table('animais')->where('id', '>=', $bezerros[0])->where('id', '<=', $bezerros[4])->where('sexo', 'macho')->count());
         $this->assertSame(14, DB::table('animais')->where('sexo', 'femea')->count());
-        $this->assertEquals(['a_sexar' => 0, 'sem_categoria' => 0, 'valor_de_desmama' => 0, 'sugestoes' => []], $this->ler('/api/animais')->json('pendencias'));
+        $this->assertEquals(['a_sexar' => 0, 'sem_categoria' => 0, 'valor_de_desmama' => 0, 'sugestoes' => [], 'sugestoes_de_idade' => []], $this->ler('/api/animais')->json('pendencias'));
         $this->assertSame(0, DB::table('animais')->where('sexo', 'a_sexar')->count());
         // O valor declarado não muda com a informação do sexo.
         $this->assertSame(5, DB::table('animais')->where('custo_aquisicao', '1650.00')->count());
@@ -138,7 +138,7 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
         $this->assertSame([null, $pares[0]->id, null, $pares[2]->id], $pares->pluck('mae_id')->all());
         $this->assertSame(['femea', 'a_sexar', 'femea', 'a_sexar'], $pares->pluck('sexo')->all());
         $this->assertSame(['adulto', 'bezerro', 'adulto', 'bezerro'], $pares->pluck('categoria')->all());
-        $this->assertEquals(['a_sexar' => 2, 'sem_categoria' => 0, 'valor_de_desmama' => 0, 'sugestoes' => []], $this->ler('/api/animais')->json('pendencias'));
+        $this->assertEquals(['a_sexar' => 2, 'sem_categoria' => 0, 'valor_de_desmama' => 0, 'sugestoes' => [], 'sugestoes_de_idade' => []], $this->ler('/api/animais')->json('pendencias'));
 
         // ---- 2a.7 compra de insumo (a vacina), do fornecedor B: 20 doses a R$ 6,40 -------------
         Efeitos::de(fn () => $this->acao('/api/compras-insumo', [
@@ -262,9 +262,9 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
             'vaca_id' => $vacas[1], 'resultado' => 'positivo', 'tipo_exame' => 'ultrassom', 'data_confirmacao' => '2026-06-04 09:00:00', 'chave_idempotencia' => 'prenhez-1',
         ])->assertCreated())
             ->exatamente(['confirmacoes_prenhez' => 1], ['confirmacao_prenhez_registrada'], '2a.11 confirmar a prenhez');
-        // P10 (a): o parto previsto conta do cio de 02/05/2026 (+ 283 dias), não do exame de 04/06/2026.
+        // P10 (a): o parto previsto conta do cio de 02/05/2026 (+ 292 dias, Nelore), não do exame de 04/06/2026.
         $prenhez = DB::table('confirmacoes_prenhez')->first();
-        $this->assertSame('2027-02-09', substr($prenhez->data_parto_estimada, 0, 10), '2/5/2026 + 283 dias');
+        $this->assertSame('2027-02-18', substr($prenhez->data_parto_estimada, 0, 10), '2/5/2026 + 292 dias (Nelore)');
         $this->assertSame('cio', $prenhez->base_parto);
         $this->assertSame('2026-05-02', substr($prenhez->data_base_parto, 0, 10));
         // Quem montou só pode ser boi rufião ou touro: o bezerro e o garrote futuro touro são recusados, sem rastro.
@@ -276,7 +276,7 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
         // B10: a ficha da vaca (a prenhez e o cio, com quem montou) e a ficha de Faísca (a trilha e o que montou).
         $fichaVaca = $this->ler("/api/animais/{$vacas[1]}")->assertOk()->json();
         $this->assertSame(['prenhez', 'cio'], array_column($fichaVaca['historico'], 'tipo'));
-        $this->assertSame('2027-02-09', $fichaVaca['historico'][0]['data_parto_estimada']);
+        $this->assertSame('2027-02-18', $fichaVaca['historico'][0]['data_parto_estimada']);
         $this->assertSame('cio', $fichaVaca['historico'][0]['base_parto']);
         $this->assertSame($faisca, $fichaVaca['historico'][1]['quem_montou']['id']);
         $this->assertSame('Faísca', $fichaVaca['historico'][1]['quem_montou']['nome']);
@@ -365,6 +365,6 @@ class J2aImplantacaoDoRebanhoTest extends TestCase
         $this->assertCount(28, $animais);
         $this->assertSame(25, $animais->where('status', 'ativo')->count());
         $this->assertSame(3, $animais->where('status', 'vendido')->count());
-        $this->assertEquals(['a_sexar' => 2, 'sem_categoria' => 0, 'valor_de_desmama' => 0, 'sugestoes' => []], $this->ler('/api/animais')->json('pendencias'));
+        $this->assertEquals(['a_sexar' => 2, 'sem_categoria' => 0, 'valor_de_desmama' => 0, 'sugestoes' => [], 'sugestoes_de_idade' => []], $this->ler('/api/animais')->json('pendencias'));
     }
 }

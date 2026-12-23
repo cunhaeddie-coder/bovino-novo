@@ -372,7 +372,7 @@ class J4bDesfazerTest extends TestCase
             ->exatamente(['animais' => 2, 'nascimentos' => 1], ['nascimento_registrado'], '9.2 o nascimento');
         $idNasc = (int) DB::table('nascimentos')->orderByDesc('id')->value('id');
         [$n1, $n2] = DB::table('animais')->where('tipo_origem', 'nascido_na_fazenda')->orderByDesc('id')->limit(2)->pluck('id')->map(fn ($i) => (int) $i)->sort()->values()->all();
-        Efeitos::de(fn () => $this->acao('/api/desmamas', ['animal_ids' => [$n1], 'data' => '2026-12-12', 'chave_idempotencia' => 'j4b-desmama'])->assertCreated())
+        Efeitos::de(fn () => $this->acao('/api/desmamas', ['confirma_desmama_cedo' => true, 'animal_ids' => [$n1], 'data' => '2026-12-12', 'chave_idempotencia' => 'j4b-desmama'])->assertCreated())
             ->exatamente(['desmamas' => 1], ['desmama_registrada'], '9.3 a desmama');
         $this->assertSame(['jovem', '1950.00'], [DB::table('animais')->where('id', $n1)->value('categoria'), $this->d(DB::table('animais')->where('id', $n1)->value('custo_aquisicao'))]);
         $idDesmama = (int) DB::table('desmamas')->value('id');

@@ -11,6 +11,7 @@ use App\Models\Papel;
 use App\Services\Concerns\ConfereFornecedorDaGravacao;
 use App\Services\Concerns\DeclaraParcelas;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Services\Rebanho\InformarIdadeService;
 use App\Support\Rebanho\PresencaNoRebanho;
 use Carbon\Carbon;
 use DomainException;
@@ -137,6 +138,7 @@ class CompraService
 
                 $animaisCriados = [];
                 $pesosDaChegada = [];
+                $idadesDaChegada = [];
                 foreach ($valoresPorAnimal as $item) {
                     // Lote nunca é automático (VERTICAL-COMPRA.md §8.1/§6) —
                     // todo animal sai da Compra sem lote_id, com seu próprio
@@ -165,6 +167,9 @@ class CompraService
                     ]);
 
                     $animaisCriados[] = $animal;
+                    if ($item['idade_meses'] !== null) {
+                        $idadesDaChegada[$animal->id] = $item['idade_meses'];
+                    }
                     if ($item['peso'] ?? null) {
                         $pesosDaChegada[] = ['animal_id' => $animal->id, 'peso' => $item['peso'], 'media' => $item['peso_media']];
                     }
@@ -174,6 +179,9 @@ class CompraService
                 if ($pesosDaChegada !== []) {
                     app(PesagemService::class)->registrarChegada($usuarioId, $fazendaId, $compra->id, $dataCompra, $chaveIdempotencia, $pesosDaChegada);
                 }
+
+                // DN1: a idade informada na chegada, na mesma transação.
+                app(InformarIdadeService::class)->registrarNaChegada($usuarioId, $fazendaId, 'compra', PresencaNoRebanho::diaDoFato($dataCompra), $chaveIdempotencia, $idadesDaChegada);
 
                 // SCHEMA-CONTRATO-FORMA-PAGAMENTO.md §3, Opção A — status não
                 // é mais gravado (INV-032); direcao=a_pagar porque é a
@@ -232,7 +240,7 @@ class CompraService
         $normalizados = [];
         foreach ($itens as $i => $item) {
             if (! is_array($item)) {
-                $normalizados[] = ['valor' => (float) $item, 'sexo' => null, 'categoria' => null, 'raca' => null, 'mae_indice' => null, 'peso' => null, 'peso_media' => false];
+                $normalizados[] = ['valor' => (float) $item, 'sexo' => null, 'categoria' => null, 'raca' => null, 'mae_indice' => null, 'peso' => null, 'peso_media' => false, 'idade_meses' => null];
 
                 continue;
             }
@@ -248,6 +256,8 @@ class CompraService
                 // O peso de chegada (LP5): já dividido e conferido pelo `GruposDeAnimais`.
                 'peso' => isset($item['peso']) ? (float) $item['peso'] : null,
                 'peso_media' => (bool) ($item['peso_media'] ?? false),
+                // A idade na chegada (DN1): já conferida pelo `GruposDeAnimais`.
+                'idade_meses' => isset($item['idade_meses']) ? (int) $item['idade_meses'] : null,
             ];
         }
 

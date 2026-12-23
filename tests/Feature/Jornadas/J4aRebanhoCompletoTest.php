@@ -176,10 +176,10 @@ class J4aRebanhoCompletoTest extends TestCase
         // ---- 4 Bruno desmama 2 machos e 2 fêmeas nascidos na fazenda --------------------------
         $this->usarSessao($sessaoBruno);
         $desmamados = [$machos[0], $machos[4], $femeas[0], $femeas[1]];
-        Efeitos::de(fn () => $this->acao('/api/desmamas', ['animal_ids' => $desmamados, 'data' => '2026-12-10', 'chave_idempotencia' => 'j4a-desmama'])->assertCreated())
+        Efeitos::de(fn () => $this->acao('/api/desmamas', ['confirma_desmama_cedo' => true, 'animal_ids' => $desmamados, 'data' => '2026-12-10', 'chave_idempotencia' => 'j4a-desmama'])->assertCreated())
             ->exatamente(['desmamas' => 1], ['desmama_registrada'], '4 a desmama');
-        Efeitos::de(fn () => $this->acao('/api/desmamas', ['animal_ids' => $desmamados, 'data' => '2026-12-10', 'chave_idempotencia' => 'j4a-desmama'])->assertOk()->assertJsonPath('reenvio_detectado', true))->nadaNovo('4 reenvio da desmama');
-        $recusaDesmama = Efeitos::de(fn () => $this->acao('/api/desmamas', ['animal_ids' => [$estrela], 'data' => '2026-12-10', 'chave_idempotencia' => 'j4a-desmama-vaca'])->assertStatus(422));
+        Efeitos::de(fn () => $this->acao('/api/desmamas', ['confirma_desmama_cedo' => true, 'animal_ids' => $desmamados, 'data' => '2026-12-10', 'chave_idempotencia' => 'j4a-desmama'])->assertOk()->assertJsonPath('reenvio_detectado', true))->nadaNovo('4 reenvio da desmama');
+        $recusaDesmama = Efeitos::de(fn () => $this->acao('/api/desmamas', ['confirma_desmama_cedo' => true, 'animal_ids' => [$estrela], 'data' => '2026-12-10', 'chave_idempotencia' => 'j4a-desmama-vaca'])->assertStatus(422));
         $recusaDesmama->nadaNovo('4 desmamar a vaca é recusado');
         $this->assertSame('A vaca nº 1 não é bezerra: só se desmama bezerro ou bezerra.', $recusaDesmama->retorno->json('mensagem'));
         $linhas = DB::table('animais')->whereIn('id', $desmamados)->orderBy('id')->get();
@@ -287,7 +287,7 @@ class J4aRebanhoCompletoTest extends TestCase
             'fazenda_id' => $boa, 'valor_macho' => 2100.00, 'valor_femea' => 1780.00, 'chave_idempotencia' => 'j4a-desmama-valor-2',
         ])->assertOk())->exatamente(['configuracao_fazenda_historico' => 1], ['configuracao_fazenda_alterada'], '11.0 o valor de desmama do macho sobe para R$ 2.100,00');
         $this->usarSessao($sessaoBruno);
-        Efeitos::de(fn () => $this->acao('/api/desmamas', ['animal_ids' => [$machos[1], $femeas[2], $femeas[3]], 'data' => '2026-12-11', 'chave_idempotencia' => 'j4a-desmama-2'])->assertCreated())
+        Efeitos::de(fn () => $this->acao('/api/desmamas', ['confirma_desmama_cedo' => true, 'animal_ids' => [$machos[1], $femeas[2], $femeas[3]], 'data' => '2026-12-11', 'chave_idempotencia' => 'j4a-desmama-2'])->assertCreated())
             ->exatamente(['desmamas' => 1], ['desmama_registrada'], '11.0 um garrote e mais duas novilhas desmamadas');
         $this->assertSame(['2100.00', '1780.00', '1780.00'], DB::table('animais')->whereIn('id', [$machos[1], $femeas[2], $femeas[3]])->orderBy('id')->pluck('custo_aquisicao')->map(fn ($v) => $this->d($v))->all(), '11.0 o garrote leva o valor novo; as novilhas, o das fêmeas');
         $this->usarSessao($sessaoAna);
@@ -497,6 +497,6 @@ class J4aRebanhoCompletoTest extends TestCase
         ksort($porStatus);
         $this->assertSame(['ativo' => 7, 'morto' => 1, 'transferido' => 3, 'trocado' => 2, 'vendido' => 6], $porStatus);
         $this->assertSame(3, DB::table('animais')->where('fazenda_id', $luzia)->where('status', 'ativo')->count());
-        $this->assertEquals(['a_sexar' => 0, 'sem_categoria' => 0, 'valor_de_desmama' => 0, 'sugestoes' => []], $this->ler('/api/animais')->assertOk()->json('pendencias'));
+        $this->assertEquals(['a_sexar' => 0, 'sem_categoria' => 0, 'valor_de_desmama' => 0, 'sugestoes' => [], 'sugestoes_de_idade' => []], $this->ler('/api/animais')->assertOk()->json('pendencias'));
     }
 }

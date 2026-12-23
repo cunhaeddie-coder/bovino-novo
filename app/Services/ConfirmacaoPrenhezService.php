@@ -8,6 +8,7 @@ use App\Models\EtapaProtocolo;
 use App\Models\MarcacaoCio;
 use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\Rebanho\DiasDeGestacao;
 use App\Support\Rebanho\PresencaNoRebanho;
 use Carbon\Carbon;
 use DomainException;
@@ -23,8 +24,6 @@ use Illuminate\Support\Facades\DB;
 class ConfirmacaoPrenhezService
 {
     use RegistraEventoDominio;
-
-    private const DIAS_GESTACAO_BOVINA = 283;
 
     private const TIPOS_DE_EXAME = ['toque', 'ultrassom', 'sangue', 'leite'];
 
@@ -78,16 +77,16 @@ class ConfirmacaoPrenhezService
         try {
             $confirmacao = DB::transaction(function () use ($usuarioId, $fazendaId, $vacaId, $resultado, $tipoExame, $dataConfirmacao, $chaveIdempotencia, $dia) {
                 // INV-072 (DE6): a vaca travada e conferida pelo dia do exame (e não por "ativo hoje").
-                PresencaNoRebanho::conferir(app(Travas::class)->animais([$vacaId]), $dia);
+                $linhas = app(Travas::class)->animais([$vacaId]);
+                PresencaNoRebanho::conferir($linhas, $dia);
 
                 // SCHEMA-CONTRATO-MARCACAO-CIO-PRENHEZ.md §3 — só existe data de
-                // parto estimada quando o resultado é positivo; a duração de
-                // gestação bovina padrão (283 dias) é fato zootécnico, não decisão
-                // de produto.
+                // parto estimada quando o resultado é positivo; a duração da
+                // gestação é a da raça da vaca (PA9, `DiasDeGestacao`).
                 // P10 (a): conta da cobertura (o último cio ou a última inseminação até a data do exame).
                 // Lida sob a trava da vaca: um cio lançado ao mesmo tempo entra ou sai por inteiro.
                 $base = $resultado === 'positivo' ? $this->baseDoParto($fazendaId, $vacaId, $dataConfirmacao) : null;
-                $dataPartoEstimada = $base ? Carbon::parse($base['data'])->addDays(self::DIAS_GESTACAO_BOVINA)->toDateString() : null;
+                $dataPartoEstimada = $base ? Carbon::parse($base['data'])->addDays(DiasDeGestacao::daRaca($linhas->first()->raca))->toDateString() : null;
                 $baseParto = $base['tipo'] ?? null;
                 $dataBaseParto = $base['data'] ?? null;
 

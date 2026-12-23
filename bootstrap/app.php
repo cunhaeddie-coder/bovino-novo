@@ -59,9 +59,9 @@ return Application::configure(basePath: dirname(__DIR__))
             if ($e instanceof FazendaNaoEncontrada && $request->is('api/*')) {
                 return response()->json(['mensagem' => FazendaNaoEncontrada::MENSAGEM, 'codigo' => FazendaNaoEncontrada::CODIGO], 422);
             }
-            // DPA4: a pergunta do parto (240 a 329 dias de outro parto) volta como 422 com o `codigo` e o dia do parto vizinho.
+            // DPA4, PA8 e DI3: a pergunta (o parto perto de outro; a inseminação perto do parto; a desmama cedo) volta como 422 com o `codigo` e a `pergunta`.
             if ($e instanceof PedeConfirmacao && $request->is('api/*')) {
-                return response()->json(['mensagem' => $e->getMessage(), 'codigo' => PedeConfirmacao::CODIGO, 'pergunta' => ['parto_vizinho' => $e->partoVizinho]], 422);
+                return response()->json(['mensagem' => $e->getMessage(), 'codigo' => $e->codigo, 'pergunta' => $e->pergunta], 422);
             }
             // LC6: o desfazer que um fato posterior segura leva o fato ao lado da frase, para o atalho da tela.
             if ($e instanceof RecusaPorFato && $request->is('api/*')) {

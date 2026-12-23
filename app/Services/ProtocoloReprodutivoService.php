@@ -2,15 +2,19 @@
 
 namespace App\Services;
 
+use App\Exceptions\PedeConfirmacao;
 use App\Models\Animal;
+use App\Models\ConfiguracaoFazenda;
 use App\Models\Desfazer;
 use App\Models\EtapaProtocolo;
 use App\Models\Papel;
 use App\Models\ProtocoloReprodutivo;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\HojeDaFazenda;
+use App\Support\Rebanho\PartosDoRebanho;
 use App\Support\Rebanho\PresencaNoRebanho;
 use App\Support\Rebanho\SaidaDoRebanho;
+use App\Support\RotuloDoAnimal;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -47,7 +51,7 @@ class ProtocoloReprodutivoService
         return $protocolo;
     }
 
-    public function iniciar(int $usuarioId, int $fazendaId, array $animalIds, string $dataInicio, string $chaveIdempotencia): array
+    public function iniciar(int $usuarioId, int $fazendaId, array $animalIds, string $dataInicio, string $chaveIdempotencia, bool $confirmaDiasDoParto = false): array
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
@@ -74,6 +78,10 @@ class ProtocoloReprodutivoService
             if ($animal->sexo !== Animal::SEXO_FEMEA) {
                 throw new DomainException("Animal #{$animal->id} não é fêmea.");
             }
+        }
+
+        if (! $confirmaDiasDoParto) {
+            $this->perguntarDiasDoParto($fazendaId, $animais, $dataInicio);
         }
 
         try {
@@ -114,6 +122,48 @@ class ProtocoloReprodutivoService
             }
             throw $e;
         }
+    }
+
+    /**
+     * PA8: o aviso, sem travar, da vaca que seria inseminada (a retirada, 9 dias depois do começo) antes dos dias da fazenda desde o
+     * último parto. A frase é a da vaca com menos dias (no empate, a de menor número); `pergunta` leva todas em `animal_ids`.
+     *
+     * @throws PedeConfirmacao
+     */
+    private function perguntarDiasDoParto(int $fazendaId, $animais, string $dataInicio): void
+    {
+        $inseminacao = Carbon::parse($dataInicio)->startOfDay()->addDays(9);
+        $dia = $inseminacao->format('Y-m-d');
+        $minimo = (int) (ConfiguracaoFazenda::where('fazenda_id', $fazendaId)->first() ?? new ConfiguracaoFazenda)->dias_ate_inseminar;
+        $partos = PartosDoRebanho::diasComOrigens($animais->pluck('id')->map(fn ($id) => (int) $id)->all());
+
+        $cedo = [];
+        foreach ($animais->sortBy('id') as $animal) {
+            $antes = array_filter($partos[$animal->id] ?? [], fn (string $p) => $p <= $dia);
+            if ($antes === []) {
+                continue;
+            }
+            $parto = Carbon::createFromFormat('!Y-m-d', max($antes), $inseminacao->getTimezone());
+            $dias = (int) round($parto->diffInDays($inseminacao));
+            if ($dias < $minimo) {
+                $cedo[] = ['animal' => $animal, 'parto' => $parto, 'dias' => $dias];
+            }
+        }
+        if ($cedo === []) {
+            return;
+        }
+
+        usort($cedo, fn (array $a, array $b) => [$a['dias'], $a['animal']->id] <=> [$b['dias'], $b['animal']->id]);
+        ['animal' => $vaca, 'parto' => $parto, 'dias' => $dias] = $cedo[0];
+        $serao = $dias === 1 ? 'será 1 dia' : "serão {$dias} dias";
+        $rotulo = RotuloDoAnimal::de($vaca->sexo, $vaca->categoria, (int) $vaca->id, true);
+
+        throw new PedeConfirmacao(
+            "{$rotulo} pariu em {$parto->format('d/m/Y')}. Na inseminação, em {$inseminacao->format('d/m/Y')}, {$serao}. O costume é esperar {$minimo}. Começar mesmo assim?",
+            null,
+            PedeConfirmacao::CODIGO_DO_PROTOCOLO,
+            ['animal_ids' => array_map(fn (array $c) => (int) $c['animal']->id, $cedo), 'parto' => $parto->format('Y-m-d'), 'inseminacao' => $dia, 'dias' => $dias, 'minimo' => $minimo],
+        );
     }
 
     public function cumprirEtapa(int $usuarioId, int $protocoloId, string $tipoEtapa, string $dataRealizada): array

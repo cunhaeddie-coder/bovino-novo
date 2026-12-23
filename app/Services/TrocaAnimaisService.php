@@ -7,6 +7,7 @@ use App\Models\Papel;
 use App\Models\Troca;
 use App\Services\Concerns\ConfereFornecedorDaGravacao;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Services\Rebanho\InformarIdadeService;
 use App\Support\DivisaoIgual;
 use App\Support\GruposDeAnimais;
 use App\Support\HojeDaFazenda;
@@ -135,6 +136,7 @@ class TrocaAnimaisService
                 }
 
                 $entramGravado = [];
+                $idades = [];
                 foreach ($entram as $item) {
                     $novo = Animal::create([
                         'fazenda_id' => $fazendaId, 'lote_id' => null, 'custo_aquisicao' => $this->reais($item['custo']), 'status' => 'ativo',
@@ -142,6 +144,9 @@ class TrocaAnimaisService
                         'identificacao' => $item['identificacao'], 'data_entrada' => $dia,
                     ]);
                     $entramGravado[] = ['animal_id' => (int) $novo->id, 'custo' => $this->reais($item['custo'])];
+                    if ($item['idade_meses'] !== null) {
+                        $idades[(int) $novo->id] = $item['idade_meses'];
+                    }
                 }
 
                 $troca = Troca::create([
@@ -149,6 +154,9 @@ class TrocaAnimaisService
                     'valor_combinado' => $this->reais($total), 'saem' => $saemGravado, 'entram' => $entramGravado,
                     'usuario_id' => $usuarioId, 'chave_idempotencia' => $chaveIdempotencia,
                 ]);
+
+                // DN1: a idade informada na chegada, na mesma transação.
+                app(InformarIdadeService::class)->registrarNaChegada($usuarioId, $fazendaId, 'troca', $dia, $chaveIdempotencia, $idades);
 
                 // FD1 (DE7): as etapas abertas dos protocolos dos animais que saíram ficam "não feitas", pela troca.
                 SaidaDoRebanho::fecharProtocolos($saem, $dia, 'troca', $troca->id);
@@ -215,6 +223,7 @@ class TrocaAnimaisService
                 throw new DomainException("Grupo {$n}: reprodutor é só macho.");
             }
             $raca = GruposDeAnimais::raca($grupo['raca'] ?? null, "Grupo {$n}: raça");
+            $idade = GruposDeAnimais::idade($grupo['idade_na_chegada_meses'] ?? null, $n);
             $identificacao = Identificacao::normalizar($grupo['identificacao'] ?? null);
             if ($identificacao !== null && $quantidade > 1) {
                 throw new DomainException('A identificação vai só no grupo de um animal.');
@@ -232,7 +241,7 @@ class TrocaAnimaisService
                 throw new DomainException('Limite de 1.000 animais por registro; registre o resto separado.');
             }
             for ($k = 0; $k < $quantidade; $k++) {
-                $itens[] = ['sexo' => $sexo, 'categoria' => $categoria, 'raca' => $raca, 'identificacao' => $identificacao, 'custo' => $valor ?? 0, 'grupo' => $i, 'com_valor' => $valor !== null];
+                $itens[] = ['sexo' => $sexo, 'categoria' => $categoria, 'raca' => $raca, 'identificacao' => $identificacao, 'idade_meses' => $idade, 'custo' => $valor ?? 0, 'grupo' => $i, 'com_valor' => $valor !== null];
             }
         }
 

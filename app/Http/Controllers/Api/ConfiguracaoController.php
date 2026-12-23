@@ -38,6 +38,7 @@ class ConfiguracaoController extends Controller
         $campos = $request->only([
             'unidade_area', 'unidade_area_nome', 'unidade_area_hectares',
             'capacidade_estacao', 'meses_seca', 'conta_bezerro', 'conta_jovem',
+            'conta_bezerro_animais', 'conta_bezerro_cabecas', 'conta_jovem_animais', 'conta_jovem_cabecas',
         ]);
 
         return response()->json($this->configuracoes->gravarPastagem(
@@ -45,18 +46,55 @@ class ConfiguracaoController extends Controller
         ));
     }
 
-    /** E4-A2.10 (LC2.3, LC2.11): o valor de desmama por sexo, no molde da pastagem; campo desconhecido é 422. */
+    /** E4-A2.10 (LC2.3, LC2.11) e VD3: o valor de desmama por sexo ("Outras raças") e por raça; campo desconhecido é 422. */
     public function gravarDesmama(Request $request)
     {
-        $fora = array_diff(array_keys($request->all()), ['fazenda_id', 'chave_idempotencia', 'valor_macho', 'valor_femea']);
-        if ($fora !== []) {
-            throw ValidationException::withMessages([array_values($fora)[0] => 'Campo desconhecido.']);
-        }
+        $this->somenteOsCampos($request, ['valor_macho', 'valor_femea', 'racas', 'racas_tiradas']);
         $dados = $request->validate($this->regrasDeAcao());
 
         return response()->json($this->configuracoes->gravarDesmama(
             $request->user()->id, (int) $dados['fazenda_id'], $this->camposDaDesmama($request), $dados['chave_idempotencia']
         ));
+    }
+
+    public function gravarTamanho(Request $request)
+    {
+        return $this->gravarCartao($request, ['area_total', 'area_pasto', 'area_outras'], 'gravarTamanho');
+    }
+
+    public function gravarValorDaPropriedade(Request $request)
+    {
+        return $this->gravarCartao($request, ['valor', 'mes'], 'gravarValorDaPropriedade');
+    }
+
+    public function gravarIdades(Request $request)
+    {
+        return $this->gravarCartao($request, ['desmama_de_meses', 'desmama_ate_meses', 'boi_aos_meses'], 'gravarIdades');
+    }
+
+    public function gravarInseminacao(Request $request)
+    {
+        return $this->gravarCartao($request, ['dias_ate_inseminar'], 'gravarInseminacao');
+    }
+
+    /** @param  list<string>  $campos */
+    private function gravarCartao(Request $request, array $campos, string $metodo)
+    {
+        $this->somenteOsCampos($request, $campos);
+        $dados = $request->validate($this->regrasDeAcao());
+
+        return response()->json($this->configuracoes->{$metodo}(
+            $request->user()->id, (int) $dados['fazenda_id'], $request->only($campos), $dados['chave_idempotencia']
+        ));
+    }
+
+    /** @param  list<string>  $campos */
+    private function somenteOsCampos(Request $request, array $campos): void
+    {
+        $fora = array_diff(array_keys($request->all()), ['fazenda_id', 'chave_idempotencia', ...$campos]);
+        if ($fora !== []) {
+            throw ValidationException::withMessages([array_values($fora)[0] => 'Campo desconhecido.']);
+        }
     }
 
     public function criarTipo(Request $request)
@@ -106,6 +144,7 @@ class ConfiguracaoController extends Controller
                 $campos[$coluna] = $request->input($rota);
             }
         }
+        $campos += $request->only(['racas', 'racas_tiradas']);
 
         return $campos;
     }

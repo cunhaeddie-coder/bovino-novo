@@ -77,7 +77,7 @@ class RotasDoRebanhoTest extends TestCase
         $this->enviar('PUT', '/api/configuracoes/desmama', ['valor_macho' => 1.5, 'chave_idempotencia' => 'cfg-2', 'cor' => 1])->assertStatus(422);
         $this->assertSame('1580.50', number_format((float) DB::table('configuracoes_fazenda')->where('fazenda_id', $this->fazenda)->value('valor_desmama_macho'), 2, '.', ''));
 
-        $corpo = ['animal_ids' => [$nascido->id], 'data' => $this->dia(1), 'chave_idempotencia' => 'desm-1'];
+        $corpo = ['confirma_desmama_cedo' => true, 'animal_ids' => [$nascido->id], 'data' => $this->dia(1), 'chave_idempotencia' => 'desm-1'];
         $desmama = $this->enviar('POST', '/api/desmamas', $corpo)->assertStatus(201);
         $this->enviar('POST', '/api/desmamas', $corpo)->assertStatus(200);
         $this->enviar('POST', '/api/desmamas', ['chave_idempotencia' => 'desm-x', 'extra' => 1] + $corpo)->assertStatus(422);
@@ -136,7 +136,7 @@ class RotasDoRebanhoTest extends TestCase
     {
         $bezerro = $this->animal(['sexo' => 'macho', 'categoria' => 'bezerro', 'custo_aquisicao' => 0, 'tipo_origem' => 'nascido_na_fazenda']);
         $this->enviar('PUT', '/api/configuracoes/desmama', ['valor_macho' => 1710.75, 'chave_idempotencia' => 'cfg'])->assertOk();
-        $desmama = $this->enviar('POST', '/api/desmamas', ['animal_ids' => [$bezerro->id], 'data' => $this->dia(6), 'chave_idempotencia' => 'f-desm'])->assertStatus(201);
+        $desmama = $this->enviar('POST', '/api/desmamas', ['confirma_desmama_cedo' => true, 'animal_ids' => [$bezerro->id], 'data' => $this->dia(6), 'chave_idempotencia' => 'f-desm'])->assertStatus(201);
         $this->enviar('POST', '/api/reclassificacoes/categoria', ['categoria' => 'adulto', 'animal_ids' => [$bezerro->id], 'data' => $this->dia(5), 'chave_idempotencia' => 'f-cat'])->assertStatus(201);
         $desfeita = $this->enviar('POST', '/api/reclassificacoes/finalidade', ['finalidade' => 'cria', 'animal_ids' => [$bezerro->id], 'data' => $this->dia(4), 'chave_idempotencia' => 'f-fin'])->assertStatus(201);
 
@@ -163,7 +163,7 @@ class RotasDoRebanhoTest extends TestCase
     {
         $bezerro = $this->animal(['sexo' => 'femea', 'categoria' => 'bezerro', 'custo_aquisicao' => 0, 'tipo_origem' => 'nascido_na_fazenda']);
         $this->enviar('PUT', '/api/configuracoes/desmama', ['valor_femea' => 1633.5, 'chave_idempotencia' => 'cfg-dc1'])->assertOk();
-        $desmama = $this->enviar('POST', '/api/desmamas', ['animal_ids' => [$bezerro->id], 'data' => $this->dia(3), 'chave_idempotencia' => 'dc1-desm'])->assertStatus(201);
+        $desmama = $this->enviar('POST', '/api/desmamas', ['confirma_desmama_cedo' => true, 'animal_ids' => [$bezerro->id], 'data' => $this->dia(3), 'chave_idempotencia' => 'dc1-desm'])->assertStatus(201);
         $this->assertNull(collect($this->historicoDe($bezerro->id))->firstWhere('tipo', 'desmama')['desfeita']);
 
         $this->enviar('POST', '/api/desmamas/'.$desmama->json('desmama.id').'/desfazer', ['chave_idempotencia' => 'dc1-desm-d'])->assertStatus(201);

@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\LoteController;
 use App\Http\Controllers\Api\PesagemController;
 use App\Http\Controllers\Api\Rebanho\CorrecaoCadastroController;
 use App\Http\Controllers\Api\Rebanho\DesmamaController;
+use App\Http\Controllers\Api\Rebanho\InformarIdadeController;
 use App\Http\Controllers\Api\Rebanho\MorteController;
 use App\Http\Controllers\Api\Rebanho\NascimentoController;
 use App\Http\Controllers\Api\Rebanho\ReclassificacaoController;
@@ -18,6 +19,8 @@ use Illuminate\Support\Facades\Route;
 Route::post('/animais/{animal}/nome', [AnimalController::class, 'nomear'])->whereNumber('animal');
 Route::post('/animais/{animal}/funcao-reprodutiva', [AnimalController::class, 'funcaoReprodutiva'])->whereNumber('animal');
 Route::get('/animais/{animal}', [AnimalController::class, 'show'])->whereNumber('animal');
+// DN1: "Informar a idade" de vários.
+Route::post('/idades', [InformarIdadeController::class, 'store']);
 Route::post('/transferencias', [TransferenciaController::class, 'store']);
 Route::post('/transferencias/{transferencia}/desfazer', [TransferenciaController::class, 'desfazer'])->whereNumber('transferencia');
 Route::post('/animais/{animal}/corrigir-cadastro', [CorrecaoCadastroController::class, 'corrigir'])->whereNumber('animal');

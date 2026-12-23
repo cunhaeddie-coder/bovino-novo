@@ -54,6 +54,8 @@ class ProtocoloReprodutivoController extends Controller
             'animal_ids.*' => ['integer'],
             'data_inicio' => ['required', 'string'],
             'chave_idempotencia' => ['required', 'string'],
+            // PA8: a resposta à pergunta dos dias depois do parto.
+            'confirma_dias_do_parto' => ['nullable', 'boolean'],
         ]);
 
         $resultado = $this->protocolos->iniciar(
@@ -61,7 +63,8 @@ class ProtocoloReprodutivoController extends Controller
             $dados['fazenda_id'],
             $dados['animal_ids'],
             $dados['data_inicio'],
-            $dados['chave_idempotencia']
+            $dados['chave_idempotencia'],
+            (bool) ($dados['confirma_dias_do_parto'] ?? false),
         );
 
         return response()->json([

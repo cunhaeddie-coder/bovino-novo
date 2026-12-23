@@ -5,8 +5,11 @@ namespace App\Services;
 use App\Exceptions\FazendaNaoEncontrada;
 use App\Models\Animal;
 use App\Services\Concerns\AlteraCadastroDoAnimal;
+use App\Services\Rebanho\InformarIdadeService;
 use App\Support\GruposDeAnimais;
+use App\Support\HojeDaFazenda;
 use App\Support\Rebanho\DiaDoNascimento;
+use App\Support\Rebanho\IdadeDoAnimal;
 use App\Support\Rebanho\Identificacao;
 use App\Support\Rebanho\IntervaloEntrePartos;
 use App\Support\Rebanho\MaeDoParto;
@@ -27,6 +30,8 @@ use Illuminate\Support\Facades\DB;
  *  - O sexo é recusado pelo primeiro fato que depende dele (a prenhez, o cio, o parto, as marcas de futuro touro e de rufião),
  *    pela data e na ordem fixa; a frase diz qual.
  *  - A mãe é fêmea da fazenda, não desfeita (vendida ou morta vale), nunca o próprio animal nem uma descendente dele.
+ *  - A idade (`idade_hoje_meses`, DN1) é a de hoje, em meses: o nascido na fazenda não a recebe; grava também a informação de
+ *    idade (origem `correcao`), e a trilha leva `idade_meses` com o antes (nulo sem idade) e o depois.
  *  - A identificação não se repete entre os animais ativos da fazenda (`Identificacao`); o UNIQUE do banco só pega o que escapar.
  *
  * Ordem das travas: o animal e a mãe, pela chave e em ordem de id; a fazenda por último, no evento.
@@ -56,8 +61,10 @@ class CorrecaoCadastroService
         $pedido = $this->pedido($campos);
         $motivo = $this->motivoGravado($motivo);
 
+        $hoje = HojeDaFazenda::de($fazendaId)->data();
+
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $animalId, $pedido, $motivo, $chaveIdempotencia) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $animalId, $pedido, $motivo, $chaveIdempotencia, $hoje) {
                 $maeId = $pedido['mae_id'] ?? null;
                 $linhas = app(Travas::class)->animais(array_filter([$animalId, $maeId]))->keyBy('id');
 
@@ -78,6 +85,17 @@ class CorrecaoCadastroService
                         $depois[$campo] = $pedido[$campo];
                     }
                 }
+                $idade = $pedido['idade_hoje_meses'] ?? null;
+                if ($idade !== null) {
+                    InformarIdadeService::recusarNascidos([$linha]);
+                    $atual = IdadeDoAnimal::de([$animalId], $hoje)[$animalId]['meses'] ?? null;
+                    if ($atual === $idade) {
+                        $idade = null;
+                    } else {
+                        $antes['idade_meses'] = $atual;
+                        $depois['idade_meses'] = $idade;
+                    }
+                }
                 if ($depois === []) {
                     // Concorrente que ganhou a trava com a mesma chave: reenvio, não "nada mudou".
                     return ['reenvio_detectado' => $this->daChave($fazendaId, $chaveIdempotencia, $animalId), 'alterado' => false];
@@ -94,13 +112,18 @@ class CorrecaoCadastroService
                 }
 
                 $animal = Animal::hydrate([(array) $linha])->first();
-                $animal->update($depois);
+                $animal->update(array_diff_key($depois, ['idade_meses' => null]));
+                $informacao = null;
+                if ($idade !== null) {
+                    InformarIdadeService::conferirMaes([$animalId => IdadeDoAnimal::nascimentoEstimado($hoje, $idade)]);
+                    $informacao = app(InformarIdadeService::class)->gravar($usuarioId, $fazendaId, 'correcao', $hoje, $chaveIdempotencia, [$animalId => $idade]);
+                }
                 $historico = $this->gravarCorrecao($usuarioId, $animal, $antes, $depois, $motivo, $chaveIdempotencia);
 
                 $this->registrarEvento('cadastro_do_animal_corrigido', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'cadastro_do_animal_corrigido', 'animal_id' => $animalId, 'historico_id' => $historico->id,
                     'antes' => $antes, 'depois' => $depois,
-                ], $usuarioId);
+                ] + ($informacao === null ? [] : ['informacao_id' => $informacao->id]), $usuarioId);
 
                 return ['reenvio_detectado' => false, 'alterado' => true];
             });
@@ -141,11 +164,17 @@ class CorrecaoCadastroService
      */
     private function pedido(array $campos): array
     {
-        if (array_diff(array_keys($campos), self::CAMPOS) !== []) {
+        if (array_diff(array_keys($campos), [...self::CAMPOS, 'idade_hoje_meses']) !== []) {
             throw new DomainException('Por aqui se corrigem só o sexo, a raça, a mãe e a identificação.');
         }
 
         $pedido = [];
+        if (array_key_exists('idade_hoje_meses', $campos)) {
+            $idade = IdadeDoAnimal::mesesInformados($campos['idade_hoje_meses'], 'A idade tem de ser um número inteiro de meses, de 0 a 240.');
+            if ($idade !== null) {
+                $pedido['idade_hoje_meses'] = $idade;
+            }
+        }
         if (array_key_exists('sexo', $campos)) {
             if (! in_array($campos['sexo'], [Animal::SEXO_MACHO, Animal::SEXO_FEMEA], true)) {
                 throw new DomainException('Escolha o sexo.');
@@ -304,7 +333,9 @@ class CorrecaoCadastroService
         if ($mae === null || (int) $mae->fazenda_id !== $fazendaId || $mae->status === 'desfeito') {
             throw new DomainException('A mãe escolhida não pertence a esta fazenda.');
         }
-        MaeDoParto::conferir($mae);
+        // O dia do parto: só o animal nascido na fazenda tem parto.
+        $dia = $linha->tipo_origem === 'nascido_na_fazenda' ? (DiaDoNascimento::dasCrias([(int) $linha->id])[(int) $linha->id] ?? null) : null;
+        MaeDoParto::conferir($mae, $dia);
 
         // Descendente dele (filha, neta, bisneta…): sobe a cadeia da mãe escolhida até achar o animal.
         $visitados = [];
@@ -321,11 +352,8 @@ class CorrecaoCadastroService
         }
 
         // O intervalo (DPA6, P1 = A): só o animal nascido na fazenda tem parto; só recusa o parto de 1 a 239 dias (F1 sem a F2).
-        if ($linha->tipo_origem === 'nascido_na_fazenda') {
-            $dia = DiaDoNascimento::dasCrias([(int) $linha->id])[(int) $linha->id] ?? null;
-            if ($dia !== null) {
-                IntervaloEntrePartos::conferir($fazendaId, $mae, $dia, false);
-            }
+        if ($dia !== null) {
+            IntervaloEntrePartos::conferir($fazendaId, $mae, $dia, false);
         }
     }
 

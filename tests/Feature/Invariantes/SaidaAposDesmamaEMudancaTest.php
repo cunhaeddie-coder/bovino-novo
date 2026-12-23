@@ -49,7 +49,7 @@ class SaidaAposDesmamaEMudancaTest extends TestCase
     {
         $this->valorDeDesmama();
         $bezerro = $this->animal(['sexo' => 'macho', 'categoria' => 'bezerro', 'custo_aquisicao' => 0, 'tipo_origem' => 'nascido_na_fazenda', 'data_entrada' => $this->dia(-60)]);
-        $r = app(DesmamaService::class)->registrar($this->bruno, $this->fazenda, [$bezerro->id], $this->dia(-3), 'desm-1');
+        $r = app(DesmamaService::class)->registrar($this->bruno, $this->fazenda, [$bezerro->id], $this->dia(-3), 'desm-1', confirmaCedo: true);
         $antes = $this->retrato();
 
         $this->recusado(fn () => $this->vender($bezerro->id, $this->dia(-5), 'v-antes'), "O garrote nº {$bezerro->id} foi desmamado em {$this->br($this->dia(-3))}. A data não pode ser antes disso.");
@@ -65,7 +65,7 @@ class SaidaAposDesmamaEMudancaTest extends TestCase
     {
         $this->valorDeDesmama();
         $bezerro = $this->animal(['sexo' => 'femea', 'categoria' => 'bezerro', 'custo_aquisicao' => 0, 'tipo_origem' => 'nascido_na_fazenda', 'data_entrada' => $this->dia(-60)]);
-        $r = app(DesmamaService::class)->registrar($this->bruno, $this->fazenda, [$bezerro->id], $this->dia(-3), 'desm-2');
+        $r = app(DesmamaService::class)->registrar($this->bruno, $this->fazenda, [$bezerro->id], $this->dia(-3), 'desm-2', confirmaCedo: true);
         $this->recusado(fn () => $this->vender($bezerro->id, $this->dia(-5), 'v-1'));
 
         app(DesfazerDesmamaService::class)->desfazer($this->bruno, $this->fazenda, $r['desmama']->id, 'desfaz-desm');
@@ -112,7 +112,7 @@ class SaidaAposDesmamaEMudancaTest extends TestCase
     private function desmamado(int $diasAtras): array
     {
         $bezerro = $this->animal(['sexo' => 'macho', 'categoria' => 'bezerro', 'custo_aquisicao' => 0, 'tipo_origem' => 'nascido_na_fazenda', 'data_entrada' => $this->dia(-60)]);
-        app(DesmamaService::class)->registrar($this->bruno, $this->fazenda, [$bezerro->id], $this->dia(-$diasAtras), 'desm-'.$bezerro->id);
+        app(DesmamaService::class)->registrar($this->bruno, $this->fazenda, [$bezerro->id], $this->dia(-$diasAtras), 'desm-'.$bezerro->id, confirmaCedo: true);
 
         return [$bezerro->id, "O garrote nº {$bezerro->id} foi desmamado em {$this->br($this->dia(-$diasAtras))}. A data não pode ser antes disso."];
     }

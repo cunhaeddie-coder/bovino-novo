@@ -26,7 +26,7 @@ class PiqueteService
     use RegistraEventoDominio;
 
     /** Hectares por unidade das unidades fixas (DAp3). */
-    private const HECTARES_POR_UNIDADE = ['alqueire_paulista' => 2.42, 'alqueire_mineiro' => 4.84, 'hectare' => 1.0];
+    public const HECTARES_POR_UNIDADE = ['alqueire_paulista' => 2.42, 'alqueire_mineiro' => 4.84, 'hectare' => 1.0];
 
     /** Os campos do cadastro que o histórico acompanha. */
     private const CAMPOS = [

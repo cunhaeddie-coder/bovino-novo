@@ -9,6 +9,7 @@ use App\Models\Desfazer;
 use App\Models\Desmama;
 use App\Models\EtapaProtocolo;
 use App\Models\EventoSaude;
+use App\Models\InformacaoDeIdade;
 use App\Models\Insumo;
 use App\Models\MarcacaoCio;
 use App\Models\Nascimento;
@@ -21,6 +22,7 @@ use App\Services\Campo\RelatosDoAlvo;
 use App\Support\HojeDaFazenda;
 use App\Support\Rebanho\Desfeitos;
 use App\Support\Rebanho\DiaDoNascimento;
+use App\Support\Rebanho\IdadeDoAnimal;
 use App\Support\Rebanho\ReservaDeVenda;
 use App\Support\ResumoDoAnimal;
 use App\Support\RotuloDoAnimal;
@@ -92,6 +94,8 @@ class FichaDoAnimal
             return $i;
         }, $itens);
 
+        $hojeDaFazenda = HojeDaFazenda::de($animal->fazenda_id)->data();
+
         return [
             'animal' => [
                 'id' => $animal->id,
@@ -100,6 +104,8 @@ class FichaDoAnimal
                 'sexo' => $animal->sexo,
                 'categoria' => $animal->categoria,
                 'raca' => $animal->raca,
+                // DN1: `{dia, meses, estimada}` de hoje, ou do dia da saída (TP6); nulo sem idade.
+                'idade' => IdadeDoAnimal::dosAnimais([$animal], $hojeDaFazenda)[(int) $animal->id],
                 'status' => $animal->status,
                 'tipo_origem' => $animal->tipo_origem,
                 'custo_aquisicao' => $animal->custo_aquisicao,
@@ -181,6 +187,7 @@ class FichaDoAnimal
             $this->reclassificacoes($animal, ReclassificacaoFinalidade::class, 'finalidade', 'finalidade_nova', 'reclassificacao_finalidade'),
             $this->trocas($animal),
             $this->transferencias($animal),
+            $this->idadesInformadas($animal),
         );
     }
 
@@ -220,20 +227,32 @@ class FichaDoAnimal
         return in_array($animalId, array_map('intval', $ids ?? []), true);
     }
 
-    /** E4-A2.10 (LC2.2): a desmama do animal, com o que era e o que ficou (categoria, custo, "estimado"). */
+    /**
+     * E4-A2.10 (LC2.2): a desmama do animal, com o que era e o que ficou (categoria, custo, "estimado"). DI4: a idade no dia da
+     * desmama (`meses` e `estimada`, nulos sem idade), o `valor` estimado que ela pôs (nulo se não pôs) e o `motivo`.
+     */
     private function desmamas(Animal $animal): array
     {
         $desmamas = Desmama::with('usuario:id,nome')->where('fazenda_id', $animal->fazenda_id)->get()
             ->filter(fn (Desmama $d) => $this->contem($d->animal_ids, $animal->id));
         $desfeitas = $this->desfeitas($animal->fazenda_id, 'desmama', $desmamas->pluck('id'));
 
+        // O dia do nascimento não depende do dia pedido: uma leitura só, e os meses saem do dia de cada desmama.
+        $nascimento = $desmamas->isEmpty() ? null
+            : IdadeDoAnimal::de([(int) $animal->id], $desmamas->first()->dia->format('Y-m-d'))[(int) $animal->id];
+
         return $desmamas
-            ->map(function (Desmama $d) use ($animal, $desfeitas) {
+            ->map(function (Desmama $d) use ($animal, $desfeitas, $nascimento) {
                 $valor = collect($d->valores ?? [])->first(fn ($v) => (int) ($v['animal_id'] ?? 0) === $animal->id) ?? [];
 
                 return [
                     'data' => $d->dia->format('Y-m-d'), '_id' => $d->id, 'tipo' => 'desmama', 'desmama_id' => $d->id,
                     'antes' => $valor['antes'] ?? null, 'depois' => $valor['depois'] ?? null, 'por' => $d->usuario?->nome,
+                    'meses' => $nascimento === null ? null : IdadeDoAnimal::meses($nascimento['dia'], $d->dia->format('Y-m-d')),
+                    'estimada' => $nascimento['estimada'] ?? null,
+                    'valor' => ($valor['depois']['estimado'] ?? false) && $valor['depois']['custo'] != $valor['antes']['custo']
+                        ? (float) $valor['depois']['custo'] : null,
+                    'motivo' => $d->motivo,
                     'desfeita' => $desfeitas[$d->id] ?? null,
                 ];
             })->values()->all();
@@ -255,6 +274,36 @@ class FichaDoAnimal
                     'desfeita' => $desfeitas[$r->id] ?? null,
                 ];
             })->values()->all();
+    }
+
+    /**
+     * DN1: cada idade informada do animal (na chegada ou em "Informar a idade"), com os meses de então, os de antes (nulo sem idade)
+     * e o desfazer. A da correção aparece no item `cadastro` (`idade_meses`). Só o "Informar a idade" se desfaz (`pode_desfazer`).
+     */
+    private function idadesInformadas(Animal $animal): array
+    {
+        $linhas = DB::table('informacao_idade_animais as a')->join('informacoes_de_idade as i', 'i.id', '=', 'a.informacao_id')
+            ->where('a.animal_id', $animal->id)->where('i.fazenda_id', $animal->fazenda_id)->where('i.origem', '!=', 'correcao')
+            ->get(['i.id', 'i.origem', 'i.dia', 'i.usuario_id', 'a.nascimento_estimado', 'a.nascimento_antes']);
+        $desfeitas = $this->desfeitas($animal->fazenda_id, InformacaoDeIdade::TIPO_DESFAZER, $linhas->pluck('id'));
+        $nomes = Usuario::whereIn('id', $linhas->pluck('usuario_id')->unique()->all())->pluck('nome', 'id');
+        // FT5: quantos animais a informação tem e quantos deles não tinham idade antes, para a pergunta do desfazer.
+        $grupos = DB::table('informacao_idade_animais')->whereIn('informacao_id', $linhas->pluck('id'))->groupBy('informacao_id')
+            ->selectRaw('informacao_id, COUNT(*) as quantidade, COUNT(*) - COUNT(nascimento_antes) as sem_idade_antes')->get()->keyBy('informacao_id');
+
+        return $linhas->map(function ($l) use ($desfeitas, $nomes, $grupos) {
+            $dia = substr((string) $l->dia, 0, 10);
+
+            return [
+                'data' => $dia, '_id' => (int) $l->id, 'tipo' => 'idade', 'informacao_id' => (int) $l->id, 'origem' => $l->origem,
+                'meses' => IdadeDoAnimal::meses(substr((string) $l->nascimento_estimado, 0, 10), $dia),
+                'meses_antes' => $l->nascimento_antes === null ? null : IdadeDoAnimal::meses(substr((string) $l->nascimento_antes, 0, 10), $dia),
+                'quantidade' => (int) $grupos[$l->id]->quantidade, 'sem_idade_antes' => (int) $grupos[$l->id]->sem_idade_antes,
+                'por' => $nomes->get($l->usuario_id),
+                'pode_desfazer' => $l->origem === 'informar' && ! isset($desfeitas[(int) $l->id]),
+                'desfeita' => $desfeitas[(int) $l->id] ?? null,
+            ];
+        })->all();
     }
 
     /** E4-A2.10: a troca em que o animal saiu (`saiu`) ou entrou (`entrou`), com a contraparte. */
