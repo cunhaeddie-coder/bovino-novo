@@ -71,16 +71,16 @@ class ImpostoNaCompraInsumoTest extends TestCase
     public function test_o_rateio_entre_itens_fecha_ao_centavo_e_o_reenvio_nao_cria_outra_parcela(): void
     {
         $itens = [
-            ['insumo_novo' => ['nome' => 'Vacina', 'unidade' => 'dose'], 'quantidade' => 10, 'valor_unitario' => 100],
-            ['insumo_novo' => ['nome' => 'Arame', 'unidade' => 'kg'], 'quantidade' => 20, 'valor_unitario' => 100],
+            ['insumo_novo' => ['nome' => 'Vacina', 'unidade' => 'dose'], 'quantidade' => 10, 'valor_unitario' => 50],
+            ['insumo_novo' => ['nome' => 'Arame', 'unidade' => 'kg'], 'quantidade' => 20, 'valor_unitario' => 80],
             ['insumo_novo' => ['nome' => 'Sal', 'unidade' => 'kg'], 'quantidade' => 40, 'valor_unitario' => 100],
         ];
         $this->comImposto($itens, 100.00, 'r1');
         $this->comImposto($itens, 100.00, 'r1');
 
         $lida = $this->auth()->getJson('/api/compras-insumo?fazenda_id='.$this->fazenda)->json('compras.0.itens');
-        $this->assertSame(['14.28', '28.57', '57.15'], array_column($lida, 'imposto'));
-        $this->assertSame(['101.43', '101.43', '101.43'], array_map(
+        $this->assertSame(['8.19', '26.22', '65.59'], array_column($lida, 'imposto'));
+        $this->assertSame(['50.82', '81.31', '101.64'], array_map(
             fn (string $nome) => (string) $this->insumoDe($nome)->valor_referencia, ['Vacina', 'Arame', 'Sal']
         ));
         $this->assertSame(1, ObrigacaoFinanceira::where('imposto', true)->count());
