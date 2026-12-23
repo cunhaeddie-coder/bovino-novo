@@ -269,7 +269,7 @@ class PecasComunsDoDesfazerTest extends TestCase
         $venda = app(VendaService::class)->registrar($this->usuarioId, $this->fazenda, [$vendido], 3510.75, '2026-12-06', 'venda-1')['venda'];
         $this->assertSame(['tipo' => 'venda', 'id' => $venda->id, 'animal_id' => $vendido, 'data' => '2026-12-06'], FatoQueSegura::primeiro([$vendido], '2026-12-03'));
         // a venda corrigida: só a versão atual segura
-        $nova = app(VendaService::class)->corrigir($this->usuarioId, $venda->id, [$vendido], 3600.25, '2026-12-07', 'correcao-1')['venda'];
+        $nova = app(VendaService::class)->corrigir($this->usuarioId, $venda->id, [$vendido], 3600.25, 'correcao-1')['venda'];
         $this->assertSame($nova->id, FatoQueSegura::primeiro([$vendido], '2026-12-03')['id']);
         // desfeita a venda atual (pagamento com animal, DF3), ela solta
         Desfazer::create(['fazenda_id' => $this->fazenda, 'tipo' => 'venda', 'registro_id' => $nova->id, 'ocorrencia' => 1, 'usuario_id' => $this->usuarioId, 'chave_idempotencia' => 'des-venda']);

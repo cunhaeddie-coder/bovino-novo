@@ -272,6 +272,8 @@ class NegociacaoService
                 $outras = $travas->negociacoesAbertasDoAnuncio($anuncioId, $negociacaoId);
                 $animais = $travas->animais($animalIds);
                 $fornecedor = $travas->fornecedor($fornecedorId) ?? throw (new ModelNotFoundException)->setModel(Fornecedor::class, [$fornecedorId]);
+                // DQ10: a trava da taxa da venda da vendedora, antes das fazendas e da primeira gravação (a venda a pede de novo).
+                $travas->responsavelFiscal($vendedoraId);
                 $travas->fazendas([$vendedoraId, $compradoraId, ...$outras->pluck('fazenda_compradora_id')->all()]);
             }
 

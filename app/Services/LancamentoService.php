@@ -127,7 +127,8 @@ class LancamentoService
                     $numero = $doPagamento ? (int) $payload['numero_pagamento'] : 1;
                     $primeira = (int) FormaPagamento::where('obrigacao_financeira_id', $forma->obrigacao_financeira_id)->min('id') === (int) $forma->id;
                     if ($posicao > 0 && $numero === 1 && $primeira) {
-                        $diferenca = round((float) $versoes[$posicao]->valor_bruto - (float) $versoes[$posicao - 1]->valor_bruto, 2);
+                        // IM2: o que entrou em cada versão é o valor a receber dela, que sem o imposto do comprador é o bruto.
+                        $diferenca = round($versoes[$posicao]->valorAReceber() - $versoes[$posicao - 1]->valorAReceber(), 2);
                         if ($diferenca == 0.0) {
                             return;
                         }

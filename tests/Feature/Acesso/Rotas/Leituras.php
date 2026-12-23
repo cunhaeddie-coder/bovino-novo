@@ -135,6 +135,7 @@ return [
         $linha('api/piquetes'),
         $linha('api/producoes-leiteiras'),
         $linha('api/protocolos-reprodutivos'),
+        $linha('api/fiscal/taxa-da-venda'),
         $linha('api/vendas'),
         $linha('api/animais/{animal}', 'animal'),
         $linha('api/arrendamentos/{arrendamento}', 'arrendamento'),

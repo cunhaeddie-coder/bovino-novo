@@ -361,7 +361,9 @@ class FormaPagamentoService
             $data,
             FormaPagamento::chaveDoPagamento($forma->id, $numero, ':especie'),
             $parcelas,
-            $horario
+            $horario,
+            // PL6 = A: no pagamento com animal não há dinheiro de onde descontar o imposto.
+            quemPagaImposto: 'vendedor'
         );
 
         if ($resultado['reenvio_detectado']) {

@@ -49,6 +49,14 @@ class Venda extends Model
         });
     }
 
+    /** O que o comprador paga (IM2): o bruto, menos o imposto quando é ele que desconta. A venda de antes conta como `vendedor`. */
+    public function valorAReceber(): float
+    {
+        $bruto = (float) $this->valor_bruto;
+
+        return round($this->quem_paga_imposto === 'comprador' ? $bruto - (float) $this->deducao_fiscal : $bruto, 2);
+    }
+
     public function fazenda(): BelongsTo
     {
         return $this->belongsTo(Fazenda::class);

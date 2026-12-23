@@ -85,6 +85,11 @@ return [
             $c->donaId, $c->fazendaDaDona, [$animalLivre($c, 1300.00), $animalLivre($c, 1380.00)], 4480.00, '2026-09-22 09:00:00', 'elenco-venda-corrigir',
         )['venda']->id,
         'din_animal_venda' => fn (Cenario $c): int => $animalLivre($c, 1450.00),
+        // As prévias só leem: têm os seus registros, que nenhuma rota que grava gasta.
+        'din_animal_previa' => fn (Cenario $c): int => $animalLivre($c, 1375.00),
+        'din_venda_previa' => fn (Cenario $c): int => app(VendaService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, [$animalLivre($c, 1330.00), $animalLivre($c, 1395.00)], 4610.00, '2026-09-24 09:00:00', 'elenco-venda-previa',
+        )['venda']->id,
         'din_venda_anular' => fn (Cenario $c): int => app(VendaService::class)->registrar(
             $c->donaId, $c->fazendaDaDona, [$animalLivre($c, 1210.00), $animalLivre($c, 1470.00)], 4150.00, '2026-09-23 09:00:00', 'elenco-venda-anular',
         )['venda']->id,
@@ -168,12 +173,24 @@ return [
             'data_venda' => '2026-10-05 10:00:00',
             'chave_idempotencia' => $c->chave('venda'),
         ], corpo: true, ids: ['animal_ids.0' => 'din_animal_venda']),
+        ['acesso' => 'dono'] + $linha('POST', 'api/fiscal/taxa-da-venda', null, fn (Cenario $c): array => [
+            'taxa' => 0.0185, 'vale_a_partir_de' => '2026-10-01', 'quem_paga_padrao' => 'comprador', 'chave_idempotencia' => $c->chave('taxa'),
+        ], corpo: false),
         $linha('POST', 'api/vendas/{venda}/corrigir', 'din_venda_corrigir', fn (Cenario $c): array => [
             // A correção só tira animais da venda: fica o primeiro dos dois.
             'novos_animal_ids' => [(int) DB::table('venda_animal')->where('venda_id', $c->registro('din_venda_corrigir'))->orderBy('animal_id')->value('animal_id')],
             'novo_valor_bruto' => 2915.50,
             'chave_idempotencia' => $c->chave('corrigir'),
         ], ids: ['novos_animal_ids.0' => 'din_animal_venda']),
+        $linha('POST', 'api/vendas/previa', null, fn (Cenario $c): array => [
+            'animal_ids' => [$c->registro('din_animal_previa')],
+            'valor_bruto' => 2840.00,
+            'data_venda' => '2026-10-05 10:00:00',
+        ], corpo: true, ids: ['animal_ids.0' => 'din_animal_previa']),
+        $linha('POST', 'api/vendas/{venda}/corrigir/previa', 'din_venda_previa', fn (Cenario $c): array => [
+            'novos_animal_ids' => [(int) DB::table('venda_animal')->where('venda_id', $c->registro('din_venda_previa'))->orderBy('animal_id')->value('animal_id')],
+            'novo_valor_bruto' => 2990.25,
+        ], ids: ['novos_animal_ids.0' => 'din_animal_previa']),
         $linha('POST', 'api/vendas/{venda}/anular', 'din_venda_anular', fn (Cenario $c): array => [
             'chave_idempotencia' => $c->chave('anular'),
         ]),

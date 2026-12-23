@@ -7,7 +7,7 @@ use App\Models\EventoDominio;
 use App\Models\FormaPagamento;
 use App\Models\Lancamento;
 use App\Models\LancamentoFiscal;
-use App\Models\ResponsavelFiscal;
+use App\Models\TaxaDaVendaHistorico;
 use App\Models\Venda;
 use App\Services\Desfazer\DesfazerPagamentoService;
 use App\Services\FormaPagamentoService;
@@ -53,7 +53,7 @@ class CorrecaoVendaAPrazoTest extends TestCase
         parent::setUp();
         $this->vendas = app(VendaService::class);
         [$this->fazenda, $this->jose] = $this->fazendaComDono('jose@fazenda.com');
-        ResponsavelFiscal::create(['fazenda_id' => $this->fazenda, 'usuario_id' => $this->jose, 'taxa_venda_animal' => 0.0150, 'taxa_e_premissa' => true]);
+        TaxaDaVendaHistorico::create(['fazenda_id' => $this->fazenda, 'usuario_id' => $this->jose, 'taxa' => 0.0150, 'vale_a_partir_de' => '2025-01-01', 'quem_paga_padrao' => 'vendedor']);
         $this->animais = collect([612.40, 845.15, 1033.70])
             ->map(fn (float $custo) => Animal::create(['fazenda_id' => $this->fazenda, 'lote_id' => null, 'custo_aquisicao' => $custo, 'status' => 'ativo'])->id)
             ->all();

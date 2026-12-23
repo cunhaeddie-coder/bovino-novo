@@ -157,6 +157,9 @@ class DetalheNegocioService
             'registrado_por' => $this->registradoPor($fazendaId, $venda->chave_idempotencia),
             'cpv' => $venda->cpv,
             'deducao_fiscal' => $venda->deducao_fiscal,
+            // IM2: a venda de antes conta como `vendedor`.
+            'quem_paga_imposto' => $venda->quem_paga_imposto ?? 'vendedor',
+            'valor_a_receber' => $this->dinheiro($venda->valorAReceber()),
             'receita_liquida' => $venda->receita_liquida,
             'venda_original_id' => $venda->venda_original_id,
             'substituida_por_id' => Venda::where('venda_original_id', $venda->id)->value('id'),

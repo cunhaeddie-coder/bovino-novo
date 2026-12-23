@@ -94,8 +94,10 @@ Route::middleware(['auth:sanctum', ExigeTermosAceitos::class, RecusaChaveDeReenv
 
     Route::get('/vendas', [VendaController::class, 'index']);
     Route::post('/vendas', [VendaController::class, 'store']);
+    Route::post('/vendas/previa', [VendaController::class, 'previa']);
     Route::get('/vendas/{venda}', [VendaController::class, 'show'])->whereNumber('venda');
     Route::post('/vendas/{venda}/corrigir', [VendaController::class, 'corrigir']);
+    Route::post('/vendas/{venda}/corrigir/previa', [VendaController::class, 'previaDaCorrecao'])->whereNumber('venda');
 
     Route::get('/compras', [CompraController::class, 'index']);
     Route::post('/compras', [CompraController::class, 'store']);
@@ -130,4 +132,5 @@ Route::middleware(['auth:sanctum', ExigeTermosAceitos::class, RecusaChaveDeReenv
     require __DIR__.'/validar.php';
     require __DIR__.'/titular.php';
     require __DIR__.'/avisos.php';
+    require __DIR__.'/fiscal.php';
 });

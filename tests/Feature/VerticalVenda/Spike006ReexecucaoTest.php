@@ -7,7 +7,7 @@ use App\Models\EventoDominio;
 use App\Models\Fazenda;
 use App\Models\Lote;
 use App\Models\Papel;
-use App\Models\ResponsavelFiscal;
+use App\Models\TaxaDaVendaHistorico;
 use App\Models\Usuario;
 use App\Models\Venda;
 use App\Services\OutboxService;
@@ -60,8 +60,8 @@ class Spike006ReexecucaoTest extends TestCase
         $loteB = $this->semearLote($this->fazendaB, 10, 35000.00); // alvo do ataque de isolamento
 
         // Fiscal mínimo — taxa É PREMISSA, marcada, não inventada como fato.
-        ResponsavelFiscal::create(['fazenda_id' => $this->fazendaA, 'usuario_id' => $this->jose, 'taxa_venda_animal' => 0.023, 'taxa_e_premissa' => true]); // [PREMISSA PENDENTE]
-        ResponsavelFiscal::create(['fazenda_id' => $this->fazendaB, 'usuario_id' => $this->mariazinha, 'taxa_venda_animal' => null, 'taxa_e_premissa' => true]);
+        // A Fazenda B fica sem taxa.
+        TaxaDaVendaHistorico::create(['fazenda_id' => $this->fazendaA, 'usuario_id' => $this->jose, 'taxa' => 0.023, 'vale_a_partir_de' => '2025-01-01', 'quem_paga_padrao' => 'vendedor']);
     }
 
     private function semearLote(int $fazendaId, int $qtd, float $custo): int
@@ -130,7 +130,7 @@ class Spike006ReexecucaoTest extends TestCase
 
         // a12
         $this->assertTrue(
-            $vendaLida->valor_bruto > 0 && $vendaLida->cpv > 0 && $vendaLida->receita_liquida != 0 && $vendaLida->fiscal_e_premissa === true,
+            $vendaLida->valor_bruto > 0 && $vendaLida->cpv > 0 && $vendaLida->receita_liquida != 0 && $vendaLida->fiscal_e_premissa === false,
             'a12_nada_descartado_silenciosamente'
         );
 

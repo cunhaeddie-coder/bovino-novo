@@ -97,6 +97,7 @@ class VendaController extends Controller
             'valor_bruto' => ['required', 'numeric'],
             'data_venda' => ['required', 'string'],
             'chave_idempotencia' => ['required', 'string'],
+            'quem_paga_imposto' => ['nullable', 'string'],
         ]);
 
         $resultado = $this->vendas->registrar(
@@ -105,13 +106,55 @@ class VendaController extends Controller
             $dados['animal_ids'],
             (float) $dados['valor_bruto'],
             $dados['data_venda'],
-            $dados['chave_idempotencia']
+            $dados['chave_idempotencia'],
+            quemPagaImposto: $dados['quem_paga_imposto'] ?? null
         );
 
         return response()->json([
             'reenvio_detectado' => $resultado['reenvio_detectado'],
             'venda' => $resultado['venda'],
         ], $resultado['reenvio_detectado'] ? 200 : 201);
+    }
+
+    /** DQ10 (INV-020): a prévia da Nova venda, só de leitura. */
+    public function previa(Request $request)
+    {
+        $dados = $request->validate([
+            'fazenda_id' => ['required', 'integer'],
+            'animal_ids' => ['required', 'array', 'min:1'],
+            'animal_ids.*' => ['integer'],
+            'valor_bruto' => ['required', 'numeric'],
+            'data_venda' => ['required', 'string'],
+            'quem_paga_imposto' => ['nullable', 'string'],
+        ]);
+
+        return response()->json(['previa' => $this->vendas->previa(
+            $request->user()->id,
+            (int) $dados['fazenda_id'],
+            $dados['animal_ids'],
+            (float) $dados['valor_bruto'],
+            $dados['data_venda'],
+            $dados['quem_paga_imposto'] ?? null
+        )]);
+    }
+
+    /** A prévia da Corrigir venda, só de leitura. */
+    public function previaDaCorrecao(Request $request, int $venda)
+    {
+        $dados = $request->validate([
+            'novos_animal_ids' => ['required', 'array', 'min:1'],
+            'novos_animal_ids.*' => ['integer'],
+            'novo_valor_bruto' => ['required', 'numeric'],
+            'quem_paga_imposto' => ['nullable', 'string'],
+        ]);
+
+        return response()->json(['previa' => $this->vendas->previaDaCorrecao(
+            $request->user()->id,
+            $venda,
+            $dados['novos_animal_ids'],
+            (float) $dados['novo_valor_bruto'],
+            $dados['quem_paga_imposto'] ?? null
+        )]);
     }
 
     public function anular(Request $request, int $venda)
@@ -135,6 +178,7 @@ class VendaController extends Controller
             'novos_animal_ids.*' => ['integer'],
             'novo_valor_bruto' => ['required', 'numeric'],
             'chave_idempotencia' => ['required', 'string'],
+            'quem_paga_imposto' => ['nullable', 'string'],
         ]);
 
         $resultado = $this->vendas->corrigir(
@@ -142,7 +186,8 @@ class VendaController extends Controller
             $venda,
             $dados['novos_animal_ids'],
             (float) $dados['novo_valor_bruto'],
-            $dados['chave_idempotencia']
+            $dados['chave_idempotencia'],
+            $dados['quem_paga_imposto'] ?? null
         );
 
         return response()->json([
