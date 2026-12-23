@@ -51,6 +51,8 @@ class NotificacaoService
             'para_administrador' => false,
             'tipo' => 'sugestao_respondida',
             'mensagem' => "Sua sugestão foi respondida: {$sugestao->resposta}",
+            'fazenda_id' => $sugestao->fazenda_id,
+            'link' => "/suporte?sugestao={$sugestao->id}",
             'sugestao_id' => $sugestao->id,
         ]);
     }
@@ -83,6 +85,8 @@ class NotificacaoService
             'para_administrador' => false,
             'tipo' => 'conversa_suporte_respondida',
             'mensagem' => "Sua conversa de suporte foi respondida: {$conversa->resposta}",
+            'fazenda_id' => $conversa->fazenda_id,
+            'link' => "/suporte?conversa={$conversa->id}",
             'conversa_suporte_id' => $conversa->id,
         ]);
     }
