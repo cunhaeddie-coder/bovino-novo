@@ -13,6 +13,7 @@ use App\Models\Usuario;
 use App\Services\CompraService;
 use App\Services\Desfazer\DesfazerPagamentoService;
 use App\Services\FormaPagamentoService;
+use App\Services\LancamentoService;
 use App\Services\OutboxService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Feature\VerticalCarteira\Concerns\MontaCarteira;
@@ -117,6 +118,20 @@ class CarteiraNaTelaTest extends TestCase
         $this->lancar($banco, 'saida', 1230, '2027-02-05', 'Retirada', 'lanc-1')->assertOk()->assertJsonPath('reenvio_detectado', true);
         $this->assertSame(1, Lancamento::where('origem', 'manual')->count());
         $this->aberta($banco)->assertJsonPath('conta.saldo', '78770.00');
+    }
+
+    public function test_a_conta_bovino_nao_recebe_saldo_de_abertura_nem_muda_de_nome(): void
+    {
+        $this->vender(900, '2027-02-10');
+        $bovino = Conta::where('tipo', 'bovino')->value('id');
+
+        $this->como($this->ana)->postJson("/api/carteira/contas/{$bovino}/saldo-de-abertura", ['saldo_abertura' => 70.35, 'data_saldo' => '2027-02-02', 'chave_idempotencia' => 'x'])
+            ->assertStatus(422)->assertJsonPath('mensagem', LancamentoService::BOVINO_NAO_ACEITA);
+        $this->como($this->ana)->putJson("/api/carteira/contas/{$bovino}", ['nome' => 'Minha'])->assertStatus(422);
+
+        $this->assertSame('Conta Bovino', Conta::findOrFail($bovino)->nome);
+        $this->assertSame(0, Lancamento::where('origem', 'abertura')->count());
+        $this->aberta($bovino)->assertJsonPath('conta.saldo', '900.00');
     }
 
     public function test_so_o_dono_do_titular_ve_e_mexe(): void
