@@ -11,6 +11,7 @@ use App\Models\Usuario;
 use App\Services\CompraService;
 use App\Services\VendaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
 /**
@@ -36,6 +37,8 @@ class VendaDeAnimalSemLoteTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // As vendas e compras daqui têm data fixa: o hoje do teste vem depois de todas (a venda não aceita data depois de hoje).
+        $this->travelTo(Carbon::parse('2027-02-27 15:00:00', 'UTC'));
         $this->compras = app(CompraService::class);
         $this->vendas = app(VendaService::class);
 

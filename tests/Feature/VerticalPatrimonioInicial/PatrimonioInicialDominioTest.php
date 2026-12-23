@@ -22,6 +22,7 @@ use App\Services\PatrimonioInicialService;
 use App\Services\VendaService;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -45,6 +46,8 @@ class PatrimonioInicialDominioTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // As vendas daqui têm data fixa: o hoje do teste é o da mais nova (a venda não aceita data depois de hoje).
+        $this->travelTo(Carbon::parse('2026-12-10 15:00:00', 'UTC'));
         $this->servico = app(PatrimonioInicialService::class);
         $this->titular = Titular::create(['documento' => '11222333000181', 'tipo_documento' => 'cnpj'])->id;
         $this->fazenda = Fazenda::create(['nome' => 'Sítio Boa Esperança', 'titular_id' => $this->titular])->id;

@@ -254,6 +254,8 @@ class LacunasDoEstoqueTest extends TestCase
 
     public function test_o_editar_da_unidade_depois_da_conversao_mantem_os_de_antes_e_o_desfazer_volta_a_frasco(): void
     {
+        // A compra é de 09/12: o hoje do teste vai para lá (a compra não aceita data depois de hoje).
+        $this->travelTo(Carbon::parse('2026-12-09 15:00:00', 'UTC'));
         $this->comprarOk([['insumo_novo' => ['nome' => 'Vacina contra aftosa', 'unidade' => 'frasco'], 'quantidade' => 8, 'valor_unitario' => 100]], '2026-12-01', 'ed-u-1');
         $vacina = $this->linha('Vacina contra aftosa')->id;
         $conversao = (int) $this->converter($vacina, 'ed-u-conv', 25)->assertStatus(201)->json('conversao.id');

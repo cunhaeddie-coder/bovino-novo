@@ -6,6 +6,7 @@ use App\Models\Animal;
 use App\Models\EventoDominio;
 use App\Models\Fazenda;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -215,6 +216,8 @@ class ConversaoDoInsumoTest extends TestCase
 
     public function test_depois_da_conversao_a_unidade_que_a_tela_velha_mostrou_e_recusada_em_todo_lugar(): void
     {
+        // A compra é de 08/12: o hoje do teste vai para lá (a compra não aceita data depois de hoje).
+        $this->travelTo(Carbon::parse('2026-12-08 15:00:00', 'UTC'));
         [$vacina] = $this->vacinaEmFrascos();
         $this->converter($vacina, [], 'conv-3')->assertStatus(201);
         $antes = $this->contagens();
@@ -240,6 +243,8 @@ class ConversaoDoInsumoTest extends TestCase
 
     public function test_comprar_em_frascos_depois_da_conversao_entra_em_doses(): void
     {
+        // A compra é de 09/12: o hoje do teste vai para lá (a compra não aceita data depois de hoje).
+        $this->travelTo(Carbon::parse('2026-12-09 15:00:00', 'UTC'));
         [$vacina] = $this->vacinaEmFrascos();
         $this->converter($vacina, [], 'conv-4')->assertStatus(201);
 

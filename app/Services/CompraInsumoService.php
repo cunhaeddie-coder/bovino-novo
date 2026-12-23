@@ -10,6 +10,8 @@ use App\Models\ObrigacaoFinanceira;
 use App\Models\Papel;
 use App\Services\Concerns\ConfereFornecedorDaGravacao;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\DiaDoNegocio;
+use App\Support\HojeDaFazenda;
 use App\Support\UnidadeDoInsumo;
 use DomainException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -62,6 +64,9 @@ class CompraInsumoService
         if ($existente = CompraInsumo::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->first()) {
             return ['reenvio_detectado' => true, 'compra' => $existente];
         }
+
+        // INV-008 (E5-DF.01): o dia não pode ser depois do hoje da fazenda.
+        DiaDoNegocio::conferir($dataCompra, HojeDaFazenda::de($fazendaId));
 
         if (empty($itens)) {
             throw new DomainException('Uma Compra de Insumo precisa de pelo menos um item.');

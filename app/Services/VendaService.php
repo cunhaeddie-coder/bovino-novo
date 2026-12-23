@@ -15,6 +15,7 @@ use App\Models\Venda;
 use App\Services\Concerns\DeclaraParcelas;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Rebanho\PendenciasDoRebanho;
+use App\Support\DiaDoNegocio;
 use App\Support\HojeDaFazenda;
 use App\Support\PiqueteNaFrase;
 use App\Support\Rebanho\Identificacao;
@@ -79,9 +80,16 @@ class VendaService
     // 'Y-m-d H:i:s' — mesma disciplina de $dataCompra em CompraService.
     // DAr11: é a hora de parede da fazenda (sem fuso), nunca um instante UTC; quem a
     // gera pelo relógio usa HojeDaFazenda::agora(). O dia dela (AAAA-MM-DD) nunca é convertido.
-    public function registrar(int $usuarioId, int $fazendaId, array $animalIds, float $valorBruto, string $dataVenda, string $chaveIdempotencia, ?array $parcelas = null): array
+    //
+    // INV-008 (E5-DF.01): o dia não pode ser depois do hoje da fazenda; o reenvio responde antes. `$hoje` é de quem chama já
+    // dentro de uma transação (o pagamento com animal), que lê o horário antes dela (DAr13).
+    public function registrar(int $usuarioId, int $fazendaId, array $animalIds, float $valorBruto, string $dataVenda, string $chaveIdempotencia, ?array $parcelas = null, ?HojeDaFazenda $hoje = null): array
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
+
+        if (! Venda::where('fazenda_id', $fazendaId)->where('chave_idempotencia', $chaveIdempotencia)->exists()) {
+            DiaDoNegocio::conferir($dataVenda, $hoje ?? HojeDaFazenda::de($fazendaId));
+        }
 
         return $this->registrarSemAcesso($usuarioId, $fazendaId, $animalIds, $valorBruto, $dataVenda, $chaveIdempotencia, $parcelas);
     }
