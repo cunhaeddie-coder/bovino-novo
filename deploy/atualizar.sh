@@ -34,7 +34,9 @@ FECHAR_OUTROS="${FECHAR_OUTROS:-/usr/local/lib/kvm4-sites/fechar-outros.sh}"
 [ -x "$FECHAR_OUTROS" ] || { echo "falta $FECHAR_OUTROS: o kvm4-sites tem de estar instalado (achados 24 e 26). Nada foi mudado." >&2; exit 1; }
 
 BASE="${BASE:-/var/www/bovino-lab/api}"
-REPO="${REPO:-https://github.com/cunhaeddie-coder/bovino-novo.git}"
+# O repositório fica privado: o servidor entra com uma chave só de leitura, só deste repositório. O apelido
+# github-bovino-api está no ~/.ssh/config do deploy-bovino-lab (IdentityFile id_ed25519_api).
+REPO="${REPO:-git@github-bovino-api:cunhaeddie-coder/bovino-novo.git}"
 URL_SAUDE="${URL_SAUDE:-https://homolog.bovino.agr.br/up}"
 # Pelo próprio servidor, mas em HTTPS: desde o certificado (27/10/2026) a porta 80 só redireciona (301).
 RESOLVE_SAUDE="${RESOLVE_SAUDE-homolog.bovino.agr.br:443:127.0.0.1}"
