@@ -2,6 +2,7 @@
 
 namespace App\Support\Rebanho;
 
+use App\Models\Animal;
 use App\Models\InformacaoDeIdade;
 use Carbon\CarbonImmutable;
 use DomainException;
@@ -40,6 +41,28 @@ final class IdadeDoAnimal
 
         foreach (self::estimados(array_values(array_diff($ids, $nascidos))) as $id => $dia) {
             $idades[$id] = ['dia' => $dia, 'meses' => self::meses($dia, $hoje), 'estimada' => true];
+        }
+
+        return $idades;
+    }
+
+    /**
+     * A idade para mostrar na lista e na ficha: a de hoje, e a do dia da saída para quem já saiu do rebanho (TP6, produtor 23/12/2026).
+     *
+     * @param  iterable<Animal>  $animais
+     * @return array<int, ?array{dia: string, meses: int, estimada: bool}>
+     */
+    public static function dosAnimais(iterable $animais, string $hoje): array
+    {
+        $saidas = [];
+        foreach ($animais as $animal) {
+            $saidas[(int) $animal->id] = $animal->status === 'ativo' ? null : $animal->data_saida?->format('Y-m-d');
+        }
+        $idades = self::de(array_keys($saidas), $hoje);
+        foreach ($saidas as $id => $saida) {
+            if ($saida !== null && $idades[$id] !== null && $saida < $hoje) {
+                $idades[$id]['meses'] = self::meses($idades[$id]['dia'], $saida);
+            }
         }
 
         return $idades;

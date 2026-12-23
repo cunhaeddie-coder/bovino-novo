@@ -113,8 +113,8 @@ class AnimalController extends Controller
         // E4-A5.05 (LSV11, FGT1): a marca "separada para venda" e "na GTA", numa consulta para a lista inteira.
         $reservas = ReservaDeVenda::dosAnimais($animais->where('status', 'ativo')->pluck('id')->map(fn ($id) => (int) $id)->all());
         $animais->each(fn (Animal $a) => $a->setAttribute('reserva', $reservas[(int) $a->id] ?? null));
-        // DN1: a idade de hoje, em lote para a lista inteira.
-        $idades = IdadeDoAnimal::de($animais->pluck('id')->map(fn ($id) => (int) $id)->all(), HojeDaFazenda::de($fazendaId)->data());
+        // DN1: a idade de hoje, em lote para a lista inteira; a de quem saiu para no dia da saída (TP6).
+        $idades = IdadeDoAnimal::dosAnimais($animais, HojeDaFazenda::de($fazendaId)->data());
         $animais->each(fn (Animal $a) => $a->setAttribute('idade', $idades[(int) $a->id] ?? null));
 
         return response()->json([

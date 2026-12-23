@@ -104,8 +104,8 @@ class FichaDoAnimal
                 'sexo' => $animal->sexo,
                 'categoria' => $animal->categoria,
                 'raca' => $animal->raca,
-                // DN1: `{dia, meses, estimada}` de hoje; nulo sem idade.
-                'idade' => IdadeDoAnimal::de([(int) $animal->id], $hojeDaFazenda)[(int) $animal->id],
+                // DN1: `{dia, meses, estimada}` de hoje, ou do dia da saída (TP6); nulo sem idade.
+                'idade' => IdadeDoAnimal::dosAnimais([$animal], $hojeDaFazenda)[(int) $animal->id],
                 'status' => $animal->status,
                 'tipo_origem' => $animal->tipo_origem,
                 'custo_aquisicao' => $animal->custo_aquisicao,

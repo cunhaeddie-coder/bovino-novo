@@ -167,6 +167,24 @@ class IdadeDoAnimalTest extends TestCase
         $this->assertSame('2025-11-20', $this->idade($compradoNoFim, '2027-03-01')['dia']);
     }
 
+    public function test_a_idade_de_quem_saiu_do_rebanho_para_no_dia_da_saida(): void
+    {
+        $morto = $this->animal('comprado', ['sexo' => 'macho', 'categoria' => 'adulto']);
+        $vivo = $this->animal('comprado', ['sexo' => 'macho', 'categoria' => 'adulto']);
+        $this->informar([$morto => '2025-01-20', $vivo => '2025-01-20']);
+        Animal::findOrFail($morto)->update(['status' => 'morto', 'data_saida' => '2027-02-25']);
+        Carbon::setTestNow('2027-08-20 15:00:00');
+        $token = Usuario::findOrFail($this->usuario)->createToken('t')->plainTextToken;
+        $f = $this->fazendas[0];
+
+        $lista = collect($this->withToken($token)->getJson("/api/animais?fazenda_id={$f}")->assertOk()->json('animais'))->keyBy('id');
+        $this->assertSame(['dia' => '2025-01-20', 'meses' => 25, 'estimada' => true], $lista[$morto]['idade']);
+        $this->assertSame(['dia' => '2025-01-20', 'meses' => 31, 'estimada' => true], $lista[$vivo]['idade']);
+
+        $this->withToken($token)->getJson("/api/animais/{$morto}?fazenda_id={$f}")->assertOk()->assertJsonPath('animal.idade.meses', 25);
+        $this->withToken($token)->getJson("/api/animais/{$vivo}?fazenda_id={$f}")->assertOk()->assertJsonPath('animal.idade.meses', 31);
+    }
+
     public function test_as_consultas_nao_crescem_com_o_numero_de_animais(): void
     {
         $contar = function (int $quantos): int {
