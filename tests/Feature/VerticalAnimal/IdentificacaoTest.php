@@ -58,6 +58,26 @@ class IdentificacaoTest extends TestCase
         $this->assertSame([], $nada->json('animais'), 'o controle: brinco que ninguém tem não acha ninguém');
     }
 
+    public function test_a_mae_na_ficha_vem_com_a_identificacao_mesmo_depois_de_sair_do_rebanho(): void
+    {
+        // E5-A1.01: a busca de animal do "Corrigir o cadastro" mostra a mãe gravada, que pode já não estar entre os ativos
+        $mae = $this->animal(['identificacao' => '4523', 'nome' => 'Estrela', 'categoria' => 'adulto']);
+        $semBrinco = $this->animal(['categoria' => 'adulto']);
+        $filho = $this->animal(['mae_id' => $mae->id, 'categoria' => 'bezerro']);
+        $outroFilho = $this->animal(['mae_id' => $semBrinco->id, 'categoria' => 'bezerro']);
+        $mae->update(['status' => 'vendido', 'data_saida' => $this->dia(2)]);
+
+        $this->auth()->getJson("/api/animais/{$filho->id}?fazenda_id={$this->fazenda}")->assertOk()
+            ->assertJsonPath('animal.mae.id', $mae->id)
+            ->assertJsonPath('animal.mae.identificacao', '4523')
+            ->assertJsonPath('animal.mae.nome', 'Estrela');
+
+        $resposta = $this->auth()->getJson("/api/animais/{$outroFilho->id}?fazenda_id={$this->fazenda}")->assertOk();
+        $this->assertSame($semBrinco->id, $resposta->json('animal.mae.id'));
+        $this->assertArrayHasKey('identificacao', $resposta->json('animal.mae'));
+        $this->assertNull($resposta->json('animal.mae.identificacao'), 'a mãe sem brinco volta com o campo nulo');
+    }
+
     public function test_a_identificacao_entra_no_historico_com_o_valor_de_antes(): void
     {
         $animal = $this->animal();
