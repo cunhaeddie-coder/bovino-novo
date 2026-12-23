@@ -10,7 +10,7 @@ class Notificacao extends Model
 {
     protected $table = 'notificacoes';
 
-    protected $fillable = ['usuario_id', 'para_administrador', 'tipo', 'mensagem', 'sugestao_id', 'conversa_suporte_id', 'lida_em'];
+    protected $fillable = ['usuario_id', 'para_administrador', 'tipo', 'mensagem', 'sugestao_id', 'conversa_suporte_id', 'lida_em', 'fazenda_id', 'link', 'chave_do_aviso'];
 
     protected $casts = [
         'para_administrador' => 'boolean',
@@ -20,7 +20,8 @@ class Notificacao extends Model
     // SCHEMA-CONTRATO-SUPORTE-SUGESTOES-ADMIN.md §3 — INV-066:
     // para_administrador/usuario_id mutuamente coerentes; sugestao_id/
     // conversa_suporte_id mutuamente exclusivos (mesmo padrão de
-    // ObrigacaoFinanceira::booted()).
+    // ObrigacaoFinanceira::booted()). Etapa 5 (AVI1): o aviso sem sugestão e
+    // sem conversa vale quando tem a chave_do_aviso.
     protected static function booted(): void
     {
         $regra = function (self $notificacao) {
@@ -33,8 +34,11 @@ class Notificacao extends Model
 
             $temSugestao = $notificacao->sugestao_id !== null;
             $temConversaSuporte = $notificacao->conversa_suporte_id !== null;
-            if ($temSugestao === $temConversaSuporte) {
-                throw new LogicException('Notificacao precisa ter exatamente um entre sugestao_id e conversa_suporte_id — nunca os dois, nunca nenhum.');
+            if ($temSugestao && $temConversaSuporte) {
+                throw new LogicException('Notificacao não pode ter sugestao_id e conversa_suporte_id ao mesmo tempo.');
+            }
+            if (! $temSugestao && ! $temConversaSuporte && blank($notificacao->chave_do_aviso)) {
+                throw new LogicException('Notificacao precisa de sugestao_id, conversa_suporte_id ou chave_do_aviso.');
             }
         };
 
@@ -45,6 +49,11 @@ class Notificacao extends Model
     public function usuario(): BelongsTo
     {
         return $this->belongsTo(Usuario::class);
+    }
+
+    public function fazenda(): BelongsTo
+    {
+        return $this->belongsTo(Fazenda::class);
     }
 
     public function sugestao(): BelongsTo

@@ -7,13 +7,12 @@ use App\Models\Papel;
 use App\Models\Titular;
 use App\Models\Usuario;
 use App\Services\AnuncioService;
-use App\Services\KycService;
 use App\Services\NegociacaoService;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-/** T55b: as recusas do Marketplace e do KYC dizem o nome da fazenda, não o número. */
+/** T55b: as recusas do Marketplace dizem o nome da fazenda, não o número. */
 class NomeDaFazendaNasRecusasTest extends TestCase
 {
     use RefreshDatabase;
@@ -49,7 +48,6 @@ class NomeDaFazendaNasRecusasTest extends TestCase
 
         $anuncio = app(AnuncioService::class);
         $negociacao = app(NegociacaoService::class);
-        $kyc = app(KycService::class);
 
         $this->assertSame(
             'Operação recusada: Fazenda Boa Esperança sem Titular vinculado — não pode publicar Anúncio.',
@@ -66,10 +64,6 @@ class NomeDaFazendaNasRecusasTest extends TestCase
         $this->assertSame(
             'Operação recusada: Fazenda Alegria não tem KYC aprovado — não pode propor Negociação.',
             $this->mensagem(fn () => $negociacao->propor($usuario->id, 0, $semKyc->id, 10, 'c4'))
-        );
-        $this->assertSame(
-            'Fazenda Boa Esperança sem Titular vinculado — vincule antes de submeter KYC.',
-            $this->mensagem(fn () => $kyc->submeter($usuario->id, $semTitular->id))
         );
     }
 }

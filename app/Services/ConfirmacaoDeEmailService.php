@@ -6,6 +6,7 @@ use App\Mail\ConfirmeSeuEmail;
 use App\Mail\EmailTrocado;
 use App\Models\LinkDaConta;
 use App\Models\Usuario;
+use App\Support\CaminhoDoCadastro;
 use App\Support\EnderecoDeEmail;
 use App\Support\LinkDoSite;
 use DomainException;
@@ -40,12 +41,12 @@ class ConfirmacaoDeEmailService
     }
 
     /** Sem login: a resposta não depende de a conta existir; o trabalho todo roda depois dela. */
-    public function reenviarSemLogin(string $email): void
+    public function reenviarSemLogin(string $email, ?string $caminho = null): void
     {
-        defer(function () use ($email) {
+        defer(function () use ($email, $caminho) {
             $conta = Usuario::where('email', $email)->whereNull('email_confirmado_em')->first();
             if ($conta !== null) {
-                $this->mandarLink($conta);
+                $this->mandarLink($conta, $caminho);
             }
         });
     }
@@ -62,12 +63,12 @@ class ConfirmacaoDeEmailService
         };
     }
 
-    private function mandarLink(Usuario $conta): bool
+    private function mandarLink(Usuario $conta, ?string $caminho = null): bool
     {
         $token = $this->links->emitir($conta, 'confirmar_email', (string) $conta->email);
 
         try {
-            Mail::to($conta->email)->send(new ConfirmeSeuEmail($conta, LinkDoSite::para('/confirmar-email', $token)));
+            Mail::to($conta->email)->send(new ConfirmeSeuEmail($conta, LinkDoSite::para(CaminhoDoCadastro::doLinkDeConfirmacao($caminho), $token)));
 
             return true;
         } catch (Throwable $erro) {

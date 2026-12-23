@@ -13,6 +13,7 @@ use App\Models\Negociacao;
 use App\Models\Papel;
 use App\Models\Piquete;
 use App\Models\SessaoPesagem;
+use App\Models\Titular;
 use App\Models\Usuario;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -65,6 +66,13 @@ use Illuminate\Support\Facades\DB;
  *    parcela; o `liquidar` trava a obrigação e a forma e confere o `cancelada_em` sob a trava (DE9);
  *  - a parcela, no `liquidar` e no desfazer do pagamento: a linha da parcela por id, e o estado (paga, cancelada, número do
  *    pagamento) se confere sob a trava, nas linhas que vêm atuais; o anular da venda trava a versão e as parcelas dela.
+ * A verificação do titular (DQ13-R, ponto 1): conta (compartilhada), titular, anúncios em ordem de id, negociações, fazendas
+ * (compartilhadas, em ordem de id), papéis (compartilhados). A linha do titular é a trava da verificação: quem a muda ou muda o
+ * documento (enviar, corrigir, suspender, reativar e o `vincular`) a trava de forma exclusiva; quem depende dela (publicar e
+ * propor), de forma compartilhada, como primeira trava, antes de ler o `kycs` (ninguém trava o `kycs`). A conta vem primeiro
+ * porque o "Criar a fazenda" trava a conta e depois o titular. As fazendas do titular se travam só pela chave: os números vêm de
+ * uma leitura comum depois do titular, e o `titular_id`, o `apagada_em` e o papel se conferem nas linhas travadas.
+ *
  * Nenhuma trava nova depois do primeiro `registrarEvento` (DA13). Só este arquivo chama `lockForUpdate`: o teste TravasSoNaAjudaTest garante.
  */
 class Travas
@@ -142,6 +150,20 @@ class Travas
         return ($compartilhada ? $consulta->sharedLock() : $consulta->lockForUpdate())->first();
     }
 
+    /**
+     * Os anúncios, só pela chave, em ordem de id, exclusivas: a suspensão trava todos de uma vez, antes das negociações (DQ13-R).
+     * O estado se confere em PHP, nas linhas travadas.
+     *
+     * @param  array<int, int>  $ids
+     * @return Collection<int, Anuncio>
+     */
+    public function anuncios(array $ids): Collection
+    {
+        $ids = $this->ids($ids);
+
+        return $ids === [] ? collect() : Anuncio::whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+    }
+
     /** A negociação, só pela chave (exclusiva). */
     public function negociacao(int $id): ?Negociacao
     {
@@ -185,6 +207,20 @@ class Travas
     public function conta(int $id): void
     {
         Usuario::where('id', $id)->lockForUpdate()->first();
+    }
+
+    /** A conta em trava compartilhada (DQ13-R): a primeira trava de quem mexe no titular, sem brigar com quem só grava evento com ela. */
+    public function contaCompartilhada(int $id): void
+    {
+        Usuario::where('id', $id)->sharedLock()->first();
+    }
+
+    /** O titular, só pela chave: exclusiva para quem muda a verificação ou o documento, compartilhada para quem depende dela (DQ13-R). */
+    public function titular(int $id, bool $compartilhada = false): ?Titular
+    {
+        $consulta = Titular::where('id', $id);
+
+        return ($compartilhada ? $consulta->sharedLock() : $consulta->lockForUpdate())->first();
     }
 
     /** O convite, só pela chave (exclusiva), depois da fazenda: a ordem é fazenda, papéis, convites (DA14). */

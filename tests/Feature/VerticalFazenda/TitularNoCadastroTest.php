@@ -10,6 +10,7 @@ use App\Models\Papel;
 use App\Models\Titular;
 use App\Models\Usuario;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -188,6 +189,32 @@ class TitularNoCadastroTest extends TestCase
         $resposta = $this->criar($ana, '11444777000161', 'c-linha-5b');
 
         $this->assertRecusaSemDizerDeQuem($resposta, 0, 0, 1, ['Cooperativa Norte']);
+    }
+
+    /** O documento do titular se corrige (TIT2): se mudou entre a busca e a trava, a fazenda nova não cai nele. */
+    public function test_titular_que_mudou_de_documento_antes_da_trava_nao_recebe_a_fazenda_nova(): void
+    {
+        $ana = $this->pessoa('Ana Ribeiro', 'ana@exemplo.test');
+        $titular = $this->titular('39053344705');
+        $primeira = $this->fazendaDe($ana, 'Fazenda Primeira', $titular);
+
+        // A correção de outra pessoa entra logo depois da busca pelo documento.
+        $corrigiu = false;
+        DB::listen(function ($consulta) use (&$corrigiu, $titular) {
+            if (! $corrigiu && str_contains($consulta->sql, 'from "titulares" where "documento"')) {
+                $corrigiu = true;
+                DB::table('titulares')->where('id', $titular->id)->update(['documento' => '52998224725']);
+            }
+        });
+
+        $id = $this->criar($ana, '39053344705', 'c-corrida')->assertCreated()->json('fazenda.id');
+
+        $this->assertTrue($corrigiu);
+        $novo = Titular::where('documento', '39053344705')->sole();
+        $this->assertNotSame($titular->id, $novo->id);
+        $this->assertSame($novo->id, Fazenda::findOrFail($id)->titular_id);
+        $this->assertSame($titular->id, $primeira->fresh()->titular_id);
+        $this->assertSame('52998224725', $titular->fresh()->documento);
     }
 
     public function test_a_recusa_e_a_mesma_em_todas_as_linhas_que_recusam(): void

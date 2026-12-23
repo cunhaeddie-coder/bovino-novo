@@ -7,6 +7,7 @@ use App\Http\Middleware\LimiteAtomico;
 use App\Rules\SenhaNova;
 use App\Services\CadastroService;
 use App\Services\TermosService;
+use App\Support\CaminhoDoCadastro;
 use App\Support\EnderecoDeEmail;
 use App\Support\Genero;
 use Illuminate\Http\JsonResponse;
@@ -61,8 +62,11 @@ class CadastroController extends Controller
             throw ValidationException::withMessages(['senha' => $vazada]);
         }
 
-        return app(LimiteAtomico::class)->handle($request, function () use ($campo, $email) {
-            $this->cadastro->cadastrar($campo('nome'), $campo('genero'), (string) $email, $campo('senha'));
+        // CC1: opcional e sem validação; o valor de fora da lista é ignorado.
+        $caminho = CaminhoDoCadastro::de($request->input('caminho'));
+
+        return app(LimiteAtomico::class)->handle($request, function () use ($campo, $email, $caminho) {
+            $this->cadastro->cadastrar($campo('nome'), $campo('genero'), (string) $email, $campo('senha'), $caminho);
 
             return response()->json([
                 'mensagem' => "Enviamos um link para {$email}. Abra o e-mail para confirmar a conta.",

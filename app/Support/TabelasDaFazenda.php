@@ -88,6 +88,7 @@ final class TabelasDaFazenda
         'configuracao_fazenda_historico' => 'o histórico do ajuste da própria fazenda, não é registro da operação',
         'conversas_suporte' => 'conversa com a agência; fica guardada, e pedir ajuda não pode impedir de apagar',
         'sugestoes' => 'conversa com a agência; fica guardada, e pedir ajuda não pode impedir de apagar',
+        'notificacoes' => 'o aviso é da pessoa, não é registro da fazenda',
     ];
 
     /** A fazenda tem alguma linha em alguma tabela de registros (consulta por tabela, parando na primeira). */

@@ -3,6 +3,7 @@
 use App\Models\Convite;
 use App\Models\Fazenda;
 use App\Models\Papel;
+use App\Models\Titular;
 use App\Models\Usuario;
 use Tests\Feature\Acesso\Cenario;
 
@@ -55,6 +56,22 @@ $linha = fn (string $metodo, string $caminho, array $mais = []): array => $mais 
 
 return [
     'registros' => [
+        // TIT2: um titular próprio, sem verificação aprovada (o da fazenda da dona pode ganhar uma nas linhas de negócio).
+        'titular_para_corrigir' => function (Cenario $c): int {
+            $titular = Titular::create(['documento' => '31415926590', 'tipo_documento' => 'cpf'])->id;
+            $fazenda = Fazenda::create(['nome' => 'Fazenda do Titular para Corrigir', 'estado' => 'GO', 'titular_id' => $titular])->id;
+            Papel::create(['usuario_id' => $c->donaId, 'fazenda_id' => $fazenda, 'papel' => 'dono']);
+
+            return $titular;
+        },
+        // VF1: outro titular, sem verificação, com o dígito certo.
+        'titular_para_verificar' => function (Cenario $c): int {
+            $titular = Titular::create(['documento' => '27182818205', 'tipo_documento' => 'cpf'])->id;
+            $fazenda = Fazenda::create(['nome' => 'Fazenda do Titular para Verificar', 'estado' => 'GO', 'titular_id' => $titular])->id;
+            Papel::create(['usuario_id' => $c->donaId, 'fazenda_id' => $fazenda, 'papel' => 'dono']);
+
+            return $titular;
+        },
         'fazenda_para_editar' => fn (Cenario $c): int => $fazendaNova($c, 'Fazenda para Editar', true),
         'fazenda_para_sair' => fn (Cenario $c): int => $fazendaNova($c, 'Fazenda para Sair', true),
         'fazenda_para_apagar' => fn (Cenario $c): int => $fazendaNova($c, 'Fazenda para Apagar', false),
@@ -83,5 +100,18 @@ return [
         $linha('POST', 'api/fazendas/{fazenda}/equipe/{papel}/tirar', ['tipo' => 'papel_para_tirar']),
         $linha('POST', 'api/fazendas/{fazenda}/equipe/{papel}/tornar-dono', ['tipo' => 'papel_para_tornar']),
         $linha('POST', 'api/fazendas/{fazenda}/sair', ['acesso' => 'operar', 'fazenda_do_registro' => 'fazenda_para_sair']),
+        $linha('POST', 'api/titulares/{titular}/corrigir-documento', [
+            'fazenda' => 'corpo',
+            'tipo' => 'titular_para_corrigir',
+            'pedido' => fn (Cenario $c): array => ['documento' => '11.222.333/0001-81', 'chave_idempotencia' => $c->chave('titular')],
+        ]),
+        $linha('POST', 'api/titulares/{titular}/verificacao', [
+            'fazenda' => 'corpo',
+            'tipo' => 'titular_para_verificar',
+            'pedido' => fn (Cenario $c): array => [
+                'nome' => 'Titular do Elenco', 'declara_uso_do_documento' => true, 'declara_regularidade_ibama' => true,
+                'chave_idempotencia' => $c->chave('verificacao'),
+            ],
+        ]),
     ],
 ];

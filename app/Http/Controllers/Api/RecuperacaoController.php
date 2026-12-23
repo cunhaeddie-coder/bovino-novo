@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Services\ConfirmacaoDeEmailService;
 use App\Services\RecuperacaoDeSenhaService;
+use App\Support\CaminhoDoCadastro;
 use App\Support\EnderecoDeEmail;
 use DomainException;
 use Illuminate\Http\JsonResponse;
@@ -28,7 +29,7 @@ class RecuperacaoController extends Controller
 
     public function reenviarConfirmacao(Request $request): JsonResponse
     {
-        $this->confirmacao->reenviarSemLogin($this->email($request));
+        $this->confirmacao->reenviarSemLogin($this->email($request), CaminhoDoCadastro::de($request->input('caminho')));
 
         return response()->json([
             'mensagem' => 'Se este e-mail tiver uma conta ainda não confirmada, enviamos um novo link. Ele vale por 48 horas.',

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Anuncio;
 use App\Services\Acesso;
 use App\Services\AnuncioService;
+use App\Services\KycService;
 use Illuminate\Http\Request;
 
 /**
@@ -31,7 +32,11 @@ class AnuncioController extends Controller
                 ->get()
                 ->append('situacao');
 
-            return response()->json(['anuncios' => $anuncios]);
+            // DQ13-R: a própria fazenda vê a situação da verificação, sem documento nem motivo.
+            return response()->json([
+                'anuncios' => $anuncios,
+                'verificacao' => app(KycService::class)->situacaoDaFazenda((int) $dados['fazenda_id']),
+            ]);
         }
 
         // A3 (§11, DA4) — lista fechada de campos: nunca custo, lote, mãe, datas

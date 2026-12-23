@@ -4,6 +4,7 @@ namespace Tests\Feature\VerticalKyc;
 
 use App\Models\Animal;
 use App\Models\EmbargoIbama;
+use App\Models\EnvioDeVerificacao;
 use App\Models\Fazenda;
 use App\Models\Kyc;
 use App\Models\Papel;
@@ -20,9 +21,7 @@ use Tests\TestCase;
  * Teste de domínio do Vertical 23 (KYC), reaberto pelo Vertical 25
  * (Titular) — nasce de VERTICAL-KYC.md/SCHEMA-CONTRATO-KYC.md e
  * VERTICAL-TITULAR.md/SCHEMA-CONTRATO-TITULAR.md. Reproduz LAB-FA-028
- * (aprovação automática no caminho feliz) e o caminho de rejeição já
- * coberto por VendorKycTest no Atual (resultado reproduzido, nunca o
- * mecanismo).
+ * (aprovação automática), hoje pela verificação da DQ13-R (etapa 5).
  */
 class KycDominioTest extends TestCase
 {
@@ -57,130 +56,116 @@ class KycDominioTest extends TestCase
         Papel::create(['usuario_id' => $this->usuarioId, 'fazenda_id' => $this->fazendaId, 'papel' => 'dono']);
     }
 
-    // ── KycService — caminho feliz e rejeição ───────────────────────────
+    // ── KycService — a verificação automática (DQ13-R) ──────────────────
 
-    public function test_submeter_sem_titular_vinculado_e_recusado(): void
+    private function vincular(string $documento, string $tipo, ?int $fazendaId = null, ?int $usuarioId = null): int
     {
-        $this->expectException(DomainException::class);
-        $this->kyc->submeter($this->usuarioId, $this->fazendaId);
+        return $this->titulares->vincular($usuarioId ?? $this->usuarioId, $fazendaId ?? $this->fazendaId, $documento, $tipo)->titular_id;
     }
 
-    public function test_submeter_cpf_valido_sem_embargo_aprova(): void
+    private function verificar(int $titularId, ?int $usuarioId = null): void
     {
-        $this->titulares->vincular($this->usuarioId, $this->fazendaId, self::CPF_VALIDO, 'cpf');
-
-        $kyc = $this->kyc->submeter($this->usuarioId, $this->fazendaId);
-
-        $this->assertSame('aprovado', $kyc->status);
-        $this->assertNull($kyc->motivo_reprovacao);
+        $this->kyc->enviar($usuarioId ?? $this->usuarioId, $titularId, 'José da Silva', true, true, "envio-{$titularId}");
     }
 
-    public function test_submeter_cnpj_valido_sem_embargo_aprova(): void
+    private function vincularEVerificar(string $documento, string $tipo): int
     {
-        $this->titulares->vincular($this->usuarioId, $this->fazendaId, self::CNPJ_VALIDO, 'cnpj');
+        $titularId = $this->vincular($documento, $tipo);
+        $this->verificar($titularId);
 
-        $kyc = $this->kyc->submeter($this->usuarioId, $this->fazendaId);
-
-        $this->assertSame('aprovado', $kyc->status);
+        return $titularId;
     }
 
-    public function test_submeter_cpf_com_checksum_invalido_reprova(): void
+    private function recusaDoEnvio(int $titularId): string
     {
-        $this->titulares->vincular($this->usuarioId, $this->fazendaId, '11144477736', 'cpf'); // último dígito errado
-
-        $kyc = $this->kyc->submeter($this->usuarioId, $this->fazendaId);
-
-        $this->assertSame('reprovado', $kyc->status);
-        $this->assertSame('documento_invalido', $kyc->motivo_reprovacao);
+        try {
+            $this->verificar($titularId);
+        } catch (DomainException $e) {
+            return $e->getMessage();
+        }
+        $this->fail('o envio devia ser recusado');
     }
 
-    public function test_submeter_cpf_com_todos_digitos_iguais_reprova(): void
+    public function test_enviar_cpf_valido_aprova(): void
     {
-        $this->titulares->vincular($this->usuarioId, $this->fazendaId, '11111111111', 'cpf');
+        $titularId = $this->vincularEVerificar(self::CPF_VALIDO, 'cpf');
 
-        $kyc = $this->kyc->submeter($this->usuarioId, $this->fazendaId);
-
-        $this->assertSame('reprovado', $kyc->status);
-        $this->assertSame('documento_invalido', $kyc->motivo_reprovacao);
+        $this->assertSame('aprovado', Kyc::where('titular_id', $titularId)->value('status'));
     }
 
-    /** INV-048 — embargo ativo reprova mesmo com checksum válido. */
-    public function test_submeter_com_embargo_ibama_ativo_reprova_inv048(): void
+    public function test_enviar_cnpj_valido_aprova(): void
+    {
+        $titularId = $this->vincularEVerificar(self::CNPJ_VALIDO, 'cnpj');
+
+        $this->assertSame('aprovado', Kyc::where('titular_id', $titularId)->value('status'));
+    }
+
+    /** INV-048 — o dígito errado recusa e não grava. */
+    public function test_enviar_cpf_com_checksum_invalido_recusa_e_nao_grava_inv048(): void
+    {
+        $titularId = $this->vincular('11144477736', 'cpf'); // último dígito errado
+
+        $this->assertSame(TitularService::DOCUMENTO_INVALIDO, $this->recusaDoEnvio($titularId));
+        $this->assertSame([0, 0], [Kyc::count(), EnvioDeVerificacao::count()]);
+    }
+
+    public function test_enviar_cpf_com_todos_digitos_iguais_recusa_e_nao_grava(): void
+    {
+        $titularId = $this->vincular('11111111111', 'cpf');
+
+        $this->assertSame(TitularService::DOCUMENTO_INVALIDO, $this->recusaDoEnvio($titularId));
+        $this->assertSame([0, 0], [Kyc::count(), EnvioDeVerificacao::count()]);
+    }
+
+    /** INV-048 — o Bovino não consulta o IBAMA: a linha na tabela antiga não reprova. */
+    public function test_enviar_com_embargo_na_tabela_antiga_aprova_inv048(): void
     {
         EmbargoIbama::create(['documento' => self::CPF_VALIDO, 'situacao' => 'ativo']);
-        $this->titulares->vincular($this->usuarioId, $this->fazendaId, self::CPF_VALIDO, 'cpf');
 
-        $kyc = $this->kyc->submeter($this->usuarioId, $this->fazendaId);
+        $titularId = $this->vincularEVerificar(self::CPF_VALIDO, 'cpf');
 
-        $this->assertSame('reprovado', $kyc->status);
-        $this->assertSame('embargo_ibama', $kyc->motivo_reprovacao);
+        $this->assertSame('aprovado', Kyc::where('titular_id', $titularId)->value('status'));
     }
 
-    public function test_submeter_com_embargo_cancelado_nao_bloqueia(): void
+    /** A10 (etapa 5): a fazenda não troca de titular, então a verificação de um documento nunca passa para outro. */
+    public function test_a_fazenda_nao_troca_de_titular_e_o_kyc_fica_onde_estava(): void
     {
-        EmbargoIbama::create(['documento' => self::CPF_VALIDO, 'situacao' => 'cancelado']);
-        $this->titulares->vincular($this->usuarioId, $this->fazendaId, self::CPF_VALIDO, 'cpf');
+        $titularId = $this->vincularEVerificar(self::CPF_VALIDO, 'cpf');
 
-        $kyc = $this->kyc->submeter($this->usuarioId, $this->fazendaId);
+        try {
+            $this->vincular(self::CNPJ_VALIDO, 'cnpj');
+            $this->fail('o vincular devia recusar');
+        } catch (DomainException $e) {
+            $this->assertSame(TitularService::JA_TEM_TITULAR, $e->getMessage());
+        }
 
-        $this->assertSame('aprovado', $kyc->status);
-    }
-
-    /** Resubmissão de verdade: MESMO Titular, resultado muda porque um embargo foi descoberto entre as duas chamadas. */
-    public function test_resubmissao_do_mesmo_titular_atualiza_o_mesmo_registro(): void
-    {
-        $this->titulares->vincular($this->usuarioId, $this->fazendaId, self::CPF_VALIDO, 'cpf');
-        $primeiro = $this->kyc->submeter($this->usuarioId, $this->fazendaId);
-
-        EmbargoIbama::create(['documento' => self::CPF_VALIDO, 'situacao' => 'ativo']);
-        $segundo = $this->kyc->submeter($this->usuarioId, $this->fazendaId);
-
-        $this->assertSame($primeiro->id, $segundo->id);
-        $this->assertSame('aprovado', $primeiro->status);
-        $this->assertSame('reprovado', $segundo->fresh()->status);
-        $this->assertSame(1, Kyc::count());
-    }
-
-    /** Decisão do produtor: trocar de Titular (documento diferente) sempre exige novo KYC — nunca reaproveita o Kyc do Titular anterior. */
-    public function test_trocar_de_titular_cria_kyc_novo_nunca_reaproveita_o_anterior(): void
-    {
-        $this->titulares->vincular($this->usuarioId, $this->fazendaId, '11144477736', 'cpf'); // inválido
-        $primeiro = $this->kyc->submeter($this->usuarioId, $this->fazendaId);
-
-        $this->titulares->vincular($this->usuarioId, $this->fazendaId, self::CPF_VALIDO, 'cpf'); // Titular DIFERENTE (documento mudou)
-        $segundo = $this->kyc->submeter($this->usuarioId, $this->fazendaId);
-
-        $this->assertNotSame($primeiro->id, $segundo->id);
-        $this->assertSame('reprovado', $primeiro->fresh()->status, 'kyc_do_titular_antigo_permanece_intocado');
-        $this->assertSame('aprovado', $segundo->status);
-        $this->assertSame(2, Kyc::count());
+        $this->assertSame($titularId, Kyc::sole()->titular_id);
     }
 
     /** Titular do Vertical 25 — duas Fazendas do mesmo documento compartilham o Kyc. */
     public function test_duas_fazendas_do_mesmo_titular_compartilham_o_kyc(): void
     {
-        $this->titulares->vincular($this->usuarioId, $this->fazendaId, self::CNPJ_VALIDO, 'cnpj');
-        $this->kyc->submeter($this->usuarioId, $this->fazendaId);
+        $this->vincularEVerificar(self::CNPJ_VALIDO, 'cnpj');
 
         $outraFazenda = Fazenda::create(['nome' => 'Fazenda Irmã']);
         Papel::create(['usuario_id' => $this->usuarioId, 'fazenda_id' => $outraFazenda->id, 'papel' => 'dono']);
-        $this->titulares->vincular($this->usuarioId, $outraFazenda->id, self::CNPJ_VALIDO, 'cnpj'); // mesmo CNPJ
+        $this->vincular(self::CNPJ_VALIDO, 'cnpj', $outraFazenda->id);
 
-        // A segunda Fazenda já publica sem precisar de novo submeter() — o
-        // KYC é do Titular, que já está aprovado.
+        // A segunda Fazenda já publica sem novo envio — a verificação é do Titular.
         $animal = Animal::create(['fazenda_id' => $outraFazenda->id, 'custo_aquisicao' => 1000, 'status' => 'ativo']);
-        $anuncio = $this->anuncios->publicar($this->usuarioId, $outraFazenda->id, 1000, [$animal->id], 'anuncio-k1')['anuncio'];
+        $anuncio = $this->anuncios->publicar($this->usuarioId, $outraFazenda->id, 1350, [$animal->id], 'anuncio-k1')['anuncio'];
 
         $this->assertSame('ativo', $anuncio->status);
         $this->assertSame(1, Kyc::count());
     }
 
-    public function test_usuario_sem_relacao_com_fazenda_nao_pode_submeter(): void
+    public function test_quem_nao_e_dono_nao_envia_a_verificacao_do_titular(): void
     {
-        $outraFazenda = Fazenda::create(['nome' => 'Outra']);
+        $titularId = $this->vincular(self::CPF_VALIDO, 'cpf');
+        $estranho = Usuario::create(['nome' => 'Estranho'])->id;
 
         $this->expectException(DomainException::class);
-        $this->kyc->submeter($this->usuarioId, $outraFazenda->id);
+        $this->verificar($titularId, $estranho);
     }
 
     // ── AnuncioService — gate de KYC ao publicar (INV-046) ──────────────
@@ -204,8 +189,7 @@ class KycDominioTest extends TestCase
 
     public function test_publicar_anuncio_funciona_com_kyc_aprovado(): void
     {
-        $this->titulares->vincular($this->usuarioId, $this->fazendaId, self::CPF_VALIDO, 'cpf');
-        $this->kyc->submeter($this->usuarioId, $this->fazendaId);
+        $this->vincularEVerificar(self::CPF_VALIDO, 'cpf');
         $animal = Animal::create(['fazenda_id' => $this->fazendaId, 'custo_aquisicao' => 1000, 'status' => 'ativo']);
 
         $anuncio = $this->anuncios->publicar($this->usuarioId, $this->fazendaId, 1000, [$animal->id], 'anuncio-k4')['anuncio'];
@@ -215,10 +199,10 @@ class KycDominioTest extends TestCase
         $this->assertSame(1, $anuncio->animais()->count());
     }
 
-    public function test_publicar_anuncio_com_kyc_reprovado_e_recusado(): void
+    public function test_publicar_anuncio_com_kyc_suspenso_e_recusado(): void
     {
-        $this->titulares->vincular($this->usuarioId, $this->fazendaId, '11144477736', 'cpf'); // reprovado
-        $this->kyc->submeter($this->usuarioId, $this->fazendaId);
+        $titularId = $this->vincularEVerificar(self::CPF_VALIDO, 'cpf');
+        Kyc::where('titular_id', $titularId)->update(['status' => 'suspenso']);
         $animal = Animal::create(['fazenda_id' => $this->fazendaId, 'custo_aquisicao' => 1000, 'status' => 'ativo']);
 
         $this->expectException(DomainException::class);
@@ -227,8 +211,7 @@ class KycDominioTest extends TestCase
 
     public function test_publicar_anuncio_sem_relacao_com_fazenda_e_recusado(): void
     {
-        $this->titulares->vincular($this->usuarioId, $this->fazendaId, self::CPF_VALIDO, 'cpf');
-        $this->kyc->submeter($this->usuarioId, $this->fazendaId);
+        $this->vincularEVerificar(self::CPF_VALIDO, 'cpf');
         $outraFazenda = Fazenda::create(['nome' => 'Outra']);
         $animal = Animal::create(['fazenda_id' => $this->fazendaId, 'custo_aquisicao' => 1000, 'status' => 'ativo']);
 
@@ -240,8 +223,7 @@ class KycDominioTest extends TestCase
 
     public function test_propor_negociacao_exige_kyc_aprovado_do_comprador_inv047(): void
     {
-        $this->titulares->vincular($this->usuarioId, $this->fazendaId, self::CPF_VALIDO, 'cpf');
-        $this->kyc->submeter($this->usuarioId, $this->fazendaId);
+        $this->vincularEVerificar(self::CPF_VALIDO, 'cpf');
         $animal = Animal::create(['fazenda_id' => $this->fazendaId, 'custo_aquisicao' => 1000, 'status' => 'ativo']);
         $anuncio = $this->anuncios->publicar($this->usuarioId, $this->fazendaId, 1000, [$animal->id], 'anuncio-k7')['anuncio'];
 
@@ -256,16 +238,15 @@ class KycDominioTest extends TestCase
 
     public function test_propor_negociacao_funciona_com_kyc_aprovado_do_comprador(): void
     {
-        $this->titulares->vincular($this->usuarioId, $this->fazendaId, self::CPF_VALIDO, 'cpf');
-        $this->kyc->submeter($this->usuarioId, $this->fazendaId);
+        $this->vincularEVerificar(self::CPF_VALIDO, 'cpf');
         $animal = Animal::create(['fazenda_id' => $this->fazendaId, 'custo_aquisicao' => 1000, 'status' => 'ativo']);
         $anuncio = $this->anuncios->publicar($this->usuarioId, $this->fazendaId, 1000, [$animal->id], 'anuncio-k8')['anuncio'];
 
         $fazendaCompradora = Fazenda::create(['nome' => 'Compradora']);
         $usuarioComprador = Usuario::create(['nome' => 'Maria']);
         Papel::create(['usuario_id' => $usuarioComprador->id, 'fazenda_id' => $fazendaCompradora->id, 'papel' => 'dono']);
-        $this->titulares->vincular($usuarioComprador->id, $fazendaCompradora->id, self::CNPJ_VALIDO, 'cnpj');
-        $this->kyc->submeter($usuarioComprador->id, $fazendaCompradora->id);
+        $titularComprador = $this->vincular(self::CNPJ_VALIDO, 'cnpj', $fazendaCompradora->id, $usuarioComprador->id);
+        $this->verificar($titularComprador, $usuarioComprador->id);
 
         $resultado = $this->negociacoes->propor($usuarioComprador->id, $anuncio->id, $fazendaCompradora->id, 1000, 'neg-2');
 

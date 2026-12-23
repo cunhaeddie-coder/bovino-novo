@@ -64,6 +64,9 @@ class TodasAsRotasTest extends TestCase
         'POST api/conta/pedido-exclusao' => 'conta: grava o pedido de exclusão da própria conta; um `usuario_id` no corpo é ignorado (PedidoExclusaoTest)',
         'POST api/fazendas' => 'cria a fazenda de quem pede: não recebe fazenda; o documento de outra conta é recusado no `TitularNoCadastroTest` (DA10)',
         'POST api/convites/aceitar' => 'o token do convite, só para o e-mail da própria conta (`AceitarConviteTest`)',
+        'GET api/avisos' => 'sino: sem fazenda no pedido; lê só os avisos da própria conta (AvisosNoAppTest)',
+        'POST api/avisos/marcar-vistos' => 'sino: marca só os avisos da própria conta (AvisosNoAppTest)',
+        'POST api/avisos/{aviso}/visto' => 'sino: marca só o aviso da própria conta, e o de outra recebe o mesmo 404 do que não existe (AvisosNoAppTest)',
         'GET api/animais/racas' => 'catálogo de raças, igual para todos: não tem dado de fazenda',
         // DE15: as rotas do motorista (conta sem fazenda). Quem confere é o `MotoristaAprovado` e o `RotasDoMotoristaTest`; a leitura
         // dos dados da fazenda é do `MotoristaSemDadoDaFazendaTest`.

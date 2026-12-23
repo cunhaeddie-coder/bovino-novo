@@ -84,7 +84,7 @@ class EquipeTest extends TestCase
             ->assertJsonPath('fazenda.nome', 'Fazenda Boa Esperança')
             ->assertJsonPath('fazenda.estado', 'GO')
             ->assertJsonPath('fazenda.fuso', 'America/Sao_Paulo')
-            ->assertJsonPath('fazenda.titular', ['tipo' => 'cpf', 'documento' => '529.982.247-25'])
+            ->assertJsonPath('fazenda.titular', ['id' => $this->fazenda->titular_id, 'nome' => null, 'tipo' => 'cpf', 'documento' => '529.982.247-25'])
             ->assertJsonPath('fazenda.pode_apagar', false);
         $resposta->assertJsonPath('fazenda.motivo_nao_pode_apagar', 'Tire as outras pessoas da equipe antes de apagar.');
         $resposta->assertJsonPath('convites', []);

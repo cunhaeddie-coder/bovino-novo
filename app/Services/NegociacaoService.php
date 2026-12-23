@@ -4,9 +4,7 @@ namespace App\Services;
 
 use App\Exceptions\FazendaNaoEncontrada;
 use App\Models\Anuncio;
-use App\Models\Fazenda;
 use App\Models\Fornecedor;
-use App\Models\Kyc;
 use App\Models\Negociacao;
 use App\Models\Papel;
 use App\Services\Concerns\RegistraEventoDominio;
@@ -53,21 +51,25 @@ class NegociacaoService
     public function propor(int $usuarioId, int $anuncioId, int $fazendaCompradoraId, float $precoProposto, string $chaveIdempotencia): array
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaCompradoraId);
-        $this->garantirKycAprovado($fazendaCompradoraId);
-
-        if (trim($chaveIdempotencia) === '') {
-            throw new DomainException('chave_idempotencia não pode ser vazia.');
-        }
-
-        if ($existente = Negociacao::where('fazenda_compradora_id', $fazendaCompradoraId)->where('chave_idempotencia', $chaveIdempotencia)->first()) {
-            return ['reenvio_detectado' => true, 'negociacao' => $existente];
-        }
+        $verificacoes = app(KycService::class);
+        $compradora = $verificacoes->fazendaParaOMarketplace($fazendaCompradoraId, 'propor Negociação');
 
         try {
-            return DB::transaction(function () use ($anuncioId, $fazendaCompradoraId, $precoProposto, $chaveIdempotencia) {
-                // DA23: o anúncio é a primeira trava (compartilhada: a proposta só precisa que ele não mude), e a
-                // conferência de disponibilidade vem sob a trava, antes do insert.
-                $travado = app(Travas::class)->anuncio($anuncioId, true);
+            return DB::transaction(function () use ($verificacoes, $compradora, $anuncioId, $fazendaCompradoraId, $precoProposto, $chaveIdempotencia) {
+                // DQ13-R e DA23: o titular de quem compra e o anúncio, as duas compartilhadas e nesta ordem, antes de qualquer
+                // leitura. A verificação e a disponibilidade se conferem sob as travas, antes do insert.
+                $travas = app(Travas::class);
+                $travas->titular($compradora->titular_id, true);
+                $travado = $travas->anuncio($anuncioId, true);
+                $verificacoes->conferirNoMarketplace($compradora, 'propor Negociação');
+
+                if (trim($chaveIdempotencia) === '') {
+                    throw new DomainException('chave_idempotencia não pode ser vazia.');
+                }
+
+                if ($existente = Negociacao::where('fazenda_compradora_id', $fazendaCompradoraId)->where('chave_idempotencia', $chaveIdempotencia)->first()) {
+                    return ['reenvio_detectado' => true, 'negociacao' => $existente];
+                }
 
                 // SCHEMA-CONTRATO-MARKETPLACE.md §5 (INV-023) — a checagem correta é
                 // contra o estado real, sempre vivo: o status do Anúncio E o dos
@@ -361,7 +363,16 @@ class NegociacaoService
         ];
     }
 
-    private function cancelarNegociacao(Negociacao $negociacao, ?int $fazendaQueCancelaId, string $motivo, ?int $usuarioId): void
+    /**
+     * O cancelamento que não vem de um dos lados (o anúncio tirado do ar e a suspensão), sobre a linha que quem chama já travou,
+     * depois do anúncio. Sem motivo, o outro lado lê só "A negociação foi cancelada." (SQ1).
+     */
+    public function cancelarTravada(Negociacao $negociacao, ?string $motivo, int $usuarioId): void
+    {
+        $this->cancelarNegociacao($negociacao, null, $motivo, $usuarioId);
+    }
+
+    private function cancelarNegociacao(Negociacao $negociacao, ?int $fazendaQueCancelaId, ?string $motivo, ?int $usuarioId): void
     {
         $negociacao->update([
             'status' => 'cancelada',
@@ -423,23 +434,6 @@ class NegociacaoService
                 return Fornecedor::where('fazenda_id', $fazendaId)->firstOrFail();
             }
             throw $e;
-        }
-    }
-
-    // INV-047 — SCHEMA-CONTRATO-KYC.md §10 (reabertura). Só checado em
-    // propor() — aceitar()/confirmarVendedor()/confirmarComprador() não
-    // mudam, o lado vendedor já foi checado na publicação do Anúncio
-    // (AnuncioService::publicar(), INV-046).
-    private function garantirKycAprovado(int $fazendaId): void
-    {
-        $fazenda = Fazenda::findOrFail($fazendaId);
-        if ($fazenda->titular_id === null) {
-            throw new DomainException("Operação recusada: {$fazenda->nomeNaFrase()} sem Titular vinculado — não pode propor Negociação.");
-        }
-
-        $aprovado = Kyc::where('titular_id', $fazenda->titular_id)->where('status', 'aprovado')->exists();
-        if (! $aprovado) {
-            throw new DomainException("Operação recusada: {$fazenda->nomeNaFrase()} não tem KYC aprovado — não pode propor Negociação.");
         }
     }
 
