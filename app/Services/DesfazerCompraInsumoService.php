@@ -119,7 +119,7 @@ class DesfazerCompraInsumoService
                 $contasDoImposto = ObrigacaoFinanceira::where('compra_insumo_id', $compra->id)->where('imposto', true)->pluck('id')->all();
                 $impostos = $contasDoImposto === [] ? collect()
                     : DB::table('formas_pagamento')->whereIn('obrigacao_financeira_id', $contasDoImposto)->orderBy('id')->lockForUpdate()->get();
-                if ($segura = FatoQueSegura::parcelaQueSegura($contasDoImposto, $diaDaCompra)) {
+                if ($segura = FatoQueSegura::parcelaQueSegura($impostos, $diaDaCompra)) {
                     throw new RecusaPorFato(FraseDoFato::de($segura, 'compra'), $segura);
                 }
 

@@ -81,18 +81,17 @@ final class FatoQueSegura
      * recebida e não segura; a paga com animal não volta assim, porque o animal entregue não é dinheiro e só volta pelo
      * desfazer do pagamento (DF3, sessão principal, 12/12/2026). Devolve o fato da LC6 (`forma_pagamento`, sem animal).
      *
-     * @param  array<int, int>  $obrigacaoIds
+     * Decide pelas linhas que quem chama já travou, sem consulta nova: a leitura comum, sob o REPEATABLE READ, usaria a foto de
+     * antes da trava e não veria o pagamento que terminou enquanto o desfazer esperava.
+     *
+     * @param  iterable<object>  $parcelas  as linhas travadas de `formas_pagamento`
      * @return array{tipo: string, id: int, animal_id: ?int, data: string}|null
      */
-    public static function parcelaQueSegura(array $obrigacaoIds, string $dia): ?array
+    public static function parcelaQueSegura(iterable $parcelas, string $dia): ?array
     {
-        if ($obrigacaoIds === []) {
-            return null;
-        }
-        $linha = DB::table('formas_pagamento')->whereIn('obrigacao_financeira_id', $obrigacaoIds)
-            ->whereNotNull('pago_em')
-            ->where(fn ($q) => $q->whereDate('pago_em', '!=', $dia)->orWhere('meio_liquidacao', 'especie'))
-            ->orderBy('pago_em')->orderBy('id')->first(['id', 'pago_em']);
+        $linha = collect($parcelas)
+            ->filter(fn (object $p) => $p->pago_em !== null && (substr((string) $p->pago_em, 0, 10) !== $dia || $p->meio_liquidacao === 'especie'))
+            ->sortBy([['pago_em', 'asc'], ['id', 'asc']])->first();
 
         return $linha === null ? null : ['tipo' => 'forma_pagamento', 'id' => (int) $linha->id, 'animal_id' => null, 'data' => substr((string) $linha->pago_em, 0, 10)];
     }

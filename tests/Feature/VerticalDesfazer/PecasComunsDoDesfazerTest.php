@@ -290,9 +290,10 @@ class PecasComunsDoDesfazerTest extends TestCase
         Carbon::setTestNow('2026-12-06 15:00:00');
         $p = $this->comprarGarrotesParcelados('2026-12-06', 'compra-parcelada-2');
         $obrigacao = (int) DB::table('formas_pagamento')->where('id', $p['parcelas'][0])->value('obrigacao_financeira_id');
+        $parcelas = fn () => DB::table('formas_pagamento')->where('obrigacao_financeira_id', $obrigacao)->orderBy('id')->get();
 
-        $this->assertNull(FatoQueSegura::parcelaQueSegura([$obrigacao], '2026-12-06'), 'a entrada foi paga em dinheiro na data da compra');
-        $fato = FatoQueSegura::parcelaQueSegura([$obrigacao], '2026-12-03');
+        $this->assertNull(FatoQueSegura::parcelaQueSegura($parcelas(), '2026-12-06'), 'a entrada foi paga em dinheiro na data da compra');
+        $fato = FatoQueSegura::parcelaQueSegura($parcelas(), '2026-12-03');
         $this->assertSame(['tipo' => 'forma_pagamento', 'id' => $p['parcelas'][0], 'animal_id' => null, 'data' => '2026-12-06'], $fato);
         $this->assertNull(FatoQueSegura::parcelaQueSegura([], '2026-12-03'));
 
@@ -300,7 +301,7 @@ class PecasComunsDoDesfazerTest extends TestCase
         // pagamento. Escrita direto na tabela (sem a guarda do modelo), só para mudar o meio.
         DB::table('formas_pagamento')->where('id', $p['parcelas'][0])->update(['meio_liquidacao' => 'especie']);
         $this->assertSame(['tipo' => 'forma_pagamento', 'id' => $p['parcelas'][0], 'animal_id' => null, 'data' => '2026-12-06'],
-            FatoQueSegura::parcelaQueSegura([$obrigacao], '2026-12-06'));
+            FatoQueSegura::parcelaQueSegura($parcelas(), '2026-12-06'));
     }
 
     // ---- SaidaDoRebanho ----------------------------------------------------------------------------------

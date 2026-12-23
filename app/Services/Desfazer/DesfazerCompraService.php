@@ -17,6 +17,7 @@ use App\Support\Rebanho\FraseDoFato;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -92,7 +93,7 @@ class DesfazerCompraService
                 $this->recusarSeFeitaNoMarketplace($compra);
 
                 $diaDaCompra = $compra->data_compra->format('Y-m-d');
-                $this->conferirFatos($animalIds, $diaDaCompra, $contas, $chegada === null ? null : ['tipo' => 'sessao_pesagem', 'id' => (int) $chegada->id]);
+                $this->conferirFatos($animalIds, $diaDaCompra, $parcelas, $chegada === null ? null : ['tipo' => 'sessao_pesagem', 'id' => (int) $chegada->id]);
 
                 // Os animais, com a cria ao pé, saem do rebanho no dia do desfazer (DE4).
                 $diaDoDesfazer = $hoje->data();
@@ -159,12 +160,12 @@ class DesfazerCompraService
      * diferente da data da compra. A frase e o fato vão na recusa.
      *
      * @param  array<int, int>  $animalIds
-     * @param  array<int, int>  $contas  as obrigações da compra
+     * @param  Collection<int, object>  $parcelas  as das contas da compra, já travadas
      * @param  array{tipo: string, id: int}|null  $exceto  a sessão de chegada da compra, que sai junto e não segura (LP7)
      */
-    private function conferirFatos(array $animalIds, string $diaDaCompra, array $contas, ?array $exceto = null): void
+    private function conferirFatos(array $animalIds, string $diaDaCompra, Collection $parcelas, ?array $exceto = null): void
     {
-        $parcela = FatoQueSegura::parcelaQueSegura($contas, $diaDaCompra);
+        $parcela = FatoQueSegura::parcelaQueSegura($parcelas, $diaDaCompra);
         $fato = FatoQueSegura::primeiro($animalIds, $diaDaCompra, $parcela === null ? [] : [$parcela], null, [], $exceto);
         if ($fato !== null) {
             throw new RecusaPorFato(FraseDoFato::de($fato, 'compra'), $fato);
