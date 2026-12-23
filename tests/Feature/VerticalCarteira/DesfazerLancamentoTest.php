@@ -84,6 +84,26 @@ class DesfazerLancamentoTest extends TestCase
         $this->assertSame(1, Lancamento::where('origem', 'abertura')->where('valor', 75000.50)->count());
     }
 
+    public function test_o_novo_saldo_de_abertura_nao_passa_do_primeiro_lancamento_que_vale(): void
+    {
+        $abertura = Lancamento::where('origem', 'abertura')->value('id');
+        $engano = $this->lancar($this->banco, 'saida', 12.30, '2027-02-04', 'Engano')->json('lancamento.id');
+        $this->lancar($this->banco, 'entrada', 260, '2027-02-15', 'Devolução');
+        $this->lancar($this->banco, 'saida', 45, '2027-02-10', 'Tarifa do banco');
+        $this->desfazer($engano)->assertCreated();
+        $this->desfazer($abertura)->assertCreated();
+        $informar = fn (string $dia, string $chave) => $this->como($this->ana)->postJson("/api/carteira/contas/{$this->banco}/saldo-de-abertura", [
+            'saldo_abertura' => 70000.40, 'data_saldo' => $dia, 'chave_idempotencia' => $chave,
+        ]);
+
+        $informar('2027-02-11', 'n-1')->assertStatus(422)->assertJsonPath('mensagem', 'Já há lançamentos antes desta data. Escolha uma data até 10/02/2027.');
+        $this->assertNull(Conta::findOrFail($this->banco)->aberta_em);
+        $this->aberta($this->banco)->assertJsonPath('conta.saldo', '215.00');
+
+        // O dia do primeiro que vale passa; o desfeito, do dia 4, não segura.
+        $informar('2027-02-10', 'n-2')->assertCreated()->assertJsonPath('conta.saldo', '70215.40');
+    }
+
     public function test_o_gerente_nao_desfaz(): void
     {
         $tarifa = $this->lancar($this->banco, 'saida', 45, '2027-02-05', 'Tarifa do banco')->json('lancamento.id');

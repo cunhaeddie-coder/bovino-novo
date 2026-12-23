@@ -131,6 +131,7 @@ class ContaService
                 throw new DomainException('Esta conta começa em '.self::dataBr($atual->aberta_em).'.');
             }
             $this->conferirSaldo($saldo, $dia, $hoje);
+            $this->recusarDepoisDeLancamento($atual->id, $dia);
 
             $this->lancarAbertura($usuarioId, $atual, $saldo, $dia, $chaveIdempotencia);
             $atual->update(['aberta_em' => $dia]);
@@ -232,6 +233,17 @@ class ContaService
         }
         if ($dia > $hoje) {
             throw new DomainException(self::SALDO_DEPOIS_DE_HOJE);
+        }
+    }
+
+    /** O que se lançou antes do dia do saldo já está nele e contaria duas vezes. O lançamento desfeito não conta. */
+    private function recusarDepoisDeLancamento(int $contaId, string $dia): void
+    {
+        $primeiro = Lancamento::where('conta_id', $contaId)->where('origem', '!=', 'desfeito')
+            ->whereNotIn('id', Lancamento::where('conta_id', $contaId)->whereNotNull('desfaz_lancamento_id')->select('desfaz_lancamento_id'))
+            ->min('data_lancamento');
+        if ($primeiro !== null && $dia > substr((string) $primeiro, 0, 10)) {
+            throw new DomainException('Já há lançamentos antes desta data. Escolha uma data até '.self::dataBr((string) $primeiro).'.');
         }
     }
 
