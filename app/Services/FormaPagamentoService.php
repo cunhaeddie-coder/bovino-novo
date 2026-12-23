@@ -172,12 +172,12 @@ class FormaPagamentoService
                 }
 
                 if ($direcao === 'a_pagar') {
-                    $venda = $this->entregarAnimal($usuarioId, $forma, $numero, $fazendaId, $animalId, $v, $agoraDoPagamento, $parcelasDoNegocio);
+                    $venda = $this->entregarAnimal($usuarioId, $forma, $numero, $fazendaId, $animalId, $v, $agoraDoPagamento, $parcelasDoNegocio, $horario);
                     $dados['animal_id'] = $animalId;
                     $payload['venda_id'] = $venda->id;
                     $direcaoDaDiferencaNoNegocio = 'a_receber';
                 } else {
-                    $compra = $this->receberAnimal($usuarioId, $forma, $numero, $fazendaId, $fornecedorGenerico, $v, $agoraDoPagamento, $parcelasDoNegocio);
+                    $compra = $this->receberAnimal($usuarioId, $forma, $numero, $fazendaId, $fornecedorGenerico, $v, $agoraDoPagamento, $parcelasDoNegocio, $horario);
                     $dados['animal_id'] = $compra['animais'][0]->id;
                     $payload['compra_id'] = $compra['compra']->id;
                     $direcaoDaDiferencaNoNegocio = 'a_pagar';
@@ -351,7 +351,7 @@ class FormaPagamentoService
      * transação da liquidação, depois da trava da parcela; o VendaService
      * trava o animal e o lote.
      */
-    private function entregarAnimal(int $usuarioId, FormaPagamento $forma, int $numero, int $fazendaId, int $animalId, float $valorDaTroca, string $data, array $parcelas): Venda
+    private function entregarAnimal(int $usuarioId, FormaPagamento $forma, int $numero, int $fazendaId, int $animalId, float $valorDaTroca, string $data, array $parcelas, HojeDaFazenda $horario): Venda
     {
         $resultado = app(VendaService::class)->registrar(
             $usuarioId,
@@ -360,7 +360,8 @@ class FormaPagamentoService
             $valorDaTroca,
             $data,
             FormaPagamento::chaveDoPagamento($forma->id, $numero, ':especie'),
-            $parcelas
+            $parcelas,
+            $horario
         );
 
         if ($resultado['reenvio_detectado']) {
@@ -376,7 +377,7 @@ class FormaPagamentoService
      * animal nasce sem lote, com custo = valor da troca; a compra já nasce
      * com as parcelas da DA24.
      */
-    private function receberAnimal(int $usuarioId, FormaPagamento $forma, int $numero, int $fazendaId, Fornecedor $fornecedor, float $valorDaTroca, string $data, array $parcelas): array
+    private function receberAnimal(int $usuarioId, FormaPagamento $forma, int $numero, int $fazendaId, Fornecedor $fornecedor, float $valorDaTroca, string $data, array $parcelas, HojeDaFazenda $horario): array
     {
         $resultado = app(CompraService::class)->registrar(
             $usuarioId,
@@ -385,7 +386,8 @@ class FormaPagamentoService
             [$valorDaTroca],
             $data,
             FormaPagamento::chaveDoPagamento($forma->id, $numero, ':recebimento'),
-            $parcelas
+            $parcelas,
+            $horario
         );
 
         if ($resultado['reenvio_detectado'] && round((float) $resultado['compra']->valor_total, 2) !== round($valorDaTroca, 2)) {

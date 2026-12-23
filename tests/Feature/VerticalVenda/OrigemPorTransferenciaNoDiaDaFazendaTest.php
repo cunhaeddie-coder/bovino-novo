@@ -64,6 +64,8 @@ class OrigemPorTransferenciaNoDiaDaFazendaTest extends TestCase
         $this->assertSame($dia, $diaDaSaida);
 
         $destino = DB::table('transferencia_animal')->where('animal_origem_id', $animal->id)->value('animal_destino_id');
+        // A venda é de 09/12, depois da transferência: o hoje do teste vai para lá (a venda não aceita data depois de hoje).
+        $this->travelTo(Carbon::parse('2026-12-09 15:00:00', 'UTC'));
         $venda = app(VendaService::class)->registrar($dono, $fazendaB, [$destino], 2780.00, '2026-12-09 10:00:00', 'venda-dia')['venda'];
 
         app('auth')->forgetGuards();

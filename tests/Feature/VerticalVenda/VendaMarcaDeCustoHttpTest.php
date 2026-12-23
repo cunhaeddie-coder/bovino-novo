@@ -12,6 +12,7 @@ use App\Models\Venda;
 use App\Services\AuthService;
 use App\Services\VendaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -41,6 +42,8 @@ class VendaMarcaDeCustoHttpTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // As vendas daqui têm data fixa: o hoje do teste é o da mais nova (a venda não aceita data depois de hoje).
+        $this->travelTo(Carbon::parse('2026-12-12 15:00:00', 'UTC'));
         $this->fazendaA = $this->fazenda('Sítio Primavera');
         $this->fazendaB = $this->fazenda('Fazenda Serra Azul');
         $this->donoA = app(AuthService::class)->registrar('Ana', 'ana@x.com', null, 'senha123')->id;

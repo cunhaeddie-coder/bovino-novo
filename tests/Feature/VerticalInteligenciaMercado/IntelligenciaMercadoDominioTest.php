@@ -200,6 +200,8 @@ class IntelligenciaMercadoDominioTest extends TestCase
     /** Achado real de SCHEMA-CONTRATO-INTELIGENCIA-MERCADO.md §4 — uma Venda corrigida usa a linha da correção, nunca a original já superada. */
     public function test_venda_corrigida_usa_o_valor_da_correcao_nunca_o_original(): void
     {
+        // A venda leva o `now()` de UTC: o relógio fica no meio do dia, com o mesmo dia na fazenda (a venda não aceita data depois de hoje).
+        $this->travelTo(now()->setTime(15, 0));
         Feature::for(Fazenda::find($this->fazendaConsultante))->activate(IntelligenciaMercadoService::FEATURE);
 
         $fazenda = Fazenda::create(['nome' => 'Corrige venda', 'estado' => 'PR']);
