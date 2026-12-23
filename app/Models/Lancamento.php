@@ -10,7 +10,7 @@ class Lancamento extends Model
 {
     protected $table = 'lancamentos';
 
-    protected $fillable = ['conta_id', 'tipo', 'valor', 'data_lancamento', 'descricao', 'origem', 'forma_pagamento_id', 'chave_idempotencia'];
+    protected $fillable = ['conta_id', 'tipo', 'valor', 'data_lancamento', 'descricao', 'origem', 'forma_pagamento_id', 'chave_idempotencia', 'usuario_id', 'desfaz_lancamento_id'];
 
     protected $casts = [
         'valor' => 'decimal:2',

@@ -14,7 +14,7 @@ class Venda extends Model
 {
     protected $fillable = [
         'fazenda_id', 'venda_original_id', 'chave_idempotencia', 'animal_ids', 'data_venda',
-        'valor_bruto', 'cpv', 'deducao_fiscal', 'fiscal_e_premissa', 'receita_liquida', 'anulacao',
+        'valor_bruto', 'cpv', 'deducao_fiscal', 'fiscal_e_premissa', 'receita_liquida', 'anulacao', 'quem_paga_imposto',
     ];
 
     protected $casts = [

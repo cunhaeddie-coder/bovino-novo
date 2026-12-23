@@ -16,13 +16,14 @@ class CompraInsumo extends Model
 
     protected $fillable = [
         'fazenda_id', 'fornecedor_id', 'compra_original_id', 'chave_idempotencia',
-        'data_compra', 'valor_total', 'deducao_fiscal', 'fiscal_e_premissa',
+        'data_compra', 'valor_total', 'deducao_fiscal', 'fiscal_e_premissa', 'imposto_pago',
     ];
 
     protected $casts = [
         'data_compra' => 'datetime',
         'valor_total' => 'decimal:2',
         'deducao_fiscal' => 'decimal:2',
+        'imposto_pago' => 'decimal:2',
         'fiscal_e_premissa' => 'boolean',
     ];
 
