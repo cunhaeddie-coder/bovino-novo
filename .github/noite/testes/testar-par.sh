@@ -79,8 +79,8 @@ quatro() { # $1 execução, $2 árvore API, $3 cor
     artefato "$1" "$SITE_ARV" "$2" celular-produtor "$3"
     artefato "$1" "$SITE_ARV" "$2" celular-proprias "$3"
 }
-linha_noite() { # $1 quando, $2 alvo, $3 commit, $4 árvore API, $5 projeto, $6 parte, $7 resultado
-    printf '%s\tnoite\t%s\t%s\t%s\tmain\t%s\t%s\t%s\t%s\t%s\t10\t0\t5\t3.1s\t-\n' "$1" "$2" "$3" "$SITE_ARV" "$(h 200)" "$4" "$5" "$6" "$7" >> "$NOITE_DADOS/resultados.tsv"
+linha_noite() { # $1 quando, $2 alvo, $3 commit, $4 árvore API, $5 projeto, $6 parte, $7 resultado, [$8 origem]
+    printf '%s\t%s\t%s\t%s\t%s\tmain\t%s\t%s\t%s\t%s\t%s\t10\t0\t5\t3.1s\t-\n' "$1" "${8:-noite}" "$2" "$3" "$SITE_ARV" "$(h 200)" "$4" "$5" "$6" "$7" >> "$NOITE_DADOS/resultados.tsv"
 }
 
 rodar() { SAIDA="$(PATH="$BIN:$PATH" bash "$SCRIPT" "$TMP_RAIZ" "$@" 2>&1)"; RC=$?; }
@@ -197,6 +197,21 @@ echo "12. o GitHub não responde"
 preparar sem-ramo c12
 GH_FALHA=1 rodar 7
 confere "sai com 3, sem chutar" [ "$RC" = 3 ]
+
+echo "14. a nuvem no registro vale como a noite, e a fonte diz de onde veio"
+preparar sem-ramo c14
+linha_noite 2026-12-23T12:35:00 pr7 "$COMMIT" "$API_ARV" computador produtor VERDE nuvem
+linha_noite 2026-12-23T12:36:00 pr7 "$COMMIT" "$API_ARV" computador proprias VERDE nuvem
+linha_noite 2026-12-23T12:37:00 pr7 "$COMMIT" "$API_ARV" celular produtor VERDE nuvem
+rodar 7
+confere "com três partes, ainda não" diz "RESULTADO=SEM_RESULTADO"
+linha_noite 2026-12-23T12:38:00 pr7 "$COMMIT" "$API_ARV" celular proprias VERDE nuvem
+rodar 7
+confere "com as quatro, VERDE" diz "RESULTADO=VERDE"
+confere "a fonte é a nuvem" diz "fonte=nuvem 2026-12-23"
+linha_noite 2026-12-23T13:00:00 pr7 "$COMMIT" "$API_ARV" celular proprias VERMELHO noite
+rodar 7
+confere "o vermelho da noite vence o verde da nuvem" diz "RESULTADO=VERMELHO"
 
 echo "13. uso errado"
 PATH="$BIN:$PATH" bash "$SCRIPT" "$TMP_RAIZ" > /dev/null 2>&1; RC=$?
