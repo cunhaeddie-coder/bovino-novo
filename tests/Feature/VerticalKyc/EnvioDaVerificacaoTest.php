@@ -68,20 +68,22 @@ class EnvioDaVerificacaoTest extends TestCase
 
     public function test_o_dono_envia_e_a_verificacao_sai_aprovada_na_hora(): void
     {
-        $this->travelTo('2026-12-23 14:00:00');
+        // A hora sai do relógio do teste: uma data fixa venceria o acesso criado no setUp quando a CI troca o relógio.
+        $agora = now()->startOfSecond();
+        $this->travelTo($agora);
         Mail::fake();
 
         $this->enviar()->assertOk()
             ->assertJsonPath('reenvio_detectado', false)
             ->assertJsonPath('titular.nome', self::NOME)
-            ->assertJsonPath('verificacao', ['situacao' => 'aprovada', 'aprovada_em' => '2026-12-23T14:00:00+00:00', 'declarante' => 'Ana Ribeiro', 'suspensa_em' => null, 'motivo' => null]);
+            ->assertJsonPath('verificacao', ['situacao' => 'aprovada', 'aprovada_em' => $agora->toIso8601String(), 'declarante' => 'Ana Ribeiro', 'suspensa_em' => null, 'motivo' => null]);
 
         $this->assertSame(self::NOME, $this->titular->fresh()->nome);
         $kyc = Kyc::sole();
         $this->assertSame([$this->titular->id, 'aprovado', null], [$kyc->titular_id, $kyc->status, $kyc->motivo_reprovacao]);
         $envio = EnvioDeVerificacao::sole();
         $this->assertSame(
-            [$this->titular->id, $this->usuario, self::NOME, 'cpf', '12345678909', self::USO, self::IBAMA, '2026-12-23 14:00:00', 'envio-1'],
+            [$this->titular->id, $this->usuario, self::NOME, 'cpf', '12345678909', self::USO, self::IBAMA, $agora->format('Y-m-d H:i:s'), 'envio-1'],
             [$envio->titular_id, $envio->usuario_id, $envio->nome, $envio->tipo_documento, $envio->documento, $envio->declaracao_uso, $envio->declaracao_ibama, $envio->enviado_em->format('Y-m-d H:i:s'), $envio->chave_idempotencia],
         );
         $eventos = EventoDominio::where('tipo', 'verificacao_aprovada')->orderBy('fazenda_id')->get();
