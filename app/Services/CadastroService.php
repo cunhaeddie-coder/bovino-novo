@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Mail\ConfirmeSeuEmail;
 use App\Mail\JaTemConta;
 use App\Models\Usuario;
+use App\Support\CaminhoDoCadastro;
 use App\Support\LinkDoSite;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -28,19 +29,19 @@ class CadastroService
         private readonly TermosService $termos,
     ) {}
 
-    public function cadastrar(string $nome, string $genero, string $email, string $senha): void
+    public function cadastrar(string $nome, string $genero, string $email, string $senha, ?string $caminho = null): void
     {
         // Todo o trabalho sai depois da resposta (como o "Esqueci minha senha"): o tempo de resposta não diz se o e-mail tem conta (P1).
-        defer(function () use ($nome, $genero, $email, $senha) {
+        defer(function () use ($nome, $genero, $email, $senha, $caminho) {
             try {
-                $this->processar($nome, $genero, $email, $senha);
+                $this->processar($nome, $genero, $email, $senha, $caminho);
             } catch (Throwable $erro) {
                 Log::warning('Falha no cadastro: '.$erro->getMessage());
             }
         });
     }
 
-    private function processar(string $nome, string $genero, string $email, string $senha): void
+    private function processar(string $nome, string $genero, string $email, string $senha, ?string $caminho): void
     {
         $hash = Hash::make($senha);
 
@@ -68,7 +69,7 @@ class CadastroService
         // O e-mail sai depois do commit, fora da transação; se falhar, a resposta continua a mesma.
         try {
             Mail::to($email)->send($token !== null
-                ? new ConfirmeSeuEmail($conta, LinkDoSite::para('/confirmar-email', $token))
+                ? new ConfirmeSeuEmail($conta, LinkDoSite::para(CaminhoDoCadastro::doLinkDeConfirmacao($caminho), $token))
                 : new JaTemConta($conta));
         } catch (Throwable $erro) {
             Log::warning('Falha ao enviar o e-mail do cadastro: '.$erro->getMessage());

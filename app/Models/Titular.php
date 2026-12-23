@@ -10,7 +10,7 @@ class Titular extends Model
 {
     protected $table = 'titulares';
 
-    protected $fillable = ['documento', 'tipo_documento'];
+    protected $fillable = ['documento', 'tipo_documento', 'nome'];
 
     public function fazendas(): HasMany
     {

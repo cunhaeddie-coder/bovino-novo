@@ -16,7 +16,7 @@ class TravasSoNaAjudaTest extends TestCase
         $raiz = dirname(__DIR__, 2).'/app/Services';
         $arquivos = array_merge(
             glob($raiz.'/Pastagem/*.php') ?: [],
-            [$raiz.'/PiqueteService.php', $raiz.'/LoteService.php', $raiz.'/NegociacaoService.php', $raiz.'/ConviteService.php', $raiz.'/EquipeService.php'],
+            [$raiz.'/PiqueteService.php', $raiz.'/LoteService.php', $raiz.'/NegociacaoService.php', $raiz.'/ConviteService.php', $raiz.'/EquipeService.php', $raiz.'/TitularService.php', $raiz.'/KycService.php', $raiz.'/AnuncioService.php', $raiz.'/SuspensaoDaVerificacao.php'],
         );
         $this->assertNotEmpty($arquivos);
 

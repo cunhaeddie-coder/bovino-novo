@@ -307,15 +307,17 @@ class FazendaService
     /** A tabela do titular (DA10). Só devolve ou recusa; nunca diz de quem é o documento. */
     private function titularPara(Usuario $usuario, string $documento): Titular
     {
-        $titular = Titular::where('documento', $documento)->first();
-
-        if ($titular === null) {
-            return Titular::create(['documento' => $documento, 'tipo_documento' => strlen($documento) === 11 ? 'cpf' : 'cnpj']);
-        }
+        $achado = Titular::where('documento', $documento)->first();
 
         // A trava da linha do titular põe em fila duas contas que disputam o mesmo titular; as leituras de depois também travam (sharedLock),
         // porque a leitura comum, na transação já aberta, vê a foto de antes da outra conta gravar (REPEATABLE READ) e acharia o titular livre.
-        Titular::lockForUpdate()->findOrFail($titular->id);
+        // O documento se corrige (TIT2): só vale o titular se a linha travada ainda tem o documento pedido.
+        $titular = $achado === null ? null : app(Travas::class)->titular($achado->id);
+
+        if ($titular === null || $titular->documento !== $documento) {
+            // O documento novo disputado bate na UNIQUE e o `gravarComNovaTentativa` refaz a transação.
+            return Titular::create(['documento' => $documento, 'tipo_documento' => strlen($documento) === 11 ? 'cpf' : 'cnpj']);
+        }
 
         $fazendaIds = Fazenda::where('titular_id', $titular->id)->sharedLock()->pluck('id');
 

@@ -7,6 +7,7 @@ use App\Models\EventoDominio;
 use App\Models\Fazenda;
 use App\Models\Notificacao;
 use App\Models\Sugestao;
+use App\Support\MotivoDaSuspensao;
 use Illuminate\Database\QueryException;
 
 /**
@@ -51,6 +52,8 @@ class NotificacaoService
             'para_administrador' => false,
             'tipo' => 'sugestao_respondida',
             'mensagem' => "Sua sugestão foi respondida: {$sugestao->resposta}",
+            'fazenda_id' => $sugestao->fazenda_id,
+            'link' => "/suporte?sugestao={$sugestao->id}",
             'sugestao_id' => $sugestao->id,
         ]);
     }
@@ -83,8 +86,27 @@ class NotificacaoService
             'para_administrador' => false,
             'tipo' => 'conversa_suporte_respondida',
             'mensagem' => "Sua conversa de suporte foi respondida: {$conversa->resposta}",
+            'fazenda_id' => $conversa->fazenda_id,
+            'link' => "/suporte?conversa={$conversa->id}",
             'conversa_suporte_id' => $conversa->id,
         ]);
+    }
+
+    // DQ13-R: há um evento por fazenda do titular; a chave do aviso (a suspensão e a pessoa) deixa um só por dono.
+    public function processarVerificacaoSuspensa(EventoDominio $evento): void
+    {
+        ['titular_id' => $titularId, 'suspensao_id' => $suspensaoId, 'motivo' => $motivo] = $evento->payload;
+
+        app(Avisos::class)->aosDonosDoTitular($titularId, "verificacao-suspensa-{$suspensaoId}", 'verificacao_suspensa',
+            'Sua verificação foi suspensa: '.MotivoDaSuspensao::texto($motivo).'.', "/titular?titular={$titularId}");
+    }
+
+    public function processarVerificacaoReativada(EventoDominio $evento): void
+    {
+        ['titular_id' => $titularId, 'suspensao_id' => $suspensaoId] = $evento->payload;
+
+        app(Avisos::class)->aosDonosDoTitular($titularId, "verificacao-reativada-{$suspensaoId}", 'verificacao_reativada',
+            'Sua verificação voltou a valer. Os anúncios precisam ser publicados de novo.', "/titular?titular={$titularId}");
     }
 
     private function criarIgnorandoDuplicata(array $dados): void
