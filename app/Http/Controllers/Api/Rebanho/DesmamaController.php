@@ -17,16 +17,21 @@ class DesmamaController extends Controller
 
     public function store(Request $request, DesmamaService $desmamas)
     {
-        $this->recusarCampoDesconhecido($request, ['fazenda_id', 'animal_ids', 'data', 'chave_idempotencia']);
+        $this->recusarCampoDesconhecido($request, ['fazenda_id', 'animal_ids', 'data', 'chave_idempotencia', 'motivo', 'confirma_desmama_cedo']);
         $dia = $this->diaObrigatorio($request);
         $dados = $request->validate([
             'fazenda_id' => ['required', 'integer'],
             'animal_ids' => ['required', 'array', 'min:1'],
             'animal_ids.*' => ['integer'],
             'chave_idempotencia' => ['required', 'string'],
+            'motivo' => ['nullable', 'string'],
+            'confirma_desmama_cedo' => ['nullable', 'boolean'],
         ]);
 
-        $resultado = $desmamas->registrar($request->user()->id, (int) $dados['fazenda_id'], array_map('intval', $dados['animal_ids']), $dia, $dados['chave_idempotencia']);
+        $resultado = $desmamas->registrar(
+            $request->user()->id, (int) $dados['fazenda_id'], array_map('intval', $dados['animal_ids']), $dia, $dados['chave_idempotencia'],
+            $dados['motivo'] ?? null, (bool) ($dados['confirma_desmama_cedo'] ?? false),
+        );
 
         return response()->json([
             'reenvio_detectado' => $resultado['reenvio_detectado'],

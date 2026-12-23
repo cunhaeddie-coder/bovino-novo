@@ -53,6 +53,71 @@ final class PartosDoRebanho
     }
 
     /**
+     * Os dias de parto de cada animal contando também os das fazendas de onde ele veio por transferência não desfeita (o parto de
+     * antes está no animal de origem). Só quem tem parto aparece.
+     *
+     * @param  list<int>  $ids
+     * @return array<int, list<string>> animal (o pedido) => dias em ordem crescente
+     */
+    public static function diasComOrigens(array $ids): array
+    {
+        $donoDe = self::comOrigens($ids);
+        if ($donoDe === []) {
+            return [];
+        }
+
+        $partos = [];
+        $porFazenda = DB::table('animais')->whereIn('id', array_keys($donoDe))->get(['id', 'fazenda_id'])->groupBy('fazenda_id');
+        foreach ($porFazenda as $fazenda => $animais) {
+            foreach (self::dias((int) $fazenda, $animais->pluck('id')->map(fn ($i) => (int) $i)->all()) as $mae => $dias) {
+                foreach ($dias as $dia) {
+                    $partos[$donoDe[$mae]][$dia] = true;
+                }
+            }
+        }
+
+        return array_map(function (array $porDia) {
+            $lista = array_keys($porDia);
+            sort($lista);
+
+            return $lista;
+        }, $partos);
+    }
+
+    /**
+     * Cada animal pedido e os de onde ele veio por transferência não desfeita, uma consulta por nível.
+     *
+     * @param  list<int>  $ids
+     * @return array<int, int> animal da cadeia => o animal pedido
+     */
+    public static function comOrigens(array $ids): array
+    {
+        $donoDe = [];
+        foreach ($ids as $id) {
+            $donoDe[(int) $id] = (int) $id;
+        }
+        $atuais = array_keys($donoDe);
+        for ($nivel = 0; $atuais !== [] && $nivel < 50; $nivel++) {
+            $proximos = [];
+            foreach (array_chunk($atuais, 1000) as $parte) {
+                $elos = DB::table('transferencia_animal as ta')->join('transferencias_fazenda as t', 't.id', '=', 'ta.transferencia_id')
+                    ->whereIn('ta.animal_destino_id', $parte)
+                    ->whereNotExists(fn ($d) => $d->select(DB::raw(1))->from('desfazeres')->whereColumn('desfazeres.registro_id', 't.id')->where('desfazeres.tipo', 'transferencia'))
+                    ->get(['ta.animal_destino_id', 'ta.animal_origem_id']);
+                foreach ($elos as $elo) {
+                    if (! isset($donoDe[(int) $elo->animal_origem_id])) {
+                        $donoDe[(int) $elo->animal_origem_id] = $donoDe[(int) $elo->animal_destino_id];
+                        $proximos[] = (int) $elo->animal_origem_id;
+                    }
+                }
+            }
+            $atuais = $proximos;
+        }
+
+        return $donoDe;
+    }
+
+    /**
      * O parto registrado de cada confirmação de prenhez (LC2.7): o primeiro parto da mesma mãe com dia igual ou depois do exame, e
      * cada parto marca uma confirmação só, a positiva mais recente até o dia dele.
      *

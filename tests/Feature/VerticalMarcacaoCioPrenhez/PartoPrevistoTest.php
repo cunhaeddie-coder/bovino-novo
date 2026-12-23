@@ -20,7 +20,7 @@ use Tests\TestCase;
  * DAc6 (P10 (a), aprovada em 03/12/2026): o parto previsto conta da cobertura,
  * não do exame. A base é a data mais recente, até a data do exame, entre a
  * última marcação de cio da vaca e a última etapa retirada_ia cumprida de um
- * protocolo com ela; parto = base + 283 dias; base_parto (cio ou inseminacao) e
+ * protocolo com ela; parto = base + os dias da raça (PA9; sem raça, 285); base_parto (cio ou inseminacao) e
  * data_base_parto gravados junto. Sem base: os três nulos. Só no positivo.
  */
 class PartoPrevistoTest extends TestCase
@@ -102,7 +102,7 @@ class PartoPrevistoTest extends TestCase
         $semBase = $this->exame($outra, 'positivo', '2026-07-01', 'pp-ex-d2');
 
         $this->assertSame('2026-05-02', $volta->data_base_parto->toDateString());
-        $this->assertSame('2027-02-09', $this->parto($volta));
+        $this->assertSame('2027-02-11', $this->parto($volta));
         $this->assertNull($semBase->base_parto);
         $this->assertNull($this->parto($semBase));
     }
@@ -128,7 +128,7 @@ class PartoPrevistoTest extends TestCase
 
         $c = $this->exame($vaca, 'positivo', '2026-06-04', 'pp-ex-1');
 
-        $this->assertSame('2027-02-09', $this->parto($c)); // 2026-05-02 + 283 (a conta do exame daria 2027-03-14)
+        $this->assertSame('2027-02-11', $this->parto($c)); // 2026-05-02 + 285 (a conta do exame daria 2027-03-14)
         $this->assertSame('cio', $c->base_parto);
         $this->assertSame('2026-05-02', $c->data_base_parto->toDateString());
     }
@@ -141,7 +141,7 @@ class PartoPrevistoTest extends TestCase
 
         $c = $this->exame($vaca, 'positivo', '2026-07-01', 'pp-ex-2');
 
-        $this->assertSame('2027-02-27', $this->parto($c));
+        $this->assertSame('2027-03-01', $this->parto($c));
         $this->assertSame('inseminacao', $c->base_parto);
         $this->assertSame('2026-05-20', $c->data_base_parto->toDateString());
     }
@@ -154,7 +154,7 @@ class PartoPrevistoTest extends TestCase
 
         $c = $this->exame($vaca, 'positivo', '2026-07-01', 'pp-ex-3');
 
-        $this->assertSame('2027-03-04', $this->parto($c));
+        $this->assertSame('2027-03-06', $this->parto($c));
         $this->assertSame('cio', $c->base_parto);
         $this->assertSame('2026-05-25', $c->data_base_parto->toDateString());
     }
@@ -167,7 +167,7 @@ class PartoPrevistoTest extends TestCase
 
         $c = $this->exame($vaca, 'positivo', '2026-06-04', 'pp-ex-4');
 
-        $this->assertSame('2027-02-09', $this->parto($c));
+        $this->assertSame('2027-02-11', $this->parto($c));
         $this->assertSame('2026-05-02', $c->data_base_parto->toDateString());
     }
 
@@ -181,7 +181,7 @@ class PartoPrevistoTest extends TestCase
 
         $this->assertSame('cio', $c->base_parto);
         $this->assertSame('2026-06-04', $c->data_base_parto->toDateString());
-        $this->assertSame('2027-03-14', $this->parto($c));
+        $this->assertSame('2027-03-16', $this->parto($c));
     }
 
     public function test_so_conta_o_cio_da_propria_vaca_e_a_inseminacao_cumprida(): void
@@ -231,7 +231,7 @@ class PartoPrevistoTest extends TestCase
         $this->exame($semCobertura, 'positivo', '2026-06-04', 'pp-ex-8b');
 
         $a = EventoDominio::where('chave_idempotencia', 'pp-ex-8a:evento')->sole()->payload;
-        $this->assertSame('2027-02-09', $a['data_parto_estimada']);
+        $this->assertSame('2027-02-11', $a['data_parto_estimada']);
         $this->assertSame('cio', $a['base_parto']);
         $this->assertSame('2026-05-02', $a['data_base_parto']);
 

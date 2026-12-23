@@ -13,11 +13,20 @@ class ConfiguracaoFazenda extends Model
 
     public const CAPACIDADES = ['media_ano', 'aguas_seca'];
 
+    /** As idades do rebanho e os dias até a inseminação nascem preenchidos (PL1 = A, a exceção da INV-070). */
+    public const PADRAO_IDADES = ['desmama_de_meses' => 6, 'desmama_ate_meses' => 10, 'boi_aos_meses' => 24, 'dias_ate_inseminar' => 45];
+
     protected $table = 'configuracoes_fazenda';
+
+    // A fazenda sem linha gravada lê os mesmos números: `$linha ?? new ConfiguracaoFazenda`.
+    protected $attributes = self::PADRAO_IDADES;
 
     protected $fillable = [
         'fazenda_id', 'unidade_area', 'unidade_area_nome', 'unidade_area_hectares',
         'capacidade_estacao', 'meses_seca', 'conta_bezerro', 'conta_jovem', 'valor_desmama_macho', 'valor_desmama_femea',
+        'area_total_ha', 'area_pasto_ha', 'area_outras_ha', 'valor_propriedade', 'valor_propriedade_mes',
+        'desmama_de_meses', 'desmama_ate_meses', 'boi_aos_meses', 'dias_ate_inseminar',
+        'conta_bezerro_animais', 'conta_bezerro_cabecas', 'conta_jovem_animais', 'conta_jovem_cabecas',
     ];
 
     protected $casts = [
@@ -26,6 +35,18 @@ class ConfiguracaoFazenda extends Model
         'conta_jovem' => 'decimal:2',
         'valor_desmama_macho' => 'decimal:2',
         'valor_desmama_femea' => 'decimal:2',
+        'area_total_ha' => 'decimal:6',
+        'area_pasto_ha' => 'decimal:6',
+        'area_outras_ha' => 'decimal:6',
+        'valor_propriedade' => 'decimal:2',
+        'desmama_de_meses' => 'integer',
+        'desmama_ate_meses' => 'integer',
+        'boi_aos_meses' => 'integer',
+        'dias_ate_inseminar' => 'integer',
+        'conta_bezerro_animais' => 'integer',
+        'conta_bezerro_cabecas' => 'integer',
+        'conta_jovem_animais' => 'integer',
+        'conta_jovem_cabecas' => 'integer',
     ];
 
     // meses_seca: lista de 1 a 12, sempre lida como lista (ou nulo). Aceita
@@ -112,6 +133,27 @@ class ConfiguracaoFazenda extends Model
         if (! is_numeric($valor) || (float) $valor < 0 || (float) $valor > 1 || abs((float) $valor * 100 - round((float) $valor * 100)) > 1e-6) {
             throw new LogicException("Use um número de 0 a 1, como 0,5 ({$campo}).");
         }
+    }
+
+    /**
+     * A proporção [animais, cabeças] de um decimal de 0 a 1, com duas casas: as escolhas a um toque e, para o resto, 100 animais
+     * e o valor × 100 em cabeças, reduzidos pelo máximo divisor comum. A mesma regra da migração 520004.
+     *
+     * @return array{int, int}
+     */
+    public static function proporcaoDoDecimal(float $decimal): array
+    {
+        $centesimos = (int) round($decimal * 100);
+        $aUmToque = [100 => [1, 1], 75 => [4, 3], 67 => [3, 2], 50 => [2, 1], 33 => [3, 1], 25 => [4, 1]];
+        if (isset($aUmToque[$centesimos])) {
+            return $aUmToque[$centesimos];
+        }
+        [$a, $b] = [100, $centesimos];
+        while ($b !== 0) {
+            [$a, $b] = [$b, $a % $b];
+        }
+
+        return [intdiv(100, $a), intdiv($centesimos, $a)];
     }
 
     /** O valor de desmama do sexo nas Configurações (`null`: não informado, ou sexo sem valor). */

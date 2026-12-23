@@ -67,7 +67,7 @@ class DesmamaTest extends TestCase
 
     private function desmamar(array $ids, ?string $dia = null, string $chave = 'desmama-1'): array
     {
-        return $this->desmamas->registrar($this->bruno, $this->fazenda, $ids, $dia ?? $this->hoje(), $chave);
+        return $this->desmamas->registrar($this->bruno, $this->fazenda, $ids, $dia ?? $this->hoje(), $chave, confirmaCedo: true);
     }
 
     private function animalDb(int $id): object

@@ -148,6 +148,10 @@ return [
         $acao('POST', 'api/configuracoes/tipos-pastagem/{tipo}/arquivar', 'campo_tipo_arquivar'),
         $acao('POST', 'api/configuracoes/tipos-pastagem/{tipo}/reativar', 'campo_tipo_reativar'),
         $acao('PUT', 'api/configuracoes/pastagem', null, ['unidade_area' => 'alqueire_paulista']),
+        $acao('PUT', 'api/configuracoes/tamanho', null, ['area_total' => 1234.5]),
+        $acao('PUT', 'api/configuracoes/valor-da-propriedade', null, ['valor' => 1850000.75, 'mes' => '2026-03']),
+        $acao('PUT', 'api/configuracoes/idades', null, ['boi_aos_meses' => 31]),
+        $acao('PUT', 'api/configuracoes/inseminacao', null, ['dias_ate_inseminar' => 52]),
         $acao('POST', 'api/piquetes', null, ['nome' => 'Piquete criado pelo elenco', 'tamanho' => 12.5, 'dias_descanso' => 31], [
             // O tipo de pastagem é opcional: o pedido que o usa leva um tipo da dona.
             'tipo_pastagem_id' => ['tipo' => 'campo_tipo_renomear', 'pedido' => fn (Cenario $c): array => [

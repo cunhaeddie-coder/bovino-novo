@@ -16,6 +16,7 @@ use App\Services\NascimentoService;
 use App\Services\PesagemService;
 use App\Services\ProducaoLeiteiraService;
 use App\Services\ProtocoloReprodutivoService;
+use App\Services\Rebanho\InformarIdadeService;
 use App\Services\ReclassificacaoCategoriaService;
 use App\Services\ReclassificacaoFinalidadeService;
 use App\Services\TransferenciaFazendaService;
@@ -67,6 +68,10 @@ $linha = fn (string $caminho, ?string $tipo, Closure $pedido, string $metodo = '
 
 return [
     'registros' => [
+        'rb_animal_idade' => fn (Cenario $c): int => $animal($c, ['custo_aquisicao' => 2415.00])->id,
+        'rb_idade_desfazer' => fn (Cenario $c): int => app(InformarIdadeService::class)->informar(
+            $c->donaId, $c->fazendaDaDona, [$animal($c, ['custo_aquisicao' => 2465.00])->id], 31, 'elenco-idade-desfazer',
+        )['informacao']->id,
         'rb_animal_a_sexar' => fn (Cenario $c): int => $animal($c, ['sexo' => 'a_sexar', 'categoria' => null])->id,
         'rb_animal_nome' => fn (Cenario $c): int => $animal($c)->id,
         'rb_animal_funcao' => fn (Cenario $c): int => $animal($c)->id,
@@ -310,6 +315,12 @@ return [
         ]),
         $linha('api/animais/{animal}/corrigir-cadastro', 'rb_animal_corrigir', fn (Cenario $c): array => [
             'raca' => 'Brahman', 'motivo' => 'A raça estava errada', 'chave_idempotencia' => $c->chave('corrigir'),
+        ]),
+        $linha('api/idades', null, fn (Cenario $c): array => [
+            'animal_ids' => [$c->registro('rb_animal_idade')], 'idade_hoje_meses' => 17, 'chave_idempotencia' => $c->chave('idade'),
+        ], corpo: true, ids: ['animal_ids.0' => 'rb_animal_idade']),
+        $linha('api/idades/{informacao}/desfazer', 'rb_idade_desfazer', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-idade'),
         ]),
         $linha('api/trocas', null, fn (Cenario $c): array => [
             'contraparte' => 'Fazenda Santa Rita', 'data' => '2026-09-23', 'animal_ids' => [$c->registro('rb_animal_troca')],

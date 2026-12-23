@@ -156,7 +156,7 @@ class NascimentoService
                     if ($mae === null || (int) $mae->fazenda_id !== $fazendaId) {
                         throw new DomainException('Uma ou mais mães informadas não pertencem a esta Fazenda.');
                     }
-                    MaeDoParto::conferir($mae);
+                    MaeDoParto::conferir($mae, $dia);
                     PresencaNoRebanho::conferir($linhas, $dia);
                     $intervaloConfirmado = IntervaloEntrePartos::conferir($fazendaId, $mae, $dia, true, $confirmaIntervaloCom);
                 }

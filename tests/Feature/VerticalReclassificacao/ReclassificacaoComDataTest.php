@@ -200,7 +200,7 @@ class ReclassificacaoComDataTest extends TestCase
         $this->assertSame('jovem', $this->animalDb($garrote->id)->categoria);
 
         // controle: pela desmama o bezerro sai da categoria, e o garrote muda para adulto sem recusa
-        app(DesmamaService::class)->registrar($this->bruno, $this->fazenda, [$bezerro->id], $this->dia(-1), 'q1-desmama');
+        app(DesmamaService::class)->registrar($this->bruno, $this->fazenda, [$bezerro->id], $this->dia(-1), 'q1-desmama', confirmaCedo: true);
         $this->assertSame('jovem', $this->animalDb($bezerro->id)->categoria);
         $this->mudarCategoria([$garrote->id], 'adulto', $this->dia(-1), 'q1-ok');
         $this->assertSame('adulto', $this->animalDb($garrote->id)->categoria);

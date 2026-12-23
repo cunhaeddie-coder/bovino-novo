@@ -155,8 +155,8 @@ class ListaDeAnimaisHttpTest extends TestCase
         $semFiltro = $this->auth()->getJson("/api/animais?fazenda_id={$this->fazenda}")->assertOk();
         $comFiltro = $this->auth()->getJson("/api/animais?fazenda_id={$this->fazenda}&sexo=femea&status=ativo")->assertOk();
 
-        $this->assertEquals(['a_sexar' => 4, 'sem_categoria' => 3, 'valor_de_desmama' => 0, 'sugestoes' => []], $semFiltro->json('pendencias'));
-        $this->assertEquals(['a_sexar' => 4, 'sem_categoria' => 3, 'valor_de_desmama' => 0, 'sugestoes' => []], $comFiltro->json('pendencias'));
+        $this->assertEquals(['a_sexar' => 4, 'sem_categoria' => 3, 'valor_de_desmama' => 0, 'sugestoes' => [], 'sugestoes_de_idade' => []], $semFiltro->json('pendencias'));
+        $this->assertEquals(['a_sexar' => 4, 'sem_categoria' => 3, 'valor_de_desmama' => 0, 'sugestoes' => [], 'sugestoes_de_idade' => []], $comFiltro->json('pendencias'));
         $this->assertCount(1, $comFiltro->json('animais'));
     }
 
@@ -166,7 +166,7 @@ class ListaDeAnimaisHttpTest extends TestCase
 
         $resposta = $this->auth()->getJson("/api/animais?fazenda_id={$this->fazenda}")->assertOk();
 
-        $this->assertEquals(['a_sexar' => 0, 'sem_categoria' => 0, 'valor_de_desmama' => 0, 'sugestoes' => []], $resposta->json('pendencias'));
+        $this->assertEquals(['a_sexar' => 0, 'sem_categoria' => 0, 'valor_de_desmama' => 0, 'sugestoes' => [], 'sugestoes_de_idade' => []], $resposta->json('pendencias'));
     }
 
     public function test_lista_de_outra_fazenda_segue_recusada(): void

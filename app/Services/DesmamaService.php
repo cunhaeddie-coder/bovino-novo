@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\PedeConfirmacao;
 use App\Models\Animal;
 use App\Models\AnimalCadastroHistorico;
 use App\Models\ConfiguracaoFazenda;
@@ -9,7 +10,9 @@ use App\Models\Desmama;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Rebanho\PendenciasDoRebanho;
 use App\Support\HojeDaFazenda;
+use App\Support\Rebanho\IdadeDoAnimal;
 use App\Support\Rebanho\PresencaNoRebanho;
+use App\Support\Rebanho\ValorDeDesmama;
 use App\Support\RotuloDoAnimal;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -17,20 +20,24 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * A desmama (RB2, INV-017, INV-021, E4-A2.06): o bezerro vira garrote (macho) ou novilha (fêmea), categoria `jovem`. O nascido na
- * fazenda ganha o valor de desmama das Configurações no custo, marcado "estimado" (`custo_e_estimativa`); sem o valor do sexo, o
+ * fazenda ganha o valor de desmama das Configurações (o da raça, ou "Outras raças": `ValorDeDesmama`, VD3) no custo, marcado
+ * "estimado" (`custo_e_estimativa`); sem o valor do sexo, o
  * custo fica zero e o animal entra nas pendências (`PendenciasDoRebanho`). O comprado guarda o custo da compra.
  *
  * Numa transação, com os animais travados pela `Travas::animais` (em ordem de id) e conferidos sob a trava (da fazenda, no rebanho no
  * dia, `bezerro`, com sexo): a linha em `desmamas` (com o antes e o depois de cada animal, para o desfazer), os animais e o evento
  * `desmama_registrada`. O valor das Configurações é lido com trava compartilhada, depois dos animais. O desfazer mora em
  * `Desfazer\DesfazerDesmamaService`.
+ *
+ * DI1 a DI4: com algum bezerro abaixo do começo da faixa das Configurações (a idade no dia da desmama; sem idade, não conta), nada
+ * grava sem `$confirmaCedo` (`PedeConfirmacao`, `desmama_pede_confirmacao`). O `motivo` (até 200 letras) vai na linha.
  */
 class DesmamaService
 {
     use RegistraEventoDominio;
 
     /** @return array{reenvio_detectado: bool, desmama: Desmama} */
-    public function registrar(int $usuarioId, int $fazendaId, array $animalIds, string $dia, string $chave): array
+    public function registrar(int $usuarioId, int $fazendaId, array $animalIds, string $dia, string $chave, ?string $motivo = null, bool $confirmaCedo = false): array
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
         $this->garantirChave($chave);
@@ -44,6 +51,11 @@ class DesmamaService
             throw new DomainException('Escolha os bezerros que desmamam.');
         }
 
+        $motivo = trim((string) $motivo) ?: null;
+        if (mb_strlen((string) $motivo) > 200) {
+            throw new DomainException('O motivo pode ter no máximo 200 letras.');
+        }
+
         $hoje = HojeDaFazenda::de($fazendaId);
         $dia = PresencaNoRebanho::diaDoFato($dia);
         if ($dia > $hoje->data()) {
@@ -51,7 +63,7 @@ class DesmamaService
         }
 
         try {
-            $desmama = DB::transaction(function () use ($usuarioId, $fazendaId, $ids, $dia, $chave) {
+            $desmama = DB::transaction(function () use ($usuarioId, $fazendaId, $ids, $dia, $chave, $motivo, $confirmaCedo) {
                 $linhas = app(Travas::class)->animais($ids)->keyBy('id');
                 foreach ($ids as $id) {
                     $linha = $linhas->get($id);
@@ -74,14 +86,18 @@ class DesmamaService
                     }
                 }
 
-                $config = ConfiguracaoFazenda::where('fazenda_id', $fazendaId)->sharedLock()->first();
+                if (! $confirmaCedo) {
+                    $this->perguntarSeCedo($fazendaId, $ids, $dia);
+                }
+
+                $tabela = ValorDeDesmama::da($fazendaId, travar: true);
                 $valores = [];
                 foreach ($ids as $id) {
                     $linha = $linhas->get($id);
                     $antes = ['categoria' => $linha->categoria, 'custo' => (float) $linha->custo_aquisicao, 'estimado' => (bool) $linha->custo_e_estimativa];
                     $depois = ['categoria' => 'jovem', 'custo' => $antes['custo'], 'estimado' => $antes['estimado']];
                     if ($linha->tipo_origem === 'nascido_na_fazenda') {
-                        $valor = $config?->valorDeDesmama($linha->sexo);
+                        $valor = $tabela->de($linha->sexo, $linha->raca);
                         if ($valor !== null) {
                             $depois['custo'] = $valor;
                             $depois['estimado'] = true;
@@ -95,7 +111,7 @@ class DesmamaService
 
                 $desmama = Desmama::create([
                     'fazenda_id' => $fazendaId, 'dia' => $dia, 'animal_ids' => $ids, 'valores' => $valores,
-                    'usuario_id' => $usuarioId, 'chave_idempotencia' => $chave,
+                    'usuario_id' => $usuarioId, 'chave_idempotencia' => $chave, 'motivo' => $motivo,
                 ]);
 
                 $this->registrarEvento('desmama_registrada', $fazendaId, $chave, [
@@ -149,11 +165,11 @@ class DesmamaService
                     }
                 }
 
-                $config = ConfiguracaoFazenda::where('fazenda_id', $fazendaId)->sharedLock()->first();
+                $tabela = ValorDeDesmama::da($fazendaId, travar: true);
                 $alteracoes = [];
                 foreach ($ids as $id) {
                     $linha = $linhas->get($id);
-                    $valor = $config?->valorDeDesmama($linha->sexo);
+                    $valor = $tabela->de($linha->sexo, $linha->raca);
                     if ($valor === null) {
                         throw new DomainException('O valor de desmama '.($linha->sexo === Animal::SEXO_FEMEA ? 'da fêmea' : 'do macho').' não está nas Configurações. Informe o valor lá antes.');
                     }
@@ -182,6 +198,30 @@ class DesmamaService
         }
 
         return ['reenvio_detectado' => false, 'historico' => $historico];
+    }
+
+    /** A pergunta do DI3: os bezerros com menos que o começo da faixa no dia da desmama. Sem idade, sem aviso (DI2). */
+    private function perguntarSeCedo(int $fazendaId, array $ids, string $dia): void
+    {
+        $config = ConfiguracaoFazenda::where('fazenda_id', $fazendaId)->sharedLock()->first() ?? new ConfiguracaoFazenda;
+        $de = $config->desmama_de_meses;
+
+        $novos = [];
+        foreach (IdadeDoAnimal::de($ids, $dia) as $id => $idade) {
+            if ($idade !== null && $idade['meses'] < $de) {
+                $novos[] = ['animal_id' => $id, 'meses' => $idade['meses'], 'estimada' => $idade['estimada']];
+            }
+        }
+        if ($novos === []) {
+            return;
+        }
+
+        $quantos = count($novos) === 1 ? '1 bezerro tem' : count($novos).' bezerros têm';
+        $faixa = $de === 1 ? '1 mês' : "{$de} meses";
+
+        throw new PedeConfirmacao("{$quantos} menos de {$faixa}. Desmamar mesmo assim?", null, PedeConfirmacao::CODIGO_DA_DESMAMA, [
+            'animais' => $novos, 'desmama_de_meses' => $de, 'desmama_ate_meses' => $config->desmama_ate_meses,
+        ]);
     }
 
     /** @return list<int> */

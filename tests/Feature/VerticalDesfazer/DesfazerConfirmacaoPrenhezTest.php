@@ -79,7 +79,7 @@ class DesfazerConfirmacaoPrenhezTest extends TestCase
         $this->desfazerORegistro($exame->id, 'desfaz-positivo')->assertStatus(201);
 
         $this->assertSame(
-            ['vaca_id' => $vaca->id, 'resultado' => 'positivo', 'data_parto_estimada' => '2027-08-30'],
+            ['vaca_id' => $vaca->id, 'resultado' => 'positivo', 'data_parto_estimada' => '2027-09-01'],
             json_decode((string) DB::table('desfazeres')->sole()->detalhe, true)
         );
         $this->assertSame(1, ConfirmacaoPrenhez::count());

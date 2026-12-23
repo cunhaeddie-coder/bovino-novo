@@ -11,7 +11,7 @@ class Desmama extends Model
 {
     protected $table = 'desmamas';
 
-    protected $fillable = ['fazenda_id', 'dia', 'animal_ids', 'valores', 'usuario_id', 'chave_idempotencia'];
+    protected $fillable = ['fazenda_id', 'dia', 'animal_ids', 'valores', 'usuario_id', 'chave_idempotencia', 'motivo'];
 
     protected $casts = [
         'animal_ids' => 'array',

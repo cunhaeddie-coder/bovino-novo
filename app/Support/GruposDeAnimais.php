@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Support\Rebanho\IdadeDoAnimal;
 use DomainException;
 
 /**
@@ -57,6 +58,7 @@ class GruposDeAnimais
                 throw new DomainException("Grupo {$n}: reprodutor é só macho.");
             }
             $raca = self::raca($grupo['raca'] ?? null, "Grupo {$n}: raça");
+            $idade = self::idade($grupo['idade_na_chegada_meses'] ?? null, $n);
 
             $valores = self::valoresDoGrupo($grupo, $compra, $quantidade, "Grupo {$n}");
             $peso = $compra ? self::pesoDoGrupo($grupo, $quantidade, $n) : null;
@@ -96,6 +98,9 @@ class GruposDeAnimais
                     'raca' => $raca,
                     'mae_indice' => null,
                 ];
+                if ($idade !== null) {
+                    $animais[count($animais) - 1]['idade_meses'] = $idade;
+                }
                 if ($peso !== null) {
                     $animais[count($animais) - 1] += ['peso' => $peso, 'peso_media' => $quantidade > 1];
                 }
@@ -112,6 +117,12 @@ class GruposDeAnimais
         }
 
         return $animais;
+    }
+
+    /** A idade na chegada do grupo (DN1), em meses, ou nulo se não foi informada. */
+    public static function idade(mixed $v, int $n): ?int
+    {
+        return IdadeDoAnimal::mesesInformados($v, "Grupo {$n}: a idade tem de ser um número inteiro de meses, de 0 a 240.");
     }
 
     /** O peso de chegada de cada animal do grupo (LP5, LP37), em kg com 2 casas, ou nulo se o grupo não foi pesado. */

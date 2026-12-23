@@ -6,6 +6,7 @@ use App\Models\Animal;
 use App\Models\EntradaPatrimonioInicial;
 use App\Models\EntradaPatrimonioInicialAnimal;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Services\Rebanho\InformarIdadeService;
 use App\Support\GruposDeAnimais;
 use Carbon\Carbon;
 use DomainException;
@@ -64,6 +65,7 @@ class PatrimonioInicialService
                 ]);
 
                 $animais = [];
+                $idades = [];
                 foreach ($lista as $a) {
                     $animal = Animal::create([
                         'fazenda_id' => $fazendaId,
@@ -86,7 +88,13 @@ class PatrimonioInicialService
                     ]);
 
                     $animais[] = $animal;
+                    if (isset($a['idade_meses'])) {
+                        $idades[$animal->id] = $a['idade_meses'];
+                    }
                 }
+
+                // DN1: a idade informada no dia de referência, na mesma transação.
+                app(InformarIdadeService::class)->registrarNaChegada($usuarioId, $fazendaId, 'rebanho_existente', $data, $chaveIdempotencia, $idades);
 
                 $this->registrarEvento('patrimonio_inicial_registrado', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'patrimonio_inicial_registrado', 'entrada_id' => $entrada->id, 'fazenda_id' => $fazendaId,

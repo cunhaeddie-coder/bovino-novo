@@ -107,7 +107,7 @@ class ReproducaoHttpTest extends TestCase
         ]);
 
         $resposta->assertStatus(201);
-        $this->assertSame('2027-06-11', substr($resposta->json('confirmacao.data_parto_estimada'), 0, 10)); // 2026-09-01 + 283
+        $this->assertSame('2027-06-13', substr($resposta->json('confirmacao.data_parto_estimada'), 0, 10)); // 2026-09-01 + 285
         $this->assertSame('cio', $resposta->json('confirmacao.base_parto'));
     }
 
