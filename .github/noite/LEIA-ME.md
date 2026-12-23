@@ -2,7 +2,7 @@
 
 Sem minutos de Actions no site, a suíte de tela dos PRs prontos do site roda de madrugada no computador da agência, e o resultado vai ao PR e a um registro que a sessão lê de manhã. Decisão do produtor em 19/12/2026 ("CI menos vezes"); as decisões DCIM1 a DCIM11 estão no `PLAN.md` da API (fora do git), e o texto das regras está no `CLAUDE.md`.
 
-Esta pasta mora na API, que é pública (a CI dela é grátis e a R4 revisa a pasta). **Um PR que mexe nela espera o "pode" do produtor**, como o do revisor: a rodada roda sozinha no PC dele, com a conta dele do GitHub.
+Esta pasta mora na API (a R4 revisa a pasta; a API foi pública até 23/12/2026 e é privada desde então). **Um PR que mexe nela espera o "pode" do produtor**, como o do revisor: a rodada roda sozinha no PC dele, com a conta dele do GitHub.
 
 ## Os arquivos
 
@@ -11,6 +11,8 @@ Esta pasta mora na API, que é pública (a CI dela é grátis e a R4 revisa a pa
 | `rodar-noite.sh` | A rodada inteira. Modos: sem nada (a noite), `--agora [--pr N]` (de dia, a pedido do produtor), `--simular [--pr N]` (diz o que faria, sem subir nada). |
 | `par.sh` | Diz o par de um PR (ou da `main`) e se ele já tem resultado nas quatro partes. |
 | `registrar-nuvem.sh` | Põe no registro o resultado de uma parte que rodou na nuvem do Claude Code, depois de conferir o commit, o branch em dia e os números. |
+| `registrar-nuvem-api.sh` | Põe no registro da API (`resultados-api.tsv`) uma parte que rodou na nuvem: `suite` ou `provas`. |
+| `par-api.sh` | Diz se um PR da API pode entrar (abaixo, em "A API na nuvem"). |
 | `preparar-vez.sh` | Deixa prontas a pasta do site e a da API de uma vez: o merge do PR com a `main`, a API do B0, as dependências. |
 | `mysql-noite.sh` | Cria, sobe, confere e para o MySQL 8.0.40 da noite (porta 3317). |
 | `resumo-json.cjs` | Lê o relatório json do Playwright: testes, falhas, o teste mais longo, os arquivos que falharam. |
@@ -65,10 +67,24 @@ As mesmas quatro partes rodam na nuvem do Claude Code, cada uma na sua máquina,
 
 A máquina da nuvem traz um Chromium de outra versão que não a do Playwright do projeto, e o download da certa é bloqueado. O comentário do PR diz a versão usada.
 
+## A API na nuvem (produtor, 23/12/2026)
+
+Privada, a API perde a proteção de branch, e a CI dela pode não começar por cobrança. Os testes dela rodam na nuvem, em duas partes, cada uma numa sessão:
+
+- **`suite`:** `vendor/bin/pint --test`; `php artisan test` no relógio normal, com `TESTE_RELOGIO="2026-12-08 02:30:00"` e com `TESTE_RELOGIO="2026-12-08 03:30:00"`; `bash deploy/testes/testar-atualizar.sh`; `node --check .github/noite/resumo-json.cjs` e cada `testes/testar-*.sh`; `composer audit --locked --abandoned=report`.
+- **`provas`:** cada prova sem `so_disparo` da lista do laboratório (o branch de mesmo nome, senão a `main`), pelo `ci/rodar-prova.sh` dele, no MySQL 8.0.46, com `BOVINO_NOVO_PATH` na API, `CACHE_STORE=database` e o banco `bovino_spike007`, como no `prova-mysql.yml`.
+
+A sessão lê a saída no registro de cada execução e grava:
+
+- `bash .github/noite/registrar-nuvem-api.sh suite <PR> <commit> <normal> <23h30> <00h30> <pint> <deploy> <noite> <auditoria> <minutos> <sessão>` (cada relógio é `passaram:falharam:pulados`);
+- `bash .github/noite/registrar-nuvem-api.sh provas <PR> <commit> <commit do laboratório> <versão do MySQL> <passaram> <falharam> <minutos> <sessão>` (números das provas, separados por vírgula, ou `-`).
+
+O registro é o `laragon/data/bovino-noite/resultados-api.tsv`, separado do do site. O `bash .github/noite/par-api.sh <PR>` dá o veredito: `VERDE`, `VERMELHO`, `SEM_RESULTADO` ou `ATRASADO` (sai com 0 só no `VERDE`). Ele vale para o último commit do PR, em dia com a `main`; as provas só são exigidas quando o PR muda os caminhos do `prova-mysql.yml`, e valem para o commit do laboratório que vai entrar junto. A CI do GitHub verde também vale, enquanto existir; trabalho pulado não conta. Um vermelho não se apaga gravando outro verde: a saída é um commit novo.
+
 ## Quando os minutos voltam
 
 A CI faz tudo no PR pronto; a noite acha o par com o resultado da CI e não roda nada. A tarefa está desligada desde 23/12/2026, porque a suíte passou para a nuvem. Para religar: `instalar-tarefa-noite.ps1 -Ligar`.
 
 ## Os testes dos scripts
 
-`bash .github/noite/testes/testar-par.sh`, `testar-registrar-nuvem.sh`, `testar-preparar-vez.sh` (repositórios locais de mentira, sem rede) e `testar-rodar-noite.sh` (o `--simular`). Nenhum sobe MySQL nem roda a suíte de tela. O `mysql-noite.sh` se prova de verdade: `bash .github/noite/mysql-noite.sh iniciar`, `estado`, `parar` (porta 3317, pasta própria).
+`bash .github/noite/testes/testar-par.sh`, `testar-registrar-nuvem.sh`, `testar-par-api.sh`, `testar-registrar-nuvem-api.sh`, `testar-preparar-vez.sh` (repositórios locais de mentira, sem rede) e `testar-rodar-noite.sh` (o `--simular`). Nenhum sobe MySQL nem roda a suíte de tela. O `mysql-noite.sh` se prova de verdade: `bash .github/noite/mysql-noite.sh iniciar`, `estado`, `parar` (porta 3317, pasta própria).
