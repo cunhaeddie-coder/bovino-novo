@@ -25,6 +25,13 @@ class ConfiguracoesNovaOrdemTest extends TestCase
 
     private int $chave = 0;
 
+    /** Muda o relógio e entra de novo: o acesso do setUp vence em 7 dias e vale pela hora da máquina. */
+    private function relogioEm(string $quando): void
+    {
+        Carbon::setTestNow($quando);
+        $this->token = Usuario::findOrFail($this->usuario)->createToken('teste')->plainTextToken;
+    }
+
     private function enviar(string $rota, array $campos, ?string $token = null, ?int $fazenda = null, ?string $chave = null)
     {
         return $this->como($token ?? $this->token)->putJson("/api/configuracoes/{$rota}", $campos + [
@@ -223,7 +230,7 @@ class ConfiguracoesNovaOrdemTest extends TestCase
 
     public function test_o_valor_da_propriedade(): void
     {
-        Carbon::setTestNow('2026-12-23 12:00:00');
+        $this->relogioEm('2026-12-23 12:00:00');
 
         $r = $this->enviar('valor-da-propriedade', ['valor' => 18000000.25, 'mes' => '2026-03'])->assertOk();
 
@@ -306,7 +313,7 @@ class ConfiguracoesNovaOrdemTest extends TestCase
 
     public function test_a_media_das_vendas_de_cada_raca(): void
     {
-        Carbon::setTestNow('2026-12-23 12:00:00');
+        $this->relogioEm('2026-12-23 12:00:00');
         $this->enviar('desmama', ['racas' => [['raca' => 'Meio-sangue Angus'], ['raca' => 'Nelore']]])->assertOk();
         $vender = function (float $valor, array $racas, string $sexo = 'macho'): void {
             $venda = Venda::create([
