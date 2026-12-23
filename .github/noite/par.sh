@@ -5,7 +5,8 @@
 # A suíte de tela só lê duas árvores: a do site e a da API. Com as mesmas duas árvores, o teste é o
 # mesmo. O squash troca o commit, mas a árvore fica. Este script diz o par de agora e se esse par já
 # tem resultado nas quatro partes (computador e celular, cada um em produtor e proprias), seja na CI
-# (artefatos do ci.yml do site), seja no registro da rodada da noite (resultados.tsv).
+# (artefatos do ci.yml do site), seja no registro da rodada da noite (resultados.tsv), onde a nuvem
+# também grava (registrar-nuvem.sh).
 #
 # Uso:
 #   bash .github/noite/par.sh <pasta do site> <número do PR>|main [--commit-vermelho]
@@ -26,7 +27,7 @@
 #     de uma execução do ci.yml cujo commit é o do PR (na main: qualquer execução da main, e a árvore
 #     do site é a da main). O nome é o da DCIM2: o ci.yml do site e este script dividem o formato.
 #   - Noite: linha do resultados.tsv (DCIM9) com o mesmo commit do PR (na main: a mesma árvore do
-#     site) e a mesma árvore da API. Colunas: 1 quando, 2 origem, 3 alvo (pr<N>|main), 4 commit do PR,
+#     site) e a mesma árvore da API. Colunas: 1 quando, 2 origem (noite|nuvem), 3 alvo (pr<N>|main), 4 commit do PR,
 #     5 árvore do site testada, 6 ref da API, 7 commit da API, 8 árvore da API, 9 projeto, 10 parte,
 #     11 resultado, 12 testes, 13 falhas, 14 minutos, 15 teste mais longo, 16 pasta dos rastros.
 #   - Por parte, vermelho vale mais que verde na repetição, que vale mais que verde.
@@ -133,17 +134,17 @@ ler_ci() {
 
 ler_noite() {
   [ -f "$TSV" ] || return 0
-  local quando alvo_l arvore_api projeto parte res linhas
+  local quando origem alvo_l arvore_api projeto parte res linhas
   # Colunas não vazias (rodar-noite.sh grava "-" no que não tem): o awk não depende do IFS.
   if [ "$ALVO" = "main" ]; then
-    linhas="$(awk -F'\t' -v s="$ARVORE_SITE" -v a="$ARVORE_API" '$3 == "main" && $5 == s { print $1 "|" $8 "|" $9 "|" $10 "|" $11 }' "$TSV")"
+    linhas="$(awk -F'\t' -v s="$ARVORE_SITE" -v a="$ARVORE_API" '$3 == "main" && $5 == s { print $1 "|" $2 "|" $8 "|" $9 "|" $10 "|" $11 }' "$TSV")"
   else
-    linhas="$(awk -F'\t' -v c="$COMMIT" '$4 == c { print $1 "|" $8 "|" $9 "|" $10 "|" $11 }' "$TSV")"
+    linhas="$(awk -F'\t' -v c="$COMMIT" '$4 == c { print $1 "|" $2 "|" $8 "|" $9 "|" $10 "|" $11 }' "$TSV")"
   fi
-  while IFS='|' read -r quando arvore_api projeto parte res; do
+  while IFS='|' read -r quando origem arvore_api projeto parte res; do
     [ -n "$quando" ] || continue
     [ "$(peso "$res")" -gt 0 ] || continue
-    local fonte="noite ${quando:0:10}"
+    local fonte="$origem ${quando:0:10}"
     if [ "$res" = "VERMELHO" ]; then TEM_VERMELHO=1; VERMELHO_QUALQUER["$fonte"]=1; fi
     [ "$arvore_api" = "$ARVORE_API" ] || continue
     anotar "$projeto/$parte" "$(peso "$res")" "$fonte"

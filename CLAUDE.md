@@ -44,7 +44,7 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
 
   A "CI verde" inclui a `prova-mysql`, que é check obrigatório da `main` da API, junto com o `test`. A `auditoria-pacotes` vermelha não trava o merge, mas vai na descrição do PR e no `HANDOFF.md`.
 - **Publicar na homologação: autorização permanente** (produtor, 14/12/2026: "vamos colocar uma autorização definitiva pra não ficar parando"). Substitui o "pode publicar o item N" de 07/12/2026. A sessão principal mescla e publica sem pedir quando todas estas condições valem:
-  - a CI está verde, com a `prova-mysql` na API. No site, a suíte de tela vale para o último commit do PR junto com a árvore da API que vai entrar com ele (R3). O resultado pode ser o da CI ou o da rodada da noite. Trabalho pulado não conta como verde. Quem confere é o `bash .github/noite/par.sh <pasta do site> <PR>`, que tem de dizer VERDE;
+  - a CI está verde, com a `prova-mysql` na API. No site, a suíte de tela vale para o último commit do PR junto com a árvore da API que vai entrar com ele (R3). O resultado pode ser o da CI, o da rodada da noite ou o da nuvem (R3). Trabalho pulado não conta como verde. Quem confere é o `bash .github/noite/par.sh <pasta do site> <PR>`, que tem de dizer VERDE;
   - a revisão R4 do último commit está sem achado grave, e nenhum MÉDIO dela ficou sem conserto. O comentário é lido inteiro, não só o veredito;
   - as conversas do produtor que tocam o item estão respondidas, e o código segue as respostas. Isso inclui as frases e os textos de tela. Item com pergunta ainda aberta espera a resposta;
   - a ordem é a de sempre: o PR da API, o deploy da API, a suíte do site com a API da `main` (R3), o PR do site e o deploy do site. O laboratório vem logo depois da API;
@@ -82,14 +82,14 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
 - **No push da `main` do site, roda só o rápido.**
   - A suíte de tela da `main` roda no GitHub uma vez por noite, às 00:17 no relógio deste PC (01:17 em Brasília).
   - Ela só roda quando a árvore da `main` do site e a da `main` da API ainda não foram testadas juntas. Quem confere é o trabalho `decidir` do `ci.yml` do site.
-- **A suíte de tela inteira não roda de dia neste computador, fora da rodada de dia (abaixo, em "Sem crédito").**
+- **A suíte de tela inteira não roda de dia neste computador, fora da rodada de dia (abaixo, em "Sem crédito").** De dia, o caminho normal é a nuvem (abaixo).
   - Exceção à regra da agência de 02/12/2026, que pede a suíte lenta inteira no local antes do PR.
   - **No local, durante a tarefa** (produtor, 19/12/2026: tirar a espera do implementador), rodam só os arquivos de tela criados ou mudados, num tamanho só: o `computador`, ou o `celular` quando o conserto é do celular. O outro tamanho e os arquivos vizinhos, mesmo quando a mudança mexe numa peça comum, ficam para a CI do PR ou para a noite. O que elas acharem volta como conserto.
   - O lint, o `npm run unidade`, os tipos e o build continuam inteiros antes de marcar o PR como pronto.
   - **Sem vídeo** nos testes de tela (`video: "off"`, produtor, 19/12/2026): o `retain-on-failure` gravava todo teste e só apagava depois, sem ganhar tempo. O rastro e a foto da falha continuam.
 - **A CI do site testa contra o branch da API de mesmo nome (B0)**, e contra a `main` quando ele não existe. O branch do site e o da API de um mesmo item têm o mesmo nome. O merge da API apaga o branch dela no GitHub, senão a CI do site continua usando o branch velho (decisão do produtor, 08/12/2026).
   - Depois do merge da API, a suíte do site tem de ter passado com a API da `main`, antes do merge do site.
-  - **Ela não roda de novo quando a árvore da API é a mesma** (produtor, 19/12/2026). A suíte que passou usou uma árvore da API. Se a árvore da `main` da API agora é essa mesma, e o último commit do PR do site não mudou, o teste seria igual. É o caso normal: a `main` da API exige o branch em dia (`strict`) e o merge é por squash, então a `main` sai com a árvore do branch testado. Se a `main` da API recebeu outro commit depois daquela suíte, ela roda de novo, na CI ou na noite. Quem confere é o `par.sh`, nunca a memória.
+  - **Ela não roda de novo quando a árvore da API é a mesma** (produtor, 19/12/2026). A suíte que passou usou uma árvore da API. Se a árvore da `main` da API agora é essa mesma, e o último commit do PR do site não mudou, o teste seria igual. É o caso normal: a `main` da API exige o branch em dia (`strict`) e o merge é por squash, então a `main` sai com a árvore do branch testado. Se a `main` da API recebeu outro commit depois daquela suíte, ela roda de novo, na CI, na noite ou na nuvem. Quem confere é o `par.sh`, nunca a memória.
 - **Sem crédito, a rodada pesada vai para a madrugada** (produtor, 19/12/2026).
   - **Quando vale:** quando o GitHub não começa a CI do site por cobrança, com a anotação de cobrança em todos os trabalhos.
   - **De dia:** só os testes do que mudou, mais o lint, o `unidade`, os tipos e o build. O PR fica marcado como pronto, e a rodada de dia roda a suíte dele (abaixo).
@@ -109,6 +109,12 @@ Quem faz não muda: a sessão principal commita, envia, abre e mescla. O impleme
     - **Um PR por vez.** A trava da noite impede duas rodadas juntas. A noite continua de reserva, para o que sobrar.
     - **Enquanto ela roda,** o trabalho segue em outros worktrees, sem as portas, os bancos e as cópias da noite. O computador fica carregado durante a rodada: o produtor aceitou.
     - Com `--agora`, a rodada não confere o processador nem o horário, só as portas: se uma delas está ocupada, ela desiste logo.
+  - **A nuvem do Claude Code** (produtor, 23/12/2026: aliviar este computador; "sim" à mudança desta regra):
+    - **O que é:** as mesmas quatro partes da suíte, cada uma numa máquina da nuvem, ao mesmo tempo, em menos de 20 minutos. Vem antes da rodada de dia, que fica de reserva. Como montar: `_Agencia/playbooks/suite-na-nuvem.md`.
+    - **As exigências são as da noite:** o último commit do PR com a árvore da API que vai entrar com ele, as quatro partes, e o `par.sh` dizendo VERDE. O branch do site tem de estar em dia com a `main`, porque a nuvem testa o branch, e a CI e a noite testam o merge.
+    - **O registro:** a sessão lê a saída do Playwright no registro de cada execução e grava com o `.github/noite/registrar-nuvem.sh`, que recusa outro commit, branch atrasado e número que não fecha. Os quatro resultados e os endereços das sessões vão num comentário do PR. Nunca se grava resultado pelo aviso ou pela memória.
+    - **Falha que passou na repetição não é verde:** a sessão acha a causa e a escreve na descrição do PR antes do merge, como na noite.
+    - **Fica fora da nuvem:** o rápido (lint, `unidade`, tipos e build) roda antes, no local, e a revisão local da R4 roda à parte.
   - **Quando os minutos voltam,** a CI volta a fazer tudo, e a noite não tem o que rodar. Um PR que já passou na noite não roda a CI de novo só por isso.
 - **Como se trabalha de dia:**
   - a espera da noite (ou da rodada de dia) segura só o merge e a publicação do site;
