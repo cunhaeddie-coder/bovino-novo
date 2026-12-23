@@ -97,6 +97,9 @@ return [
         $linha('api/anuncios'),
         // TIT1: o titular é do dono; não leva `fazenda_id`, e o que vai na consulta é ignorado.
         ['acesso' => 'dono'] + $linha('api/titulares/{titular}', 'titular'),
+        // CA1: a Carteira é do dono. Sem `titular_id` na consulta, o titular é o da fazenda.
+        ['acesso' => 'dono'] + $linha('api/carteira'),
+        ['acesso' => 'dono'] + $linha('api/carteira/contas/{conta}', 'car_conta'),
         $linha('api/arrendamentos'),
         // PA11: a prévia só lê; o pedido é válido e de valores próprios (R$ 1.875,40 por mês).
         ['pedido' => fn (Cenario $c): array => [

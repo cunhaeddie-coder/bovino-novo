@@ -70,7 +70,7 @@ class MigracaoLancamentosTest extends TestCase
     public function test_o_down_para_com_um_desfeito_gravado(): void
     {
         $original = $this->lancamento('l-1')->id;
-        $contrario = $this->lancamento('l-2', ['tipo' => 'saida', 'desfaz_lancamento_id' => $original])->id;
+        $contrario = $this->lancamento('l-2', ['tipo' => 'saida', 'origem' => 'desfeito', 'desfaz_lancamento_id' => $original])->id;
 
         $this->recusaDescer(self::MIGRACAO, '1 lançamento(s)');
         $this->assertSame($original, (int) Lancamento::find($contrario)->desfaz_lancamento_id);
@@ -79,9 +79,9 @@ class MigracaoLancamentosTest extends TestCase
     public function test_o_mesmo_lancamento_nao_se_desfaz_duas_vezes_no_banco(): void
     {
         $original = $this->lancamento('l-1')->id;
-        $this->lancamento('l-2', ['tipo' => 'saida', 'desfaz_lancamento_id' => $original]);
+        $this->lancamento('l-2', ['tipo' => 'saida', 'origem' => 'desfeito', 'desfaz_lancamento_id' => $original]);
 
         $this->expectException(QueryException::class);
-        $this->lancamento('l-3', ['tipo' => 'saida', 'desfaz_lancamento_id' => $original]);
+        $this->lancamento('l-3', ['tipo' => 'saida', 'origem' => 'desfeito', 'desfaz_lancamento_id' => $original]);
     }
 }
