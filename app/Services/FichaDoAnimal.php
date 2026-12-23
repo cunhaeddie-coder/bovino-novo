@@ -287,14 +287,18 @@ class FichaDoAnimal
             ->get(['i.id', 'i.origem', 'i.dia', 'i.usuario_id', 'a.nascimento_estimado', 'a.nascimento_antes']);
         $desfeitas = $this->desfeitas($animal->fazenda_id, InformacaoDeIdade::TIPO_DESFAZER, $linhas->pluck('id'));
         $nomes = Usuario::whereIn('id', $linhas->pluck('usuario_id')->unique()->all())->pluck('nome', 'id');
+        // FT5: quantos animais a informação tem e quantos deles não tinham idade antes, para a pergunta do desfazer.
+        $grupos = DB::table('informacao_idade_animais')->whereIn('informacao_id', $linhas->pluck('id'))->groupBy('informacao_id')
+            ->selectRaw('informacao_id, COUNT(*) as quantidade, COUNT(*) - COUNT(nascimento_antes) as sem_idade_antes')->get()->keyBy('informacao_id');
 
-        return $linhas->map(function ($l) use ($desfeitas, $nomes) {
+        return $linhas->map(function ($l) use ($desfeitas, $nomes, $grupos) {
             $dia = substr((string) $l->dia, 0, 10);
 
             return [
                 'data' => $dia, '_id' => (int) $l->id, 'tipo' => 'idade', 'informacao_id' => (int) $l->id, 'origem' => $l->origem,
                 'meses' => IdadeDoAnimal::meses(substr((string) $l->nascimento_estimado, 0, 10), $dia),
                 'meses_antes' => $l->nascimento_antes === null ? null : IdadeDoAnimal::meses(substr((string) $l->nascimento_antes, 0, 10), $dia),
+                'quantidade' => (int) $grupos[$l->id]->quantidade, 'sem_idade_antes' => (int) $grupos[$l->id]->sem_idade_antes,
                 'por' => $nomes->get($l->usuario_id),
                 'pode_desfazer' => $l->origem === 'informar' && ! isset($desfeitas[(int) $l->id]),
                 'desfeita' => $desfeitas[(int) $l->id] ?? null,

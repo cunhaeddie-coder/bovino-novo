@@ -191,6 +191,7 @@ class IdadeInformadaTest extends TestCase
         $item = collect($this->historicoDe($ids[0]))->firstWhere('informacao_id', $informacao);
         $this->assertSame(['idade', 'informar', 24, 20, 'Bruno Costa', false], [$item['tipo'], $item['origem'], $item['meses'], $item['meses_antes'], $item['por'], $item['pode_desfazer']]);
         $this->assertSame('2027-03-15', $item['desfeita']['em']);
+        $this->assertSame([5, 4], [$item['quantidade'], $item['sem_idade_antes']]);
     }
 
     public function test_a_idade_da_chegada_nao_se_desfaz_e_o_historico_diz_o_que_foi_informado(): void
