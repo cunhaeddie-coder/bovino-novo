@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\Desfazer\DesfazerContratacaoFreteController;
 use App\Http\Controllers\Api\Desfazer\DesfazerEncerramentoArrendamentoController;
 use App\Http\Controllers\Api\Desfazer\DesfazerEventoSaudeController;
 use App\Http\Controllers\Api\Desfazer\DesfazerIdadeInformadaController;
+use App\Http\Controllers\Api\Desfazer\DesfazerLancamentoCarteiraController;
 use App\Http\Controllers\Api\Desfazer\DesfazerPagamentoController;
 use App\Http\Controllers\Api\MarcacaoCioController;
 use App\Http\Controllers\Api\ProducaoLeiteiraController;
@@ -24,6 +25,9 @@ Route::post('/ordens-frete/{ordemFrete}/desfazer-contratacao', [DesfazerContrata
 Route::post('/idades/{informacao}/desfazer', [DesfazerIdadeInformadaController::class, 'desfazer'])->whereNumber('informacao');
 Route::post('/vendas/{venda}/anular', [VendaController::class, 'anular'])->whereNumber('venda');
 Route::post('/eventos-saude/{evento}/desfazer', [DesfazerEventoSaudeController::class, 'desfazer'])->whereNumber('evento');
+
+// Etapa 5, pacote 4 (DQ12): o lançamento à mão e o saldo de abertura da Carteira, só o dono do titular.
+Route::post('/lancamentos/{lancamento}/desfazer', [DesfazerLancamentoCarteiraController::class, 'desfazer'])->whereNumber('lancamento');
 
 // Pacote 2b (DE21): o cio, o exame, o protocolo e o lançamento do leite.
 Route::post('/marcacoes-cio/{marcacao}/desfazer', [MarcacaoCioController::class, 'desfazer'])->whereNumber('marcacao');

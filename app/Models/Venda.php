@@ -14,7 +14,7 @@ class Venda extends Model
 {
     protected $fillable = [
         'fazenda_id', 'venda_original_id', 'chave_idempotencia', 'animal_ids', 'data_venda',
-        'valor_bruto', 'cpv', 'deducao_fiscal', 'fiscal_e_premissa', 'receita_liquida', 'anulacao',
+        'valor_bruto', 'cpv', 'deducao_fiscal', 'fiscal_e_premissa', 'receita_liquida', 'anulacao', 'quem_paga_imposto',
     ];
 
     protected $casts = [
@@ -47,6 +47,14 @@ class Venda extends Model
                 throw new LogicException('Venda precisa de data_venda preenchida (data e hora reais do fato) — nunca nula.');
             }
         });
+    }
+
+    /** O que o comprador paga (IM2): o bruto, menos o imposto quando é ele que desconta. A venda de antes conta como `vendedor`. */
+    public function valorAReceber(): float
+    {
+        $bruto = (float) $this->valor_bruto;
+
+        return round($this->quem_paga_imposto === 'comprador' ? $bruto - (float) $this->deducao_fiscal : $bruto, 2);
     }
 
     public function fazenda(): BelongsTo

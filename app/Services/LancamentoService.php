@@ -10,6 +10,7 @@ use App\Models\FormaPagamento;
 use App\Models\Lancamento;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\Venda;
+use App\Support\DiaDoNegocio;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
@@ -23,50 +24,82 @@ use Illuminate\Support\Facades\DB;
  */
 class LancamentoService
 {
+    public const BOVINO_NAO_ACEITA = 'Lançamento manual não é permitido em Conta do tipo bovino — ela só reflete o que o próprio Bovino Novo processa.';
+
+    public const SEM_TIPO = 'Diga se entrou ou saiu.';
+
+    public const VALOR_INVALIDO = 'Valor maior que zero, com até 2 casas.';
+
+    public const SEM_DESCRICAO = 'Escreva o que foi.';
+
+    public const DEPOIS_DE_HOJE = 'A data não pode ser depois de hoje.';
+
+    /** @return array{reenvio_detectado: bool, lancamento: Lancamento} */
     public function lancarManual(int $usuarioId, int $contaId, string $tipo, float $valor, string $dataLancamento, string $descricao, string $chaveIdempotencia): array
     {
-        $conta = Conta::findOrFail($contaId);
-
-        app(Acesso::class)->garantirDonoDoTitular($usuarioId, $conta->titular_id);
+        $contas = app(ContaService::class);
+        $conta = $contas->contaDoDono($usuarioId, $contaId);
 
         // SCHEMA-CONTRATO-CARTEIRA.md §3 / INV-054 — só o consumidor de
         // outbox escreve na Conta 'bovino'.
         if ($conta->tipo === 'bovino') {
-            throw new DomainException('Lançamento manual não é permitido em Conta do tipo bovino — ela só reflete o que o próprio Bovino Novo processa.');
+            throw new DomainException(self::BOVINO_NAO_ACEITA);
         }
 
         if (! in_array($tipo, ['entrada', 'saida'], true)) {
-            throw new DomainException("tipo precisa ser 'entrada' ou 'saida' (recebido: {$tipo}).");
+            throw new DomainException(self::SEM_TIPO);
         }
 
-        if ($valor <= 0) {
-            throw new DomainException("Lançamento exige valor positivo (recebido: {$valor}).");
+        if ($valor <= 0 || $valor > ContaService::VALOR_MAXIMO || abs($valor * 100 - round($valor * 100)) > 1e-3) {
+            throw new DomainException(self::VALOR_INVALIDO);
+        }
+
+        if (trim($descricao) === '') {
+            throw new DomainException(self::SEM_DESCRICAO);
         }
 
         if (trim($chaveIdempotencia) === '') {
             throw new DomainException('chave_idempotencia não pode ser vazia.');
         }
 
-        if ($existente = Lancamento::where('conta_id', $contaId)->where('chave_idempotencia', $chaveIdempotencia)->first()) {
-            return ['reenvio_detectado' => true, 'lancamento' => $existente];
-        }
+        $dia = DiaDoNegocio::ler($dataLancamento);
+        // O horário (DAr13) é leitura comum: antes da transação.
+        $hoje = $contas->horarioDoTitular($usuarioId, $conta->titular_id)['hoje'];
+        $repetido = fn () => Lancamento::where('conta_id', $contaId)->where('chave_idempotencia', $chaveIdempotencia)->first();
 
         try {
-            $lancamento = Lancamento::create([
-                'conta_id' => $contaId,
-                'tipo' => $tipo,
-                'valor' => $valor,
-                'data_lancamento' => $dataLancamento,
-                'descricao' => $descricao,
-                'origem' => 'manual',
-                'forma_pagamento_id' => null,
-                'chave_idempotencia' => $chaveIdempotencia,
-            ]);
+            return DB::transaction(function () use ($contas, $usuarioId, $conta, $tipo, $valor, $dia, $hoje, $descricao, $chaveIdempotencia, $repetido) {
+                // O saldo de abertura muda sob a mesma trava: o dia em que a conta começa se lê depois dela.
+                $contas->travarCarteira($usuarioId, $conta->titular_id);
 
-            return ['reenvio_detectado' => false, 'lancamento' => $lancamento];
+                if ($existente = $repetido()) {
+                    return ['reenvio_detectado' => true, 'lancamento' => $existente];
+                }
+                if ($dia > $hoje) {
+                    throw new DomainException(self::DEPOIS_DE_HOJE);
+                }
+                $abertaEm = Conta::findOrFail($conta->id)->aberta_em;
+                if ($abertaEm !== null && $dia < substr($abertaEm, 0, 10)) {
+                    throw new DomainException('Esta conta começa em '.ContaService::dataBr($abertaEm).'. O que aconteceu antes já está no saldo de abertura.');
+                }
+
+                $lancamento = Lancamento::create([
+                    'conta_id' => $conta->id,
+                    'tipo' => $tipo,
+                    'valor' => $valor,
+                    'data_lancamento' => $dia,
+                    'descricao' => trim($descricao),
+                    'origem' => 'manual',
+                    'forma_pagamento_id' => null,
+                    'chave_idempotencia' => $chaveIdempotencia,
+                    'usuario_id' => $usuarioId,
+                ]);
+
+                return ['reenvio_detectado' => false, 'lancamento' => $lancamento];
+            }, 3);
         } catch (QueryException $e) {
-            if ($this->violacaoDeUnicidade($e)) {
-                return ['reenvio_detectado' => true, 'lancamento' => Lancamento::where('conta_id', $contaId)->where('chave_idempotencia', $chaveIdempotencia)->firstOrFail()];
+            if ($this->violacaoDeUnicidade($e) && ($existente = $repetido())) {
+                return ['reenvio_detectado' => true, 'lancamento' => $existente];
             }
             throw $e;
         }
@@ -127,7 +160,8 @@ class LancamentoService
                     $numero = $doPagamento ? (int) $payload['numero_pagamento'] : 1;
                     $primeira = (int) FormaPagamento::where('obrigacao_financeira_id', $forma->obrigacao_financeira_id)->min('id') === (int) $forma->id;
                     if ($posicao > 0 && $numero === 1 && $primeira) {
-                        $diferenca = round((float) $versoes[$posicao]->valor_bruto - (float) $versoes[$posicao - 1]->valor_bruto, 2);
+                        // IM2: o que entrou em cada versão é o valor a receber dela, que sem o imposto do comprador é o bruto.
+                        $diferenca = round($versoes[$posicao]->valorAReceber() - $versoes[$posicao - 1]->valorAReceber(), 2);
                         if ($diferenca == 0.0) {
                             return;
                         }

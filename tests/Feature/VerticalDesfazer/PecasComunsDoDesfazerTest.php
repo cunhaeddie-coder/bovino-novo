@@ -58,7 +58,7 @@ class PecasComunsDoDesfazerTest extends TestCase
         $c = $this->comprarGarrotes();
         $linha = Desfazer::create(['fazenda_id' => $this->fazenda, 'tipo' => 'compra', 'registro_id' => $c['compra'], 'ocorrencia' => 1, 'usuario_id' => $this->usuarioId, 'chave_idempotencia' => 'k-1', 'detalhe' => ['animal_ids' => $c['animais']]]);
 
-        $this->assertSame(['compra', 'pagamento', 'venda', 'evento_saude', 'consumo_insumo', 'nascimento', 'desmama', 'morte', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'transferencia', 'troca', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'producao_leiteira', 'arrendamento', 'arrendamento_encerramento', 'sessao_pesagem', 'lote_operacao', 'conversao_insumo', 'gta_conclusao', 'gta_cancelamento', 'separacao_cancelamento', 'frete_contratacao', 'idade_informada'], Desfazer::TIPOS);
+        $this->assertSame(['compra', 'pagamento', 'venda', 'evento_saude', 'consumo_insumo', 'nascimento', 'desmama', 'morte', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'transferencia', 'troca', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'producao_leiteira', 'arrendamento', 'arrendamento_encerramento', 'sessao_pesagem', 'lote_operacao', 'conversao_insumo', 'gta_conclusao', 'gta_cancelamento', 'separacao_cancelamento', 'frete_contratacao', 'idade_informada', 'lancamento_carteira'], Desfazer::TIPOS);
         $this->assertSame($c['animais'], $linha->fresh()->detalhe['animal_ids']);
         $this->assertThrows(fn () => $linha->update(['motivo' => 'outro']), LogicException::class);
         $this->assertThrows(fn () => $linha->delete(), LogicException::class);
@@ -269,7 +269,7 @@ class PecasComunsDoDesfazerTest extends TestCase
         $venda = app(VendaService::class)->registrar($this->usuarioId, $this->fazenda, [$vendido], 3510.75, '2026-12-06', 'venda-1')['venda'];
         $this->assertSame(['tipo' => 'venda', 'id' => $venda->id, 'animal_id' => $vendido, 'data' => '2026-12-06'], FatoQueSegura::primeiro([$vendido], '2026-12-03'));
         // a venda corrigida: só a versão atual segura
-        $nova = app(VendaService::class)->corrigir($this->usuarioId, $venda->id, [$vendido], 3600.25, '2026-12-07', 'correcao-1')['venda'];
+        $nova = app(VendaService::class)->corrigir($this->usuarioId, $venda->id, [$vendido], 3600.25, 'correcao-1')['venda'];
         $this->assertSame($nova->id, FatoQueSegura::primeiro([$vendido], '2026-12-03')['id']);
         // desfeita a venda atual (pagamento com animal, DF3), ela solta
         Desfazer::create(['fazenda_id' => $this->fazenda, 'tipo' => 'venda', 'registro_id' => $nova->id, 'ocorrencia' => 1, 'usuario_id' => $this->usuarioId, 'chave_idempotencia' => 'des-venda']);
@@ -290,9 +290,10 @@ class PecasComunsDoDesfazerTest extends TestCase
         Carbon::setTestNow('2026-12-06 15:00:00');
         $p = $this->comprarGarrotesParcelados('2026-12-06', 'compra-parcelada-2');
         $obrigacao = (int) DB::table('formas_pagamento')->where('id', $p['parcelas'][0])->value('obrigacao_financeira_id');
+        $parcelas = fn () => DB::table('formas_pagamento')->where('obrigacao_financeira_id', $obrigacao)->orderBy('id')->get();
 
-        $this->assertNull(FatoQueSegura::parcelaQueSegura([$obrigacao], '2026-12-06'), 'a entrada foi paga em dinheiro na data da compra');
-        $fato = FatoQueSegura::parcelaQueSegura([$obrigacao], '2026-12-03');
+        $this->assertNull(FatoQueSegura::parcelaQueSegura($parcelas(), '2026-12-06'), 'a entrada foi paga em dinheiro na data da compra');
+        $fato = FatoQueSegura::parcelaQueSegura($parcelas(), '2026-12-03');
         $this->assertSame(['tipo' => 'forma_pagamento', 'id' => $p['parcelas'][0], 'animal_id' => null, 'data' => '2026-12-06'], $fato);
         $this->assertNull(FatoQueSegura::parcelaQueSegura([], '2026-12-03'));
 
@@ -300,7 +301,7 @@ class PecasComunsDoDesfazerTest extends TestCase
         // pagamento. Escrita direto na tabela (sem a guarda do modelo), só para mudar o meio.
         DB::table('formas_pagamento')->where('id', $p['parcelas'][0])->update(['meio_liquidacao' => 'especie']);
         $this->assertSame(['tipo' => 'forma_pagamento', 'id' => $p['parcelas'][0], 'animal_id' => null, 'data' => '2026-12-06'],
-            FatoQueSegura::parcelaQueSegura([$obrigacao], '2026-12-06'));
+            FatoQueSegura::parcelaQueSegura($parcelas(), '2026-12-06'));
     }
 
     // ---- SaidaDoRebanho ----------------------------------------------------------------------------------

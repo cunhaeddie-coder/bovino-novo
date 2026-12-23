@@ -9,6 +9,7 @@ use App\Models\Desfazer;
 use App\Services\Acesso;
 use App\Services\CompraService;
 use App\Services\DetalheNegocioService;
+use App\Support\Fiscal\ImpostoNaCompra;
 use App\Support\GruposDeAnimais;
 use App\Support\HojeDaFazenda;
 use Illuminate\Http\Request;
@@ -44,6 +45,10 @@ class CompraController extends Controller
         // PDT-A1: os animais de cada compra, de uma vez só.
         $animais = $this->detalhes->animaisDasCompras($compras);
         $compras->each(fn (Compra $c) => $c->setAttribute('animais', $animais[$c->id]));
+
+        // IM3: a parcela do imposto de cada compra, numa consulta só.
+        $impostos = ImpostoNaCompra::parcelas((int) $dados['fazenda_id'], 'compra_id', $compras->pluck('id')->all());
+        $compras->each(fn (Compra $c) => $c->setAttribute('imposto_parcela', $impostos[$c->id] ?? null));
 
         // E4-A1.07 (DE3, DE11): a compra desfeita traz `desfeita: {em, por}` e o imposto lido como zero.
         $desfeitas = $this->desfeitas((int) $dados['fazenda_id'], $compras->pluck('id')->all());
@@ -88,7 +93,10 @@ class CompraController extends Controller
             'grupos.*.peso_chegada_por' => ['required_with:grupos.*.peso_chegada', 'nullable', 'in:total,cabeca'],
             'data_compra' => ['required', 'string'],
             'chave_idempotencia' => ['required', 'string'],
-        ]);
+            // IM3: os dois opcionais; vazio é não ter imposto, e sem vencimento vale o dia da compra.
+            'imposto_pago' => ['nullable', 'numeric'],
+            'imposto_vencimento' => ['nullable', 'date_format:Y-m-d'],
+        ], ['imposto_pago.numeric' => 'Valor maior que zero, com até 2 casas.']);
 
         $this->conferirFornecedorDaFazenda($request->user()->id, (int) $dados['fazenda_id'], (int) $dados['fornecedor_id']);
 
@@ -101,7 +109,9 @@ class CompraController extends Controller
                 ? GruposDeAnimais::paraCompra($request->input('grupos'))
                 : array_map(fn ($v) => (float) $v, $dados['valores_por_animal']),
             $dados['data_compra'],
-            $dados['chave_idempotencia']
+            $dados['chave_idempotencia'],
+            impostoPago: isset($dados['imposto_pago']) ? (float) $dados['imposto_pago'] : null,
+            vencimentoImposto: $dados['imposto_vencimento'] ?? null
         );
 
         return response()->json([

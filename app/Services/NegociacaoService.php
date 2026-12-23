@@ -272,6 +272,8 @@ class NegociacaoService
                 $outras = $travas->negociacoesAbertasDoAnuncio($anuncioId, $negociacaoId);
                 $animais = $travas->animais($animalIds);
                 $fornecedor = $travas->fornecedor($fornecedorId) ?? throw (new ModelNotFoundException)->setModel(Fornecedor::class, [$fornecedorId]);
+                // DQ10: a trava da taxa da venda da vendedora, antes das fazendas e da primeira gravação (a venda a pede de novo).
+                $travas->responsavelFiscal($vendedoraId);
                 $travas->fazendas([$vendedoraId, $compradoraId, ...$outras->pluck('fazenda_compradora_id')->all()]);
             }
 
@@ -327,13 +329,18 @@ class NegociacaoService
             recusaCustoPendente: $recusaCustoPendente
         )['venda'];
 
+        // PL6: quem compra herda o "quem paga" gravado na venda. Se o comprador desconta, paga o valor menos o imposto a quem
+        // vendeu e fica com a parcela do imposto; os animais custam o valor do negócio. Nada se recalcula por outra taxa.
+        $descontado = $venda->quem_paga_imposto === 'comprador' && (float) $venda->deducao_fiscal > 0 ? (float) $venda->deducao_fiscal : null;
+
         $compra = app(CompraService::class)->registrarSemAcesso(
             $negociacao->confirmado_comprador_por,
             $negociacao->fazenda_compradora_id,
             $fornecedor->id,
             $this->itensDaCompra($animais, DivisaoIgual::dividir($preco, count($animalIds))),
             $horarioDoComprador->agora(),
-            $negociacao->chave_idempotencia.':compra'
+            $negociacao->chave_idempotencia.':compra',
+            impostoDescontado: $descontado
         )['compra'];
 
         $negociacao->update([

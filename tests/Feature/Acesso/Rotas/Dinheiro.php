@@ -5,6 +5,7 @@ use App\Models\Arrendamento;
 use App\Models\Compra;
 use App\Models\CompraInsumo;
 use App\Models\EncerramentoArrendamento;
+use App\Models\Fazenda;
 use App\Models\FormaPagamento;
 use App\Models\Fornecedor;
 use App\Models\ObrigacaoFinanceira;
@@ -12,6 +13,8 @@ use App\Services\Arrendamento\EncerramentoArrendamentoService;
 use App\Services\ArrendamentoService;
 use App\Services\CompraInsumoService;
 use App\Services\CompraService;
+use App\Services\ContaService;
+use App\Services\LancamentoService;
 use App\Services\VendaService;
 use Illuminate\Support\Facades\DB;
 use Tests\Feature\Acesso\Cenario;
@@ -50,8 +53,19 @@ $animalLivre = fn (Cenario $c, float $custo): int => Animal::create([
     'fazenda_id' => $c->fazendaDaDona, 'lote_id' => null, 'custo_aquisicao' => $custo, 'status' => 'ativo',
 ])->id;
 
+// A conta externa da dona, no titular da fazenda dela, com o saldo de abertura ou sem ele.
+$contaDaCarteira = fn (Cenario $c, string $nome, ?float $saldo): int => app(ContaService::class)->criarExterna(
+    $c->donaId, (int) Fazenda::findOrFail($c->fazendaDaDona)->titular_id, $nome, 'elenco-'.str_replace(' ', '-', $nome), $saldo, $saldo === null ? null : '2026-09-01',
+)['conta']->id;
+
 return [
     'registros' => [
+        'car_conta' => fn (Cenario $c): int => $contaDaCarteira($c, 'Banco do elenco', 8120.35),
+        'car_conta_renomear' => fn (Cenario $c): int => $contaDaCarteira($c, 'Banco para renomear', 410.20),
+        'car_conta_sem_saldo' => fn (Cenario $c): int => $contaDaCarteira($c, 'Banco sem saldo', null),
+        'car_lancamento' => fn (Cenario $c): int => app(LancamentoService::class)->lancarManual(
+            $c->donaId, $contaDaCarteira($c, 'Banco do lançamento', 920.65), 'saida', 37.90, '2026-09-18', 'Tarifa do elenco', 'elenco-lancamento',
+        )['lancamento']->id,
         'din_fornecedor_editar' => fn (Cenario $c): int => Fornecedor::create(['nome' => 'Fornecedor para editar', 'fazenda_dona_id' => $c->fazendaDaDona])->id,
         'din_fornecedor_arquivar' => fn (Cenario $c): int => Fornecedor::create(['nome' => 'Fornecedor para arquivar', 'fazenda_dona_id' => $c->fazendaDaDona])->id,
         'din_fornecedor_reativar' => function (Cenario $c): int {
@@ -85,6 +99,11 @@ return [
             $c->donaId, $c->fazendaDaDona, [$animalLivre($c, 1300.00), $animalLivre($c, 1380.00)], 4480.00, '2026-09-22 09:00:00', 'elenco-venda-corrigir',
         )['venda']->id,
         'din_animal_venda' => fn (Cenario $c): int => $animalLivre($c, 1450.00),
+        // As prévias só leem: têm os seus registros, que nenhuma rota que grava gasta.
+        'din_animal_previa' => fn (Cenario $c): int => $animalLivre($c, 1375.00),
+        'din_venda_previa' => fn (Cenario $c): int => app(VendaService::class)->registrar(
+            $c->donaId, $c->fazendaDaDona, [$animalLivre($c, 1330.00), $animalLivre($c, 1395.00)], 4610.00, '2026-09-24 09:00:00', 'elenco-venda-previa',
+        )['venda']->id,
         'din_venda_anular' => fn (Cenario $c): int => app(VendaService::class)->registrar(
             $c->donaId, $c->fazendaDaDona, [$animalLivre($c, 1210.00), $animalLivre($c, 1470.00)], 4150.00, '2026-09-23 09:00:00', 'elenco-venda-anular',
         )['venda']->id,
@@ -108,6 +127,23 @@ return [
     ],
     'a_preencher' => [],
     'linhas' => [
+        ['acesso' => 'dono'] + $linha('POST', 'api/carteira/contas', null, fn (Cenario $c): array => [
+            'titular_id' => $c->registro('titular'), 'nome' => 'Cooperativa da rota', 'saldo_abertura' => 1540.75, 'data_saldo' => '2026-10-01',
+            'chave_idempotencia' => $c->chave('carteira-conta'),
+        ], corpo: true, ids: ['titular_id' => 'titular']),
+        ['acesso' => 'dono'] + $linha('PUT', 'api/carteira/contas/{conta}', 'car_conta_renomear', fn (Cenario $c): array => [
+            'nome' => 'Banco renomeado pela rota',
+        ]),
+        ['acesso' => 'dono'] + $linha('POST', 'api/carteira/contas/{conta}/saldo-de-abertura', 'car_conta_sem_saldo', fn (Cenario $c): array => [
+            'saldo_abertura' => 265.40, 'data_saldo' => '2026-10-02', 'chave_idempotencia' => $c->chave('carteira-saldo'),
+        ]),
+        ['acesso' => 'dono'] + $linha('POST', 'api/carteira/lancamentos', null, fn (Cenario $c): array => [
+            'conta_id' => $c->registro('car_conta'), 'tipo' => 'saida', 'valor' => 63.15, 'data' => '2026-10-03', 'descricao' => 'Tarifa da rota',
+            'chave_idempotencia' => $c->chave('carteira-lancamento'),
+        ], corpo: true, ids: ['conta_id' => 'car_conta']),
+        ['acesso' => 'dono'] + $linha('POST', 'api/lancamentos/{lancamento}/desfazer', 'car_lancamento', fn (Cenario $c): array => [
+            'chave_idempotencia' => $c->chave('desfazer-lancamento'),
+        ]),
         $linha('POST', 'api/compras', null, fn (Cenario $c): array => [
             'fornecedor_id' => $c->registro('fornecedor'),
             'valores_por_animal' => [4100.00, 6300.00],
@@ -168,12 +204,24 @@ return [
             'data_venda' => '2026-10-05 10:00:00',
             'chave_idempotencia' => $c->chave('venda'),
         ], corpo: true, ids: ['animal_ids.0' => 'din_animal_venda']),
+        ['acesso' => 'dono'] + $linha('POST', 'api/fiscal/taxa-da-venda', null, fn (Cenario $c): array => [
+            'taxa' => 0.0185, 'vale_a_partir_de' => '2026-10-01', 'quem_paga_padrao' => 'comprador', 'chave_idempotencia' => $c->chave('taxa'),
+        ], corpo: false),
         $linha('POST', 'api/vendas/{venda}/corrigir', 'din_venda_corrigir', fn (Cenario $c): array => [
             // A correção só tira animais da venda: fica o primeiro dos dois.
             'novos_animal_ids' => [(int) DB::table('venda_animal')->where('venda_id', $c->registro('din_venda_corrigir'))->orderBy('animal_id')->value('animal_id')],
             'novo_valor_bruto' => 2915.50,
             'chave_idempotencia' => $c->chave('corrigir'),
         ], ids: ['novos_animal_ids.0' => 'din_animal_venda']),
+        $linha('POST', 'api/vendas/previa', null, fn (Cenario $c): array => [
+            'animal_ids' => [$c->registro('din_animal_previa')],
+            'valor_bruto' => 2840.00,
+            'data_venda' => '2026-10-05 10:00:00',
+        ], corpo: true, ids: ['animal_ids.0' => 'din_animal_previa']),
+        $linha('POST', 'api/vendas/{venda}/corrigir/previa', 'din_venda_previa', fn (Cenario $c): array => [
+            'novos_animal_ids' => [(int) DB::table('venda_animal')->where('venda_id', $c->registro('din_venda_previa'))->orderBy('animal_id')->value('animal_id')],
+            'novo_valor_bruto' => 2990.25,
+        ], ids: ['novos_animal_ids.0' => 'din_animal_previa']),
         $linha('POST', 'api/vendas/{venda}/anular', 'din_venda_anular', fn (Cenario $c): array => [
             'chave_idempotencia' => $c->chave('anular'),
         ]),

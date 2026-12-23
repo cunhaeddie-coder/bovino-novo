@@ -18,7 +18,7 @@ class Desfazer extends Model
     public const UPDATED_AT = null;
 
     /** Cada pacote seguinte acrescenta os seus. @var list<string> */
-    public const TIPOS = ['compra', 'pagamento', 'venda', 'evento_saude', 'consumo_insumo', 'nascimento', 'desmama', 'morte', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'transferencia', 'troca', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'producao_leiteira', 'arrendamento', 'arrendamento_encerramento', 'sessao_pesagem', 'lote_operacao', 'conversao_insumo', 'gta_conclusao', 'gta_cancelamento', 'separacao_cancelamento', 'frete_contratacao', 'idade_informada'];
+    public const TIPOS = ['compra', 'pagamento', 'venda', 'evento_saude', 'consumo_insumo', 'nascimento', 'desmama', 'morte', 'reclassificacao_categoria', 'reclassificacao_finalidade', 'transferencia', 'troca', 'marcacao_cio', 'confirmacao_prenhez', 'protocolo_reprodutivo', 'producao_leiteira', 'arrendamento', 'arrendamento_encerramento', 'sessao_pesagem', 'lote_operacao', 'conversao_insumo', 'gta_conclusao', 'gta_cancelamento', 'separacao_cancelamento', 'frete_contratacao', 'idade_informada', 'lancamento_carteira'];
 
     protected $table = 'desfazeres';
 
@@ -34,7 +34,7 @@ class Desfazer extends Model
             if (! in_array($desfazer->tipo, self::TIPOS, true)) {
                 throw new LogicException('Desfazer.tipo precisa estar na lista de tipos (recebido: '.($desfazer->tipo ?? 'nulo').').');
             }
-            if (self::fazendaDoRegistro($desfazer->tipo, (int) $desfazer->registro_id) !== (int) $desfazer->fazenda_id) {
+            if (self::fazendaDoRegistro($desfazer->tipo, (int) $desfazer->registro_id, (int) $desfazer->fazenda_id) !== (int) $desfazer->fazenda_id) {
                 throw new LogicException('O registro desfeito precisa existir e ser da mesma fazenda do desfazer.');
             }
         });
@@ -46,8 +46,11 @@ class Desfazer extends Model
         });
     }
 
-    /** A fazenda dona do registro de cada tipo; nulo se o registro não existe. */
-    private static function fazendaDoRegistro(string $tipo, int $registroId): ?int
+    /**
+     * A fazenda dona do registro de cada tipo; nulo se o registro não existe. O lançamento da Carteira é do titular, não de uma
+     * fazenda: vale a do desfazer, se ela é do titular da conta.
+     */
+    private static function fazendaDoRegistro(string $tipo, int $registroId, int $fazendaDoDesfazer): ?int
     {
         $fazenda = match ($tipo) {
             'compra' => DB::table('compras')->where('id', $registroId)->value('fazenda_id'),
@@ -77,6 +80,9 @@ class Desfazer extends Model
             'separacao_cancelamento' => DB::table('separacoes_venda')->where('id', $registroId)->value('fazenda_id'),
             'frete_contratacao' => DB::table('ordens_frete')->where('id', $registroId)->value('fazenda_id'),
             'idade_informada' => DB::table('informacoes_de_idade')->where('id', $registroId)->value('fazenda_id'),
+            'lancamento_carteira' => DB::table('lancamentos')->join('contas', 'contas.id', '=', 'lancamentos.conta_id')
+                ->join('fazendas', 'fazendas.titular_id', '=', 'contas.titular_id')
+                ->where('lancamentos.id', $registroId)->where('fazendas.id', $fazendaDoDesfazer)->value('fazendas.id'),
         };
 
         return $fazenda === null ? null : (int) $fazenda;

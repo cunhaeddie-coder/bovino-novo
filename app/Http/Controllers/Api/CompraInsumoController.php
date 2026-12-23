@@ -9,6 +9,7 @@ use App\Services\Acesso;
 use App\Services\CompraInsumoService;
 use App\Services\DesfazerCompraInsumoService;
 use App\Services\EstoqueDoInsumo;
+use App\Support\Fiscal\ImpostoNaCompra;
 use App\Support\HojeDaFazenda;
 use App\Support\Insumo\ConversoesDoInsumo;
 use Illuminate\Http\Request;
@@ -46,11 +47,15 @@ class CompraInsumoController extends Controller
         // PDT-A2: as conversões de todos os insumos da lista numa consulta só.
         $conversoes = ConversoesDoInsumo::dos($lidas->pluck('itens')->flatten()->pluck('insumo_id')->all());
 
+        $impostos = ImpostoNaCompra::parcelas((int) $dados['fazenda_id'], 'compra_insumo_id', $lidas->pluck('id')->all());
+
         $compras = $lidas
             ->map(fn (CompraInsumo $compra) => [
                 'id' => $compra->id,
                 'data_compra' => $compra->data_compra,
                 'valor_total' => $compra->valor_total,
+                'imposto_pago' => $compra->imposto_pago,
+                'imposto_parcela' => $impostos[$compra->id] ?? null,
                 'fornecedor' => $compra->fornecedor ? ['id' => $compra->fornecedor->id, 'nome' => $compra->fornecedor->nome] : null,
                 'itens' => $compra->itens->map(fn ($item) => [
                     'insumo' => ['id' => $item->insumo->id, 'nome' => $item->insumo->nome, 'unidade' => $item->insumo->unidade],
@@ -61,6 +66,9 @@ class CompraInsumoController extends Controller
                     'valor_unitario' => $item->valor_unitario,
                     'quantidade_embalagens' => $item->quantidade_embalagens,
                     'preco_embalagem' => $item->preco_embalagem,
+                    // IM3: a parte deste item no imposto da compra; nulo sem imposto. O custo é o valor do item mais ela.
+                    'imposto' => $compra->imposto_pago === null ? null
+                        : number_format(ImpostoNaCompra::partesDosItens($compra->imposto_pago, $compra->itens)[$item->id] / 100, 2, '.', ''),
                 ])->values(),
                 'desfeita' => $compra->desfeita
                     ? ['em' => $hoje->diaDe($compra->desfeita->created_at), 'por' => $compra->desfeita->usuario?->nome]
@@ -92,7 +100,10 @@ class CompraInsumoController extends Controller
             'itens.*.quantidade_por_embalagem' => ['nullable', 'numeric'],
             'data_compra' => ['required', 'string'],
             'chave_idempotencia' => ['required', 'string'],
-        ]);
+            // IM3: os dois opcionais; vazio é não ter imposto, e sem vencimento vale o dia da compra.
+            'imposto_pago' => ['nullable', 'numeric'],
+            'imposto_vencimento' => ['nullable', 'date_format:Y-m-d'],
+        ], ['imposto_pago.numeric' => 'Valor maior que zero, com até 2 casas.']);
 
         $this->conferirFornecedorDaFazenda($request->user()->id, (int) $dados['fazenda_id'], (int) $dados['fornecedor_id']);
 
@@ -102,7 +113,9 @@ class CompraInsumoController extends Controller
             $dados['fornecedor_id'],
             $dados['itens'],
             $dados['data_compra'],
-            $dados['chave_idempotencia']
+            $dados['chave_idempotencia'],
+            isset($dados['imposto_pago']) ? (float) $dados['imposto_pago'] : null,
+            $dados['imposto_vencimento'] ?? null
         );
 
         // DAc4: o estoque lido depois do commit (também no reenvio).

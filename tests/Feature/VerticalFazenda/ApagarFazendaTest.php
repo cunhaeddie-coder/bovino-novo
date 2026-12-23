@@ -9,6 +9,7 @@ use App\Models\Fornecedor;
 use App\Models\Papel;
 use App\Models\Titular;
 use App\Models\Usuario;
+use App\Services\ConfiguracaoFiscalService;
 use App\Support\Genero;
 use App\Support\TabelasDaFazenda;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -165,6 +166,16 @@ class ApagarFazendaTest extends TestCase
         } finally {
             $this->religarAsChavesEstrangeiras();
         }
+    }
+
+    /** Informar o imposto é ajuste: cria a taxa e o Responsável Fiscal, e nenhum dos dois segura a fazenda vazia. */
+    public function test_a_fazenda_que_so_informou_a_taxa_da_venda_se_apaga(): void
+    {
+        app(ConfiguracaoFiscalService::class)->definirTaxa($this->ana->id, $this->fazenda->id, 0.015, '2026-12-01', 'vendedor', 'taxa-1');
+        $this->assertSame(1, DB::table('responsavel_fiscal')->where('fazenda_id', $this->fazenda->id)->count());
+
+        $this->como($this->ana)->apagar()->assertOk();
+        $this->assertNotNull($this->fazenda->fresh()->apagada_em);
     }
 
     public function test_a_fazenda_com_so_conversa_de_suporte_sugestao_e_configuracao_se_apaga(): void

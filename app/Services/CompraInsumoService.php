@@ -11,8 +11,10 @@ use App\Models\Papel;
 use App\Services\Concerns\ConfereFornecedorDaGravacao;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Support\DiaDoNegocio;
+use App\Support\Fiscal\ImpostoNaCompra;
 use App\Support\HojeDaFazenda;
 use App\Support\UnidadeDoInsumo;
+use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
@@ -50,8 +52,11 @@ class CompraInsumoService
      * @param  array<int, array{insumo_id?: int, insumo_novo?: array{nome: string}, quantidade: float, valor_unitario: float}>  $itens
      *                                                                                                                                  cada entrada referencia um Insumo já existente (insumo_id) OU declara um novo (insumo_novo) — nunca os dois, nunca nenhum
      *                                                                                                                                  (VERTICAL-COMPRA-INSUMO.md §8.1: sempre resolvido no momento do registro, nunca casamento automático de nome).
+     *
+     * `$impostoPago` e `$vencimentoImposto` (IM3, DQ11): o imposto entra no custo do estoque, repartido pelo valor de cada item,
+     * e vira uma parcela própria a pagar.
      */
-    public function registrar(int $usuarioId, int $fazendaId, int $fornecedorId, array $itens, string $dataCompra, string $chaveIdempotencia): array
+    public function registrar(int $usuarioId, int $fazendaId, int $fornecedorId, array $itens, string $dataCompra, string $chaveIdempotencia, ?float $impostoPago = null, ?string $vencimentoImposto = null): array
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
@@ -167,8 +172,17 @@ class CompraInsumoService
             $idsExistentesNestaCompra[] = $item['insumo_id'];
         }
 
+        // LP22: o total é `embalagens × preço` (exato) no item em embalagens; o valor por unidade é só informativo.
+        $valorTotal = round(array_sum(array_map(
+            fn (array $item) => $this->emEmbalagens($item)
+                ? (int) $item['quantidade_embalagens'] * round((float) $item['preco_embalagem'], 2) // o mesmo preço que o item grava
+                : $item['quantidade'] * $item['valor_unitario'],
+            $itens
+        )), 2);
+        $imposto = ImpostoNaCompra::conferir($impostoPago, $valorTotal, $vencimentoImposto, Carbon::parse($dataCompra)->toDateString());
+
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $fornecedorId, $itens, $dataCompra, $chaveIdempotencia) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $fornecedorId, $itens, $dataCompra, $chaveIdempotencia, $valorTotal, $imposto) {
                 // DA3 — primeira leitura da transação: o fornecedor, com trava
                 // compartilhada; se sumiu, "não encontrado", nunca erro de chave
                 // estrangeira confundido com reenvio.
@@ -192,14 +206,6 @@ class CompraInsumoService
                     }
                 }
 
-                // LP22: o total é `embalagens × preço` (exato) no item em embalagens; o valor por unidade é só informativo.
-                $valorTotal = round(array_sum(array_map(
-                    fn (array $item) => $this->emEmbalagens($item)
-                        ? (int) $item['quantidade_embalagens'] * round((float) $item['preco_embalagem'], 2) // o mesmo preço que o item grava
-                        : $item['quantidade'] * $item['valor_unitario'],
-                    $itens
-                )), 2);
-
                 [$deducaoFiscal, $ehPremissa] = $this->calcularDeducaoFiscal($fazendaId, $valorTotal);
 
                 $compra = CompraInsumo::create([
@@ -211,10 +217,15 @@ class CompraInsumoService
                     'valor_total' => $valorTotal,
                     'deducao_fiscal' => $deducaoFiscal,
                     'fiscal_e_premissa' => $ehPremissa,
+                    'imposto_pago' => $imposto['valor'] ?? null,
                 ]);
 
+                $partesDoImposto = $imposto === null ? [] : ImpostoNaCompra::ratear(
+                    (int) round($imposto['valor'] * 100), array_map(fn (array $item) => $this->centavosDe($item), array_values($itens))
+                );
+
                 $insumosAfetados = [];
-                foreach ($itens as $item) {
+                foreach (array_values($itens) as $indice => $item) {
                     if (isset($item['insumo_novo'])) {
                         $embalagem = $this->embalagemDoInsumoNovo($item['insumo_novo']);
                         $insumo = Insumo::create([
@@ -252,7 +263,11 @@ class CompraInsumoService
                     }
 
                     $insumo->quantidade += $quantidade;
-                    $insumo->valor_referencia = $valorUnitario;
+                    // IM3: com imposto, o custo por unidade é (valor do item + a parte dele no imposto) ÷ quantidade. O preço
+                    // pago (`valor_unitario` e `preco_embalagem` do item e a referência da embalagem) continua sem o imposto.
+                    $insumo->valor_referencia = $imposto === null ? $valorUnitario : round(
+                        (ImpostoNaCompra::centavosDoItem($embalagens, $precoEmbalagem, $quantidade, $valorUnitario) + $partesDoImposto[$indice]) / 100 / $quantidade, 2
+                    );
                     // LP22: o item comprado solto apaga o preço da embalagem de referência.
                     $insumo->preco_embalagem_referencia = $precoEmbalagem;
                     $insumo->save();
@@ -281,6 +296,11 @@ class CompraInsumoService
                 ]);
 
                 $this->criarFormaPagamentoAVista($obrigacao, $valorTotal, $dataCompra, $usuarioId);
+
+                if ($imposto !== null) {
+                    $diaDaCompra = Carbon::parse($dataCompra)->toDateString();
+                    ImpostoNaCompra::criarParcela($fazendaId, ['compra_insumo_id' => $compra->id], $imposto['valor'], ImpostoNaCompra::NOME, $diaDaCompra, $imposto['vencimento']);
+                }
 
                 $this->registrarEvento('compra_insumo_concluida', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'compra_insumo_concluida', 'compra_insumo_id' => $compra->id, 'fazenda_id' => $fazendaId,
@@ -319,6 +339,16 @@ class CompraInsumoService
             }
             throw $e;
         }
+    }
+
+    /** O valor do item em centavos, como a linha o grava (a base do rateio do imposto). */
+    private function centavosDe(array $item): int
+    {
+        if (! $this->emEmbalagens($item)) {
+            return ImpostoNaCompra::centavosDoItem(null, null, $item['quantidade'], $item['valor_unitario']);
+        }
+
+        return ImpostoNaCompra::centavosDoItem((int) $item['quantidade_embalagens'], round((float) $item['preco_embalagem'], 2), 0, 0);
     }
 
     /** O item que manda `quantidade_embalagens` (LP22). */

@@ -12,6 +12,7 @@ use App\Models\MovimentoPastagem;
 use App\Models\Negociacao;
 use App\Models\Papel;
 use App\Models\Piquete;
+use App\Models\ResponsavelFiscal;
 use App\Models\SessaoPesagem;
 use App\Models\Titular;
 use App\Models\Usuario;
@@ -27,15 +28,16 @@ use Illuminate\Support\Facades\DB;
  * por um índice que tem coluna que outra ação muda segurando a PRIMARY (`status`,
  * `piquete_id`) inverte a ordem de trava (deadlock M1 da PG16).
  *
- * A ordem de uso, em toda ação: lote, animais, movimento, piquetes e, por último, a
+ * A ordem de uso, em toda ação: lote, animais, movimento, piquetes, o Responsável Fiscal (a taxa da venda, DQ10) e, por último, a
  * trava compartilhada da fazenda, que o `RegistraEventoDominio` pega ao gravar o evento (DA13);
  * nenhuma leitura comum antes da última trava (a foto do REPEATABLE READ nasce depois de todas).
  * Depois da primeira gravação que aponta para a fazenda, ou do primeiro `registrarEvento`, nenhuma trava nova
  * (DAp15, DA13, DA23). O motivo: a chave estrangeira para `fazendas` já pega a trava compartilhada da linha dela
  * na primeira gravação (M11 do `run_pastagem.php`).
  *
- * A negociação (DA23, decisão 4): anúncio, negociação, as outras negociações abertas do anúncio, animais, fornecedor
- * e, por último, as fazendas (compartilhada, em ordem de id), tudo antes da primeira gravação. A trava das outras
+ * A negociação (DA23, decisão 4): anúncio, negociação, as outras negociações abertas do anúncio, animais, fornecedor,
+ * o Responsável Fiscal da vendedora (DQ10) e, por último, as fazendas (compartilhada, em ordem de id), tudo antes da primeira
+ * gravação. A trava das outras
  * negociações é por índice forçado (`anuncio_id`, `id`), e só vale porque roda sob a trava do anúncio, que todo escritor de
  * negociação do anúncio pega antes. Por isso o índice é forçado (o plano não fica por conta do otimizador). Sobra uma
  * trava de intervalo no primeiro registro depois do anúncio: ela só briga com inserção nesse intervalo.
@@ -77,6 +79,21 @@ use Illuminate\Support\Facades\DB;
  */
 class Travas
 {
+    /**
+     * A trava da taxa da venda (DQ10), do lado de quem vende: compartilhada, na linha do Responsável Fiscal. Sem a linha, o MySQL
+     * trava o intervalo dela, e quem grava a primeira taxa espera a venda para inseri-la.
+     */
+    public function responsavelFiscal(int $fazendaId): void
+    {
+        ResponsavelFiscal::where('fazenda_id', $fazendaId)->sharedLock()->first();
+    }
+
+    /** A mesma linha, do lado de quem muda a taxa: exclusiva. Nula se a fazenda ainda não tem. */
+    public function responsavelFiscalParaMudar(int $fazendaId): ?ResponsavelFiscal
+    {
+        return ResponsavelFiscal::where('fazenda_id', $fazendaId)->lockForUpdate()->first();
+    }
+
     /** O lote da fazenda (a consulta do `travarLote` de sempre); nulo se não é dela. */
     public function lote(int $fazendaId, int $loteId): ?Lote
     {

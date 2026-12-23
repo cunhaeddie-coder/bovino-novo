@@ -5,11 +5,11 @@ namespace App\Services;
 use App\Models\ConfiguracaoFazenda;
 use App\Models\ConfiguracaoFazendaHistorico;
 use App\Models\Piquete;
-use App\Models\ResponsavelFiscal;
 use App\Models\TipoPastagem;
 use App\Models\ValorDesmamaRaca;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Pastagem\LotacaoDoPiquete;
+use App\Support\Fiscal\TaxaDaVenda;
 use App\Support\HojeDaFazenda;
 use App\Support\Raca;
 use App\Support\Rebanho\DiasDeGestacao;
@@ -861,7 +861,8 @@ class ConfiguracaoFazendaService
         $pastagem = array_intersect_key($v, array_flip([...self::CAMPOS_UNIDADE, ...self::CAMPOS_CAPACIDADE, ...self::CAMPOS_CATEGORIAS, ...self::CAMPOS_PROPORCAO]));
 
         $medias = $this->mediaDasVendas($fazendaId);
-        $taxa = ResponsavelFiscal::where('fazenda_id', $fazendaId)->value('taxa_venda_animal');
+        // IM1 (DQ10): a taxa em vigor hoje, do histórico; a `taxa_venda_animal` do Responsável Fiscal não é mais lida.
+        $taxa = TaxaDaVenda::em($fazendaId, HojeDaFazenda::de($fazendaId)->data())?->taxa;
 
         return [
             'pastagem' => $pastagem,

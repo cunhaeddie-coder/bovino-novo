@@ -11,7 +11,7 @@ class Conta extends Model
 {
     protected $table = 'contas';
 
-    protected $fillable = ['titular_id', 'tipo', 'nome', 'chave_idempotencia'];
+    protected $fillable = ['titular_id', 'tipo', 'nome', 'chave_idempotencia', 'usuario_id', 'aberta_em'];
 
     public function titular(): BelongsTo
     {

@@ -66,7 +66,6 @@ final class TabelasDaFazenda
         'protocolos_reprodutivos' => ['fazenda_id'],
         'reclassificacoes_categoria' => ['fazenda_id'],
         'reclassificacoes_finalidade' => ['fazenda_id'],
-        'responsavel_fiscal' => ['fazenda_id'],
         'separacoes_venda' => ['fazenda_id'],
         'sessoes_pesagem' => ['fazenda_id'],
         'tipos_pastagem' => ['fazenda_id'],
@@ -89,6 +88,8 @@ final class TabelasDaFazenda
         'conversas_suporte' => 'conversa com a agência; fica guardada, e pedir ajuda não pode impedir de apagar',
         'sugestoes' => 'conversa com a agência; fica guardada, e pedir ajuda não pode impedir de apagar',
         'notificacoes' => 'o aviso é da pessoa, não é registro da fazenda',
+        'responsavel_fiscal' => 'nasce junto da primeira taxa da venda, que é ajuste da própria fazenda, não é registro da operação',
+        'taxas_da_venda' => 'o histórico do ajuste da própria fazenda (a taxa da venda), não é registro da operação',
     ];
 
     /** A fazenda tem alguma linha em alguma tabela de registros (consulta por tabela, parando na primeira). */

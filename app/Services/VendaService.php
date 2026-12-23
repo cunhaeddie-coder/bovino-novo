@@ -10,12 +10,13 @@ use App\Models\LancamentoFiscal;
 use App\Models\ObrigacaoFinanceira;
 use App\Models\Papel;
 use App\Models\Piquete;
-use App\Models\ResponsavelFiscal;
+use App\Models\TaxaDaVendaHistorico;
 use App\Models\Venda;
 use App\Services\Concerns\DeclaraParcelas;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Rebanho\PendenciasDoRebanho;
 use App\Support\DiaDoNegocio;
+use App\Support\Fiscal\TaxaDaVenda;
 use App\Support\HojeDaFazenda;
 use App\Support\PiqueteNaFrase;
 use App\Support\Rebanho\Identificacao;
@@ -83,7 +84,7 @@ class VendaService
     //
     // INV-008 (E5-DF.01): o dia não pode ser depois do hoje da fazenda; o reenvio responde antes. `$hoje` é de quem chama já
     // dentro de uma transação (o pagamento com animal), que lê o horário antes dela (DAr13).
-    public function registrar(int $usuarioId, int $fazendaId, array $animalIds, float $valorBruto, string $dataVenda, string $chaveIdempotencia, ?array $parcelas = null, ?HojeDaFazenda $hoje = null): array
+    public function registrar(int $usuarioId, int $fazendaId, array $animalIds, float $valorBruto, string $dataVenda, string $chaveIdempotencia, ?array $parcelas = null, ?HojeDaFazenda $hoje = null, ?string $quemPagaImposto = null): array
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
@@ -91,7 +92,7 @@ class VendaService
             DiaDoNegocio::conferir($dataVenda, $hoje ?? HojeDaFazenda::de($fazendaId));
         }
 
-        return $this->registrarSemAcesso($usuarioId, $fazendaId, $animalIds, $valorBruto, $dataVenda, $chaveIdempotencia, $parcelas);
+        return $this->registrarSemAcesso($usuarioId, $fazendaId, $animalIds, $valorBruto, $dataVenda, $chaveIdempotencia, $parcelas, quemPagaImposto: $quemPagaImposto);
     }
 
     /**
@@ -109,6 +110,8 @@ class VendaService
      *
      * `$reservaExceto`: a separação ou a GTA que está concluindo (`['separacao_venda' => id]` ou `['gta' => id]`): os animais dela
      * passam pela conferência dos reservados (DE18, LSV6).
+     *
+     * `$quemPagaImposto` (IM2): `comprador` ou `vendedor`. Sem ele (a GTA, a separação e o Marketplace), vale o padrão da taxa do dia.
      */
     /** CV1-F1 (aprovada): o valor de desmama do sexo não está nas Configurações. Troca a frase aqui, numa linha. */
     public const CUSTO_PENDENTE_SEM_VALOR = '%s está com o custo pendente. Informe o valor de desmama nas Configurações antes de vender.';
@@ -116,7 +119,7 @@ class VendaService
     /** CV1-F2 (aprovada, VP1 = A): o valor do sexo já está nas Configurações, e ninguém o aplicou ao animal. */
     public const CUSTO_PENDENTE_COM_VALOR = '%s está com o custo pendente. Use o valor de desmama das Configurações antes de vender.';
 
-    public function registrarSemAcesso(int $usuarioId, int $fazendaId, array $animalIds, float $valorBruto, string $dataVenda, string $chaveIdempotencia, ?array $parcelas = null, ?Collection $animaisJaTravados = null, bool $recusaCustoPendente = true, array $reservaExceto = []): array
+    public function registrarSemAcesso(int $usuarioId, int $fazendaId, array $animalIds, float $valorBruto, string $dataVenda, string $chaveIdempotencia, ?array $parcelas = null, ?Collection $animaisJaTravados = null, bool $recusaCustoPendente = true, array $reservaExceto = [], ?string $quemPagaImposto = null): array
     {
         // Gate de Decisão de Domínio do Vertical Compra (27/08/2026) —
         // correção simétrica: a mesma lacuna (chave vazia aceita
@@ -132,10 +135,12 @@ class VendaService
             throw new DomainException("Venda exige valor maior que zero (recebido: {$valorBruto}).");
         }
 
-        // DA27 (1d) — parcelas declaradas: soma igual ao total, conferida antes
-        // de gravar qualquer coisa. null = o "à vista" de sempre.
+        $this->conferirQuemPaga($quemPagaImposto);
+
+        // DA27 (1d) — cada parcela declarada é conferida antes de abrir a transação. A soma se confere lá dentro: o total
+        // é o valor a receber, que depende da taxa do dia (IM2, INV-031). null = o "à vista" de sempre.
         if ($parcelas !== null) {
-            $this->validarParcelasDeclaradas($parcelas, $valorBruto);
+            $this->validarParcelasDeclaradas($parcelas, $this->somaDasParcelas($parcelas));
         }
 
         // chave_idempotencia é escopada por Fazenda (revisão adversarial,
@@ -146,7 +151,7 @@ class VendaService
         }
 
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $valorBruto, $dataVenda, $chaveIdempotencia, $parcelas, $animaisJaTravados, $recusaCustoPendente, $reservaExceto) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $animalIds, $valorBruto, $dataVenda, $chaveIdempotencia, $parcelas, $animaisJaTravados, $recusaCustoPendente, $reservaExceto, $quemPagaImposto) {
                 // DAp15, regra 1: os animais travados só pela chave, em ordem de id; a fazenda e o `status` se
                 // conferem em PHP, nas linhas travadas (que vêm atuais). Sem filtro de `status` na consulta (M1).
                 $linhas = $animaisJaTravados ?? app(Travas::class)->animais(array_map('intval', $animalIds));
@@ -175,6 +180,13 @@ class VendaService
                     );
                 }
 
+                // INV-008 — a saída, o pagamento à vista e o lançamento fiscal
+                // ficam na data real da venda, nunca na da digitação (mesma
+                // disciplina de MorteService e CompraService).
+                $diaDaVenda = Carbon::parse($dataVenda)->toDateString();
+                // DQ10: a trava do Responsável Fiscal e a taxa do dia, depois dos animais e antes da primeira gravação.
+                $taxaDoDia = $this->taxaDoDiaTravada($fazendaId, $diaDaVenda);
+
                 // DE18 (LSV6): o animal separado para venda ou na GTA emitida não sai por outra venda. A separação e a GTA que estão
                 // concluindo passam o `reservaExceto`: os animais delas são os desta venda.
                 ReservaDeVenda::conferir($linhas->filter(fn ($a) => (int) $a->fazenda_id === $fazendaId && $a->status === 'ativo'), $reservaExceto);
@@ -187,10 +199,6 @@ class VendaService
                     );
                 }
 
-                // INV-008 — a saída, o pagamento à vista e o lançamento fiscal
-                // ficam na data real da venda, nunca na da digitação (mesma
-                // disciplina de MorteService e CompraService).
-                $diaDaVenda = Carbon::parse($dataVenda)->toDateString();
                 // INV-072, do lado da saída: o dia antes da chegada ou antes de um fato já lançado é recusado, sem efeito.
                 PresencaNoRebanho::conferirSaida($animais->map(fn (Animal $a) => (object) $a->getAttributes()), $diaDaVenda);
                 $animais->each(fn (Animal $a) => $a->update(['status' => 'vendido', 'data_saida' => $diaDaVenda]));
@@ -210,8 +218,13 @@ class VendaService
                 }
                 $cpv = round(array_sum($custosPorAnimal), 2);
 
-                [$deducaoFiscal, $ehPremissa, $taxaAplicada] = $this->calcularDeducaoFiscal($fazendaId, $valorBruto);
+                $imposto = $this->calcularImposto($taxaDoDia, $valorBruto, $quemPagaImposto);
+                [$deducaoFiscal, $ehPremissa, $taxaAplicada] = [$imposto['imposto'], $imposto['premissa'], $imposto['taxa']];
+                $valorAReceber = $imposto['valor_a_receber'];
                 $receitaLiquida = round($valorBruto - $cpv - $deducaoFiscal, 2);
+                if ($parcelas !== null && $this->somaDasParcelas($parcelas) !== $valorAReceber) {
+                    throw new DomainException('As parcelas somam R$ '.number_format($this->somaDasParcelas($parcelas), 2, ',', '.').', e o valor a receber é R$ '.number_format($valorAReceber, 2, ',', '.').'.');
+                }
 
                 $venda = Venda::create([
                     'fazenda_id' => $fazendaId,
@@ -224,6 +237,7 @@ class VendaService
                     'deducao_fiscal' => $deducaoFiscal,
                     'fiscal_e_premissa' => $ehPremissa,
                     'receita_liquida' => $receitaLiquida,
+                    'quem_paga_imposto' => $imposto['quem_paga_imposto'],
                 ]);
 
                 // SCHEMA-CONTRATO-CONFIGURACAO-FISCAL.md §4 — achado real,
@@ -249,19 +263,17 @@ class VendaService
                 // SCHEMA-CONTRATO-FORMA-PAGAMENTO.md §3, Opção A — Venda
                 // nunca gerou nenhuma Obrigação Financeira antes desta
                 // frente (assimetria real com Compra, achada só agora).
-                // direcao=a_receber (é a Fazenda quem vai receber); valor é
-                // o BRUTO combinado com o comprador, nunca a receita_liquida
-                // (que já é líquida de CPV/dedução fiscal — dedução interna,
-                // não parte do que o comprador efetivamente paga).
+                // direcao=a_receber (é a Fazenda quem vai receber); valor é o que o comprador paga: o bruto combinado, menos o
+                // imposto quando é ele que desconta (IM2). Nunca a receita_liquida, que já é líquida de CPV.
                 $obrigacao = ObrigacaoFinanceira::create([
                     'fazenda_id' => $fazendaId,
                     'venda_id' => $venda->id,
                     'direcao' => 'a_receber',
-                    'valor' => $valorBruto,
+                    'valor' => $valorAReceber,
                 ]);
 
                 if ($parcelas === null) {
-                    $this->criarFormaPagamentoAVista($obrigacao, $valorBruto, $diaDaVenda, $usuarioId);
+                    $this->criarFormaPagamentoAVista($obrigacao, $valorAReceber, $diaDaVenda, $usuarioId);
                 } else {
                     $this->criarParcelasDeclaradas($obrigacao, $parcelas, $diaDaVenda, $usuarioId);
                 }
@@ -312,7 +324,7 @@ class VendaService
      * validar permitia "anexar" um animal de qualquer Fazenda a uma correção
      * sem nunca tocar o registro real desse animal.
      */
-    public function corrigir(int $usuarioId, int $vendaId, array $novosAnimalIds, float $novoValorBruto, string $chaveIdempotencia): array
+    public function corrigir(int $usuarioId, int $vendaId, array $novosAnimalIds, float $novoValorBruto, string $chaveIdempotencia, ?string $quemPagaImposto = null): array
     {
         // Gate de Decisão de Domínio do Vertical Compra (27/08/2026) —
         // mesma correção simétrica de registrar().
@@ -335,41 +347,14 @@ class VendaService
         // O horário da fazenda (DAr13) é leitura comum: lido antes da transação e das travas.
         $horario = HojeDaFazenda::de($fazendaId);
 
-        $this->recusarVendaDoMarketplace($versao);
-        $this->recusarVendaDeTroca($versao, anular: false);
-        $this->recusarSeAnulada($versao, $horario);
-
-        if ($novoValorBruto <= 0) {
-            throw new DomainException("Correção de venda exige valor maior que zero (recebido: {$novoValorBruto}).");
-        }
-
-        if (empty($novosAnimalIds)) {
-            throw new DomainException('A correção mantém ao menos 1 animal na venda.');
-        }
-
-        if (array_diff($novosAnimalIds, $idsDaVersao)) {
-            throw new DomainException(
-                'Correção só pode remover animais da venda, nunca incluir um animal que não fazia parte dela.'
-            );
-        }
-
-        $this->garantirVersaoAtual($versao, $horario, 'corrigir');
-
-        // GT1: a venda da GTA só corrige o valor; tirar animal é pela GTA.
-        $mesmosAnimais = array_map('intval', $novosAnimalIds);
-        $dosAnimais = array_map('intval', $idsDaVersao);
-        sort($mesmosAnimais);
-        sort($dosAnimais);
-        if ($mesmosAnimais !== $dosAnimais) {
-            $this->recusarVendaDaGta($versao);
-        }
+        $this->conferirPedidoDeCorrecao($versao, $horario, $novosAnimalIds, $novoValorBruto, $quemPagaImposto);
 
         $idsQueSaem = array_values(array_diff($idsDaVersao, $novosAnimalIds));
         // LC20: as etapas fechadas pela venda têm o id da raiz da cadeia; lido aqui, fora da transação (a cadeia não muda).
         $raizId = $this->raizDaCadeia($versao)->id;
 
         try {
-            return DB::transaction(function () use ($usuarioId, $versao, $fazendaId, $idsDaVersao, $idsQueSaem, $novosAnimalIds, $novoValorBruto, $chaveIdempotencia, $horario, $raizId) {
+            return DB::transaction(function () use ($usuarioId, $versao, $fazendaId, $idsDaVersao, $idsQueSaem, $novosAnimalIds, $novoValorBruto, $chaveIdempotencia, $horario, $raizId, $quemPagaImposto) {
                 // V2 — duas correções simultâneas da mesma versão: a segunda
                 // espera este lock, vê a primeira e é recusada. O UNIQUE em
                 // vendas.venda_original_id é a última barreira.
@@ -441,7 +426,13 @@ class VendaService
                         Identificacao::conferirVolta($fazendaId, $animal);
                     }
                     Identificacao::conferirVoltaJunta($animaisQueVoltam->sortBy('id'));
+                }
 
+                // DQ10: a trava do Responsável Fiscal e a taxa do dia da venda, depois dos animais e dos piquetes e antes da
+                // primeira gravação.
+                $taxaDoDia = $this->taxaDoDiaTravada($fazendaId, $versao->data_venda->toDateString());
+
+                if ($idsQueSaem) {
                     foreach ($animaisQueVoltam as $animal) {
                         $animal->update(['status' => 'ativo', 'data_saida' => null]);
                     }
@@ -451,7 +442,9 @@ class VendaService
                     SaidaDoRebanho::reabrirProtocolos('venda', $raizId, $animaisQueVoltam->pluck('id')->map(fn ($id) => (int) $id)->all());
                 }
 
-                [$deducaoFiscal, $ehPremissa, $taxaAplicada] = $this->calcularDeducaoFiscal($fazendaId, $novoValorBruto);
+                $imposto = $this->calcularImposto($taxaDoDia, $novoValorBruto, $quemPagaImposto ?? $versao->quem_paga_imposto ?? 'vendedor');
+                [$deducaoFiscal, $ehPremissa, $taxaAplicada] = [$imposto['imposto'], $imposto['premissa'], $imposto['taxa']];
+                $valorAReceber = $imposto['valor_a_receber'];
                 $novoCpv = round(array_sum(array_map(fn (int $id) => $custosDaVersao[$id], $novosAnimalIds)), 2);
                 $novaReceitaLiquida = round($novoValorBruto - $novoCpv - $deducaoFiscal, 2);
 
@@ -471,6 +464,7 @@ class VendaService
                     'deducao_fiscal' => $deducaoFiscal,
                     'fiscal_e_premissa' => $ehPremissa,
                     'receita_liquida' => $novaReceitaLiquida,
+                    'quem_paga_imposto' => $imposto['quem_paga_imposto'],
                 ]);
 
                 // SCHEMA-CONTRATO-CONFIGURACAO-FISCAL.md §4 — a correção é
@@ -503,10 +497,10 @@ class VendaService
                     'fazenda_id' => $fazendaId,
                     'venda_id' => $correcao->id,
                     'direcao' => 'a_receber',
-                    'valor' => $novoValorBruto,
+                    'valor' => $valorAReceber,
                 ]);
 
-                $this->criarFormaPagamentoAVista($novaObrigacao, $novoValorBruto, $versao->data_venda->toDateString(), $usuarioId);
+                $this->criarFormaPagamentoAVista($novaObrigacao, $valorAReceber, $versao->data_venda->toDateString(), $usuarioId);
 
                 $this->registrarEvento('venda_corrigida', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'venda_corrigida', 'venda_original_id' => $versao->id,
@@ -539,6 +533,135 @@ class VendaService
                 }
             }
             throw $e;
+        }
+    }
+
+    /**
+     * A prévia da Nova venda (INV-020, DQ10): só lê, com as recusas e o cálculo do `registrar`, sem gravar e sem travar.
+     *
+     * @param  array<int, int>  $animalIds
+     * @return array<string, mixed>
+     */
+    public function previa(int $usuarioId, int $fazendaId, array $animalIds, float $valorBruto, string $dataVenda, ?string $quemPagaImposto = null): array
+    {
+        app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
+        $this->conferirQuemPaga($quemPagaImposto);
+        if ($valorBruto <= 0) {
+            throw new DomainException("Venda exige valor maior que zero (recebido: {$valorBruto}).");
+        }
+        $dia = DiaDoNegocio::conferir($dataVenda, HojeDaFazenda::de($fazendaId));
+
+        $linhas = DB::table('animais')->whereIn('id', array_map('intval', $animalIds))->orderBy('id')->get()
+            ->filter(fn ($a) => (int) $a->fazenda_id === $fazendaId && $a->status === 'ativo')->values();
+        if ($linhas->count() !== count($animalIds)) {
+            throw new DomainException('Um ou mais animais pedidos não pertencem a esta Fazenda ou já não estão ativos — nenhum efeito parcial aplicado.');
+        }
+        ReservaDeVenda::conferir($linhas);
+        PendenciasDoRebanho::recusarCustoPendente($fazendaId, $linhas, self::CUSTO_PENDENTE_SEM_VALOR, self::CUSTO_PENDENTE_COM_VALOR);
+        PresencaNoRebanho::conferirSaida($linhas, $dia);
+
+        $cpv = 0.0;
+        foreach ($linhas as $linha) {
+            if ($linha->custo_aquisicao === null) {
+                throw new DomainException("Animal {$linha->id} sem custo de aquisição: a venda não pode calcular o CPV.");
+            }
+            $cpv += round((float) $linha->custo_aquisicao, 2);
+        }
+
+        return $this->apresentarPrevia(round($cpv, 2), $valorBruto, $this->calcularImposto(TaxaDaVenda::em($fazendaId, $dia), $valorBruto, $quemPagaImposto));
+    }
+
+    /**
+     * A prévia da Corrigir venda: as recusas e o cálculo do `corrigir`, sem gravar e sem travar. O dia é o da venda, e sem
+     * "quem paga" no pedido vale o da versão que se corrige.
+     *
+     * @param  array<int, int>  $novosAnimalIds
+     * @return array<string, mixed>
+     */
+    public function previaDaCorrecao(int $usuarioId, int $vendaId, array $novosAnimalIds, float $novoValorBruto, ?string $quemPagaImposto = null): array
+    {
+        $versao = Venda::find($vendaId);
+        app(Acesso::class)->garantirOperarRegistro($usuarioId, $versao?->fazenda_id);
+        $fazendaId = (int) $versao->fazenda_id;
+        $this->conferirPedidoDeCorrecao($versao, HojeDaFazenda::de($fazendaId), $novosAnimalIds, $novoValorBruto, $quemPagaImposto);
+
+        $versoesIds = $this->idsDaCadeia($versao);
+        $obrigacoes = ObrigacaoFinanceira::whereIn('venda_id', $versoesIds)->orderBy('id')->get();
+        $parcelas = FormaPagamento::whereIn('obrigacao_financeira_id', $obrigacoes->pluck('id')->all())->orderBy('id')->get();
+        $this->recusarSeNaoRecebidaInteiraNoDia($obrigacoes, $parcelas, $versoesIds, $versao->data_venda->toDateString());
+
+        $custos = DB::table('venda_animal')->where('venda_id', $versao->id)->pluck('custo', 'animal_id');
+        $cpv = 0.0;
+        foreach ($novosAnimalIds as $id) {
+            if (($custos[$id] ?? null) === null) {
+                throw new DomainException("Venda #{$versao->id} sem o custo gravado do animal {$id}: a correção não pode calcular o CPV.");
+            }
+            $cpv += round((float) $custos[$id], 2);
+        }
+
+        $imposto = $this->calcularImposto(
+            TaxaDaVenda::em($fazendaId, $versao->data_venda->toDateString()), $novoValorBruto, $quemPagaImposto ?? $versao->quem_paga_imposto ?? 'vendedor'
+        );
+
+        return $this->apresentarPrevia(round($cpv, 2), $novoValorBruto, $imposto);
+    }
+
+    /**
+     * @param  array{imposto: float, premissa: bool, taxa: ?float, quem_paga_imposto: string, valor_a_receber: float}  $imposto
+     * @return array<string, mixed>
+     */
+    private function apresentarPrevia(float $cpv, float $valorBruto, array $imposto): array
+    {
+        $dinheiro = fn (float $valor) => number_format($valor, 2, '.', '');
+
+        return [
+            'custo' => $dinheiro($cpv),
+            'taxa' => $imposto['taxa'] === null ? null : number_format($imposto['taxa'], 4, '.', ''),
+            'fiscal_e_premissa' => $imposto['premissa'],
+            'imposto' => $dinheiro($imposto['imposto']),
+            'receita_liquida' => $dinheiro(round($valorBruto - $cpv - $imposto['imposto'], 2)),
+            'quem_paga_imposto' => $imposto['quem_paga_imposto'],
+            'valor_a_receber' => $dinheiro($imposto['valor_a_receber']),
+        ];
+    }
+
+    /**
+     * As recusas do pedido de correção que não dependem de trava. Servem ao `corrigir` e à prévia dele.
+     *
+     * @param  array<int, int>  $novosAnimalIds
+     */
+    private function conferirPedidoDeCorrecao(Venda $versao, HojeDaFazenda $horario, array $novosAnimalIds, float $novoValorBruto, ?string $quemPagaImposto): void
+    {
+        $idsDaVersao = $versao->animal_ids;
+        $this->conferirQuemPaga($quemPagaImposto);
+
+        $this->recusarVendaDoMarketplace($versao);
+        $this->recusarVendaDeTroca($versao, anular: false);
+        $this->recusarSeAnulada($versao, $horario);
+
+        if ($novoValorBruto <= 0) {
+            throw new DomainException("Correção de venda exige valor maior que zero (recebido: {$novoValorBruto}).");
+        }
+
+        if (empty($novosAnimalIds)) {
+            throw new DomainException('A correção mantém ao menos 1 animal na venda.');
+        }
+
+        if (array_diff($novosAnimalIds, $idsDaVersao)) {
+            throw new DomainException(
+                'Correção só pode remover animais da venda, nunca incluir um animal que não fazia parte dela.'
+            );
+        }
+
+        $this->garantirVersaoAtual($versao, $horario, 'corrigir');
+
+        // GT1: a venda da GTA só corrige o valor; tirar animal é pela GTA.
+        $mesmosAnimais = array_map('intval', $novosAnimalIds);
+        $dosAnimais = array_map('intval', $idsDaVersao);
+        sort($mesmosAnimais);
+        sort($dosAnimais);
+        if ($mesmosAnimais !== $dosAnimais) {
+            $this->recusarVendaDaGta($versao);
         }
     }
 
@@ -665,7 +788,8 @@ class VendaService
         }
         SaidaDoRebanho::reabrirProtocolos('venda', (int) $raiz->id);
 
-        [, $ehPremissa, $taxaAplicada] = $this->calcularDeducaoFiscal($fazendaId, 0.0);
+        // Imposto zero: só a taxa e a premissa do dia, em leitura comum (depois da primeira gravação, nenhuma trava nova).
+        ['premissa' => $ehPremissa, 'taxa' => $taxaAplicada] = $this->calcularImposto(TaxaDaVenda::em($fazendaId, $diaDaVenda), 0.0, $versao->quem_paga_imposto);
         $anulacao = Venda::create([
             'fazenda_id' => $fazendaId,
             'venda_original_id' => $versao->id,
@@ -677,6 +801,7 @@ class VendaService
             'deducao_fiscal' => 0,
             'fiscal_e_premissa' => $ehPremissa,
             'receita_liquida' => 0,
+            'quem_paga_imposto' => $versao->quem_paga_imposto,
             'anulacao' => true,
         ]);
 
@@ -967,26 +1092,46 @@ class VendaService
         }
     }
 
-    /**
-     * VERTICAL-VENDA.md §3b — Configuração Fiscal mínima. A taxa segue como
-     * PREMISSA (fiscal_e_premissa=true) até o produtor declarar a regra real
-     * (§10) — nunca apresentada como fato numa UI antes disso.
-     *
-     * SCHEMA-CONTRATO-CONFIGURACAO-FISCAL.md §4 — passa a devolver a taxa
-     * aplicada (3º valor), já calculada internamente, pra LancamentoFiscal
-     * poder congelá-la (INV-062). INV-063: sem ResponsavelFiscal, dedução
-     * zero explícita, nunca um erro.
-     *
-     * @return array{0: float, 1: bool, 2: ?float}
-     */
-    private function calcularDeducaoFiscal(int $fazendaId, float $valorBruto): array
+    /** DQ10: trava a linha do Responsável Fiscal e lê a taxa do dia depois dela. Só dentro de uma transação. */
+    private function taxaDoDiaTravada(int $fazendaId, string $dia): ?TaxaDaVendaHistorico
     {
-        $responsavel = ResponsavelFiscal::find($fazendaId);
-        $taxa = $responsavel?->taxa_venda_animal;
-        $ehPremissa = $responsavel ? (bool) $responsavel->taxa_e_premissa : true;
-        $deducao = $taxa !== null ? round($valorBruto * (float) $taxa, 2) : 0.0;
+        app(Travas::class)->responsavelFiscal($fazendaId);
 
-        return [$deducao, $ehPremissa, $taxa !== null ? (float) $taxa : null];
+        return TaxaDaVenda::em($fazendaId, $dia, atual: true);
+    }
+
+    /**
+     * O imposto da venda (IM1, IM2): o mesmo cálculo para o registrar, o corrigir e as duas prévias (INV-020). A taxa é a do dia
+     * da venda; sem linha no histórico, imposto zero e premissa (INV-063). Quem paga: o pedido, ou o padrão da taxa, ou o
+     * vendedor. Quando o comprador desconta, o valor a receber é o bruto menos o imposto.
+     *
+     * @return array{imposto: float, premissa: bool, taxa: ?float, quem_paga_imposto: string, valor_a_receber: float}
+     */
+    private function calcularImposto(?TaxaDaVendaHistorico $linha, float $valorBruto, ?string $quemPagaImposto): array
+    {
+        $taxa = $linha === null ? null : (float) $linha->taxa;
+        $imposto = $taxa === null ? 0.0 : round($valorBruto * $taxa, 2);
+        $quemPaga = $quemPagaImposto ?? $linha?->quem_paga_padrao ?? 'vendedor';
+
+        return [
+            'imposto' => $imposto,
+            'premissa' => $linha === null,
+            'taxa' => $taxa,
+            'quem_paga_imposto' => $quemPaga,
+            'valor_a_receber' => round($quemPaga === 'comprador' ? $valorBruto - $imposto : $valorBruto, 2),
+        ];
+    }
+
+    private function conferirQuemPaga(?string $quemPagaImposto): void
+    {
+        if (! in_array($quemPagaImposto, [null, 'comprador', 'vendedor'], true)) {
+            throw new DomainException('Quem paga o imposto?');
+        }
+    }
+
+    private function somaDasParcelas(array $parcelas): float
+    {
+        return round(array_sum(array_map(fn ($p) => is_array($p) ? round((float) ($p['valor'] ?? 0), 2) : 0.0, $parcelas)), 2);
     }
 
     // VERTICAL-FORMA-PAGAMENTO.md §3 — mesmo padrão de CompraService/CompraInsumoService.

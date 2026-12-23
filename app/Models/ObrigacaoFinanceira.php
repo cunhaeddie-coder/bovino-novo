@@ -30,10 +30,11 @@ class ObrigacaoFinanceira extends Model
     // sempre com direcao=a_receber (o valor da compra desfeita volta à fazenda).
     // Etapa 4 (LC1, DE11) — desfazer_id é o 9º membro, sempre com direcao=a_receber: o dinheiro que
     // volta à fazenda quando um desfazer (a compra de animais) devolve o que foi pago na data.
-    protected $fillable = ['fazenda_id', 'compra_id', 'compra_insumo_id', 'venda_id', 'folha_pagamento_id', 'parcela_arrendamento_id', 'ordem_frete_id', 'item_acerto_rescisao_id', 'compra_insumo_desfeita_id', 'desfazer_id', 'direcao', 'valor'];
+    protected $fillable = ['fazenda_id', 'compra_id', 'compra_insumo_id', 'venda_id', 'folha_pagamento_id', 'parcela_arrendamento_id', 'ordem_frete_id', 'item_acerto_rescisao_id', 'compra_insumo_desfeita_id', 'desfazer_id', 'direcao', 'valor', 'imposto'];
 
     protected $casts = [
         'valor' => 'decimal:2',
+        'imposto' => 'boolean',
     ];
 
     protected static function booted(): void

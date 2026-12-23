@@ -8,9 +8,11 @@ use App\Models\LancamentoFiscal;
 use App\Models\Lote;
 use App\Models\Papel;
 use App\Models\ResponsavelFiscal;
+use App\Models\TaxaDaVendaHistorico;
 use App\Models\Usuario;
 use App\Services\ConfiguracaoFiscalService;
 use App\Services\VendaService;
+use App\Support\Fiscal\TaxaDaVenda;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -33,6 +35,8 @@ class ConfiguracaoFiscalDominioTest extends TestCase
 
     private int $usuarioId;
 
+    private int $chaves = 0;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -49,25 +53,31 @@ class ConfiguracaoFiscalDominioTest extends TestCase
         return Animal::create(['fazenda_id' => $this->fazendaId, 'custo_aquisicao' => 1000, 'status' => 'ativo'])->id;
     }
 
+    private function definirTaxa(float $taxa, int $usuarioId = 0): void
+    {
+        $this->configuracaoFiscalService->definirTaxa($usuarioId ?: $this->usuarioId, $this->fazendaId, $taxa, '2025-01-01', 'vendedor', 'taxa-'.(++$this->chaves));
+    }
+
     public function test_definir_taxa(): void
     {
-        $responsavel = $this->configuracaoFiscalService->definirTaxa($this->usuarioId, $this->fazendaId, 0.023);
+        $this->definirTaxa(0.023);
 
-        $this->assertEquals(0.023, (float) $responsavel->taxa_venda_animal);
-        $this->assertFalse($responsavel->taxa_e_premissa);
-        $this->assertSame($this->usuarioId, $responsavel->usuario_id);
+        $linha = TaxaDaVendaHistorico::sole();
+        $this->assertSame('0.0230', $linha->taxa);
+        $this->assertSame($this->usuarioId, $linha->usuario_id);
+        $this->assertSame($this->usuarioId, ResponsavelFiscal::findOrFail($this->fazendaId)->usuario_id);
     }
 
     public function test_definir_taxa_fora_da_faixa_e_recusado(): void
     {
         $this->expectException(DomainException::class);
-        $this->configuracaoFiscalService->definirTaxa($this->usuarioId, $this->fazendaId, 1.5);
+        $this->definirTaxa(1.5);
     }
 
     public function test_definir_taxa_negativa_e_recusada(): void
     {
         $this->expectException(DomainException::class);
-        $this->configuracaoFiscalService->definirTaxa($this->usuarioId, $this->fazendaId, -0.01);
+        $this->definirTaxa(-0.01);
     }
 
     public function test_definir_taxa_sem_relacao_com_fazenda_e_recusado(): void
@@ -75,16 +85,17 @@ class ConfiguracaoFiscalDominioTest extends TestCase
         $outroUsuarioId = Usuario::create(['nome' => 'Maria'])->id;
 
         $this->expectException(DomainException::class);
-        $this->configuracaoFiscalService->definirTaxa($outroUsuarioId, $this->fazendaId, 0.023);
+        $this->definirTaxa(0.023, $outroUsuarioId);
     }
 
     public function test_definir_taxa_reaproveita_o_mesmo_registro(): void
     {
-        $this->configuracaoFiscalService->definirTaxa($this->usuarioId, $this->fazendaId, 0.023);
-        $this->configuracaoFiscalService->definirTaxa($this->usuarioId, $this->fazendaId, 0.05);
+        $this->definirTaxa(0.023);
+        $this->definirTaxa(0.05);
 
         $this->assertSame(1, ResponsavelFiscal::count());
-        $this->assertEquals(0.05, (float) ResponsavelFiscal::find($this->fazendaId)->taxa_venda_animal);
+        $this->assertSame(2, TaxaDaVendaHistorico::count());
+        $this->assertSame('0.0500', TaxaDaVenda::em($this->fazendaId, '2026-01-01')->taxa);
     }
 
     /** INV-061 — toda Venda ganha um LancamentoFiscal, mesma transação. */
@@ -103,7 +114,7 @@ class ConfiguracaoFiscalDominioTest extends TestCase
 
     public function test_venda_com_taxa_configurada_gera_lancamento_fiscal_com_deducao_real(): void
     {
-        $this->configuracaoFiscalService->definirTaxa($this->usuarioId, $this->fazendaId, 0.10);
+        $this->definirTaxa(0.10);
         $animal = $this->criarAnimalAtivo();
 
         $resultado = $this->vendaService->registrar($this->usuarioId, $this->fazendaId, [$animal], 1000.0, '2026-01-01 10:00:00', 'venda-1');
@@ -118,11 +129,11 @@ class ConfiguracaoFiscalDominioTest extends TestCase
     /** INV-062 — valores congelados, uma Venda antiga nunca muda se a taxa for reconfigurada depois. */
     public function test_reconfigurar_taxa_nao_altera_lancamento_fiscal_ja_criado(): void
     {
-        $this->configuracaoFiscalService->definirTaxa($this->usuarioId, $this->fazendaId, 0.10);
+        $this->definirTaxa(0.10);
         $animal = $this->criarAnimalAtivo();
         $resultado = $this->vendaService->registrar($this->usuarioId, $this->fazendaId, [$animal], 1000.0, '2026-01-01 10:00:00', 'venda-1');
 
-        $this->configuracaoFiscalService->definirTaxa($this->usuarioId, $this->fazendaId, 0.50);
+        $this->definirTaxa(0.30);
 
         $lancamento = LancamentoFiscal::where('venda_id', $resultado['venda']->id)->first();
         $this->assertEquals(0.10, (float) $lancamento->taxa_aplicada);
@@ -132,7 +143,7 @@ class ConfiguracaoFiscalDominioTest extends TestCase
     /** INV-026/INV-061 — a correção é seu próprio fato, ganha seu próprio LancamentoFiscal. */
     public function test_corrigir_venda_gera_seu_proprio_lancamento_fiscal(): void
     {
-        $this->configuracaoFiscalService->definirTaxa($this->usuarioId, $this->fazendaId, 0.10);
+        $this->definirTaxa(0.10);
         $lote = Lote::create(['fazenda_id' => $this->fazendaId, 'nome' => 'Lote de teste']);
         $animal1 = Animal::create(['fazenda_id' => $this->fazendaId, 'lote_id' => $lote->id, 'custo_aquisicao' => 400, 'status' => 'ativo'])->id;
         $animal2 = Animal::create(['fazenda_id' => $this->fazendaId, 'lote_id' => $lote->id, 'custo_aquisicao' => 600, 'status' => 'ativo'])->id;

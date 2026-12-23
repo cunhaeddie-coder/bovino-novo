@@ -6,7 +6,7 @@ use App\Models\Animal;
 use App\Models\ConfiguracaoFazenda;
 use App\Models\Papel;
 use App\Models\Piquete;
-use App\Models\ResponsavelFiscal;
+use App\Models\TaxaDaVendaHistorico;
 use App\Models\Usuario;
 use App\Models\Venda;
 use App\Services\AuthService;
@@ -78,7 +78,7 @@ class ConfiguracoesNovaOrdemTest extends TestCase
 
     public function test_a_taxa_da_venda_e_so_leitura(): void
     {
-        ResponsavelFiscal::create(['fazenda_id' => $this->fazenda, 'usuario_id' => $this->usuario, 'taxa_venda_animal' => 0.0163, 'taxa_e_premissa' => false]);
+        TaxaDaVendaHistorico::create(['fazenda_id' => $this->fazenda, 'usuario_id' => $this->usuario, 'taxa' => 0.0163, 'vale_a_partir_de' => '2025-01-01', 'quem_paga_padrao' => 'vendedor']);
 
         $this->assertSame(0.0163, $this->ler()->json('taxa_da_venda.taxa'));
     }
