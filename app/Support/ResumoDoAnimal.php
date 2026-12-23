@@ -17,6 +17,7 @@ class ResumoDoAnimal
         return [
             'id' => $animal->id,
             'nome' => $animal->nome,
+            'identificacao' => $animal->identificacao,
             'sexo' => $animal->sexo,
             'categoria' => $animal->categoria,
             'raca' => $animal->raca,
