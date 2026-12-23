@@ -13,6 +13,7 @@ use App\Services\Concerns\DeclaraParcelas;
 use App\Services\Concerns\RegistraEventoDominio;
 use App\Services\Rebanho\InformarIdadeService;
 use App\Support\DiaDoNegocio;
+use App\Support\Fiscal\ImpostoNaCompra;
 use App\Support\HojeDaFazenda;
 use App\Support\Rebanho\PresencaNoRebanho;
 use Carbon\Carbon;
@@ -54,12 +55,15 @@ class CompraService
      *                                                                ou ['valor','sexo','categoria','raca','mae_indice'];
      *                                                                mae_indice aponta para um item anterior
      *                                                                da mesma compra (DA9, etapa 2).
+     *
+     * `$impostoPago` e `$vencimentoImposto` (IM3, DQ11): o imposto da compra, que entra no custo dos animais e vira uma parcela
+     * própria a pagar. `$impostoDescontado` (PL6): só o Marketplace passa; o imposto sai do que se paga a quem vendeu.
      */
     // DAr11: $dataCompra é a hora de parede da fazenda (sem fuso), nunca um instante UTC;
     // quem a gera pelo relógio usa HojeDaFazenda::agora(). Colunas de dia recebem só o dia dela.
     // INV-008 (E5-DF.01): o dia não pode ser depois do hoje da fazenda; o reenvio responde antes. `$hoje` é de quem chama já
     // dentro de uma transação (o pagamento com animal), que lê o horário antes dela (DAr13).
-    public function registrar(int $usuarioId, int $fazendaId, int $fornecedorId, array $valoresPorAnimal, string $dataCompra, string $chaveIdempotencia, ?array $parcelas = null, ?HojeDaFazenda $hoje = null): array
+    public function registrar(int $usuarioId, int $fazendaId, int $fornecedorId, array $valoresPorAnimal, string $dataCompra, string $chaveIdempotencia, ?array $parcelas = null, ?HojeDaFazenda $hoje = null, ?float $impostoPago = null, ?string $vencimentoImposto = null): array
     {
         app(Acesso::class)->garantirOperar($usuarioId, $fazendaId);
 
@@ -67,14 +71,14 @@ class CompraService
             DiaDoNegocio::conferir($dataCompra, $hoje ?? HojeDaFazenda::de($fazendaId));
         }
 
-        return $this->registrarSemAcesso($usuarioId, $fazendaId, $fornecedorId, $valoresPorAnimal, $dataCompra, $chaveIdempotencia, $parcelas);
+        return $this->registrarSemAcesso($usuarioId, $fazendaId, $fornecedorId, $valoresPorAnimal, $dataCompra, $chaveIdempotencia, $parcelas, $impostoPago, $vencimentoImposto);
     }
 
     /**
      * A compra sem a conferência do `Acesso`, só para a conclusão da negociação (P12 = a, DA21): quem confirmou o lado do comprador
      * fica como autor mesmo que já tenha saído da equipe. Nenhum outro serviço chama este método.
      */
-    public function registrarSemAcesso(int $usuarioId, int $fazendaId, int $fornecedorId, array $valoresPorAnimal, string $dataCompra, string $chaveIdempotencia, ?array $parcelas = null): array
+    public function registrarSemAcesso(int $usuarioId, int $fazendaId, int $fornecedorId, array $valoresPorAnimal, string $dataCompra, string $chaveIdempotencia, ?array $parcelas = null, ?float $impostoPago = null, ?string $vencimentoImposto = null, ?float $impostoDescontado = null): array
     {
         // Gate de Decisão de Domínio (27/08/2026) — chave_idempotencia vazia
         // recusada, mesma correção simétrica em VendaService. Não é sobre
@@ -107,10 +111,13 @@ class CompraService
         }
         $valoresDosAnimais = array_map(fn (array $item) => $item['valor'], $valoresPorAnimal);
 
-        // DA27 (1d) — parcelas declaradas: soma igual ao total, conferida antes
+        $totalDosAnimais = round(array_sum($valoresDosAnimais), 2);
+        $imposto = ImpostoNaCompra::conferir($impostoPago, $totalDosAnimais, $vencimentoImposto, Carbon::parse($dataCompra)->toDateString());
+
+        // DA27 (1d) — parcelas declaradas: soma igual ao que se paga a quem vendeu, conferida antes
         // de gravar qualquer coisa. null = o "à vista" de sempre.
         if ($parcelas !== null) {
-            $this->validarParcelasDeclaradas($parcelas, round(array_sum($valoresDosAnimais), 2));
+            $this->validarParcelasDeclaradas($parcelas, round($totalDosAnimais - ($impostoDescontado ?? 0), 2));
         }
 
         // Revisão de fronteira (27/08/2026) — achado real: sem esta checagem,
@@ -123,7 +130,7 @@ class CompraService
         $this->fornecedorDaGravacao($fornecedorId, $fazendaId);
 
         try {
-            return DB::transaction(function () use ($usuarioId, $fazendaId, $fornecedorId, $valoresPorAnimal, $valoresDosAnimais, $dataCompra, $chaveIdempotencia, $parcelas) {
+            return DB::transaction(function () use ($usuarioId, $fazendaId, $fornecedorId, $valoresPorAnimal, $valoresDosAnimais, $dataCompra, $chaveIdempotencia, $parcelas, $imposto, $impostoDescontado) {
                 // DA3 — primeira leitura da transação: o fornecedor, com trava
                 // compartilhada. Se sumiu entre a conferência e aqui, é "não
                 // encontrado", nunca erro de chave estrangeira.
@@ -142,12 +149,18 @@ class CompraService
                     'valor_total' => $valorTotal,
                     'deducao_fiscal' => $deducaoFiscal,
                     'fiscal_e_premissa' => $ehPremissa,
+                    'imposto_pago' => $imposto['valor'] ?? null,
                 ]);
+
+                // IM3: cada animal leva a parte do imposto pelo valor dele; o preço pago (`compra_itens.valor`) não muda.
+                $partesDoImposto = $imposto === null ? [] : ImpostoNaCompra::ratear(
+                    (int) round($imposto['valor'] * 100), array_map(fn (float $valor) => (int) round($valor * 100), $valoresDosAnimais)
+                );
 
                 $animaisCriados = [];
                 $pesosDaChegada = [];
                 $idadesDaChegada = [];
-                foreach ($valoresPorAnimal as $item) {
+                foreach ($valoresPorAnimal as $indice => $item) {
                     // Lote nunca é automático (VERTICAL-COMPRA.md §8.1/§6) —
                     // todo animal sai da Compra sem lote_id, com seu próprio
                     // custo_aquisicao. A origem é sempre "comprado" (DA9); a
@@ -155,7 +168,7 @@ class CompraService
                     $atributos = [
                         'fazenda_id' => $fazendaId,
                         'lote_id' => null,
-                        'custo_aquisicao' => $item['valor'],
+                        'custo_aquisicao' => round($item['valor'] + ($partesDoImposto[$indice] ?? 0) / 100, 2),
                         'status' => 'ativo',
                         'tipo_origem' => 'comprado',
                         'categoria' => $item['categoria'],
@@ -198,19 +211,28 @@ class CompraService
                 // seguinte) — sempre cria uma única "à vista", já liquidada
                 // na data da própria Compra, preservando o comportamento
                 // hoje testado (CompraDominioTest::a8_pago_imediato_a_vista).
+                $aPagarAQuemVendeu = round($valorTotal - ($impostoDescontado ?? 0), 2);
                 $obrigacao = ObrigacaoFinanceira::create([
                     'fazenda_id' => $fazendaId,
                     'compra_id' => $compra->id,
                     'direcao' => 'a_pagar',
-                    'valor' => $valorTotal,
+                    'valor' => $aPagarAQuemVendeu,
                 ]);
 
                 $diaDaCompra = Carbon::parse($dataCompra)->toDateString();
 
                 if ($parcelas === null) {
-                    $this->criarFormaPagamentoAVista($obrigacao, $valorTotal, $diaDaCompra, $usuarioId);
+                    $this->criarFormaPagamentoAVista($obrigacao, $aPagarAQuemVendeu, $diaDaCompra, $usuarioId);
                 } else {
                     $this->criarParcelasDeclaradas($obrigacao, $parcelas, $diaDaCompra, $usuarioId);
+                }
+
+                // IM3 e PL6: o imposto é uma conta à parte, pendente.
+                if ($imposto !== null) {
+                    ImpostoNaCompra::criarParcela($fazendaId, ['compra_id' => $compra->id], $imposto['valor'], ImpostoNaCompra::NOME, $diaDaCompra, $imposto['vencimento']);
+                }
+                if ($impostoDescontado !== null) {
+                    ImpostoNaCompra::criarParcela($fazendaId, ['compra_id' => $compra->id], $impostoDescontado, ImpostoNaCompra::NOME_DESCONTADO, $diaDaCompra, $diaDaCompra);
                 }
 
                 $this->registrarEvento('compra_concluida', $fazendaId, $chaveIdempotencia, [

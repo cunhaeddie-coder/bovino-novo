@@ -57,7 +57,8 @@ class Compra extends Model
 
     public function obrigacaoFinanceira(): HasOne
     {
-        return $this->hasOne(ObrigacaoFinanceira::class);
+        // A conta da própria compra; a do imposto (DQ11) fica à parte, marcada `imposto`.
+        return $this->hasOne(ObrigacaoFinanceira::class)->where('imposto', false);
     }
 
     // E4-A1.12 (DE11): a linha do desfazer desta compra, se ela foi desfeita.

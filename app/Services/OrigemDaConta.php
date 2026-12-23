@@ -18,7 +18,7 @@ class OrigemDaConta
     {
         $base = ['id' => null, 'outra_parte' => null, 'corrigida' => false, 'desfeita' => false, 'animais' => null, 'animal_ids' => null];
 
-        return match (true) {
+        $origem = match (true) {
             $obrigacao->venda_id !== null => ['tipo' => 'venda', 'id' => $obrigacao->venda_id, 'corrigida' => $obrigacao->venda->venda_original_id !== null, 'animais' => $obrigacao->venda->animais->count(), 'animal_ids' => $this->emOrdem($obrigacao->venda->animais->pluck('id'))] + $base,
             $obrigacao->compra_id !== null => ['tipo' => 'compra', 'id' => $obrigacao->compra_id, 'outra_parte' => $obrigacao->compra->fornecedor?->nome, 'animais' => $obrigacao->compra->itens->count(), 'animal_ids' => $this->emOrdem($obrigacao->compra->itens->pluck('animal_id')), 'desfeita' => $obrigacao->compra->desfeita !== null] + $base,
             // E4-A1.12 (LC1, DE11): o dinheiro que volta da compra desfeita (`desfazer_id`); o `id` é o da compra.
@@ -32,6 +32,9 @@ class OrigemDaConta
             $obrigacao->ordem_frete_id !== null => ['tipo' => 'frete', 'id' => $obrigacao->ordem_frete_id, 'outra_parte' => $obrigacao->ordemFrete->motorista?->usuario?->nome] + $base,
             default => ['tipo' => 'acerto', 'id' => $obrigacao->item_acerto_rescisao_id] + $base,
         };
+
+        // DQ11: a conta do imposto da compra se distingue da conta da própria compra.
+        return $obrigacao->imposto ? $origem + ['imposto' => true] : $origem;
     }
 
     /**

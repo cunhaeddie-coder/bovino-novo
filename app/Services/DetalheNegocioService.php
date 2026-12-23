@@ -8,6 +8,7 @@ use App\Models\Desfazer;
 use App\Models\Fornecedor;
 use App\Models\Usuario;
 use App\Models\Venda;
+use App\Support\Fiscal\ImpostoNaCompra;
 use App\Support\HojeDaFazenda;
 use Carbon\Carbon;
 use DomainException;
@@ -46,6 +47,9 @@ class DetalheNegocioService
             'id' => $compra->id,
             'data_compra' => $compra->data_compra?->toJSON(),
             'valor_total' => $compra->valor_total,
+            // IM3: o imposto informado e a parcela dele (ou a do imposto descontado no Marketplace, PL6).
+            'imposto_pago' => $compra->imposto_pago,
+            'imposto_parcela' => ImpostoNaCompra::parcelas($fazendaId, 'compra_id', [$compra->id])[$compra->id] ?? null,
             'registrado_por' => $this->registradoPor($fazendaId, $compra->chave_idempotencia),
             'fornecedor' => ['nome' => Fornecedor::where('id', $compra->fornecedor_id)->value('nome')],
             'origem' => $this->origensDasCompras($fazendaId, collect([$compra]))[$compra->id],

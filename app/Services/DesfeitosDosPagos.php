@@ -128,14 +128,16 @@ class DesfeitosDosPagos
         }
 
         $obrigacoes = ObrigacaoFinanceira::with($this->relacoesDaObrigacao())->where('fazenda_id', $fazendaId)
-            ->whereIn('compra_id', $desfazeres->pluck('registro_id')->all())->get()->keyBy('compra_id');
+            ->whereIn('compra_id', $desfazeres->pluck('registro_id')->all())->orderBy('id')->get()->groupBy('compra_id');
         $voltas = ObrigacaoFinanceira::where('fazenda_id', $fazendaId)->whereIn('desfazer_id', $desfazeres->pluck('id')->all())->get()->keyBy('desfazer_id');
-        $pagas = $this->pagasDe($obrigacoes->pluck('id')->merge($voltas->pluck('id'))->all());
+        $pagas = $this->pagasDe($obrigacoes->flatten()->pluck('id')->merge($voltas->pluck('id'))->all());
 
         $linhas = [];
         foreach ($desfazeres as $d) {
-            $obrigacao = $obrigacoes[$d->registro_id] ?? null;
-            $doPago = $obrigacao === null ? collect() : ($pagas[$obrigacao->id] ?? collect());
+            // A conta da compra e a do imposto (DQ11) saem numa linha só, com a origem da primeira.
+            $contas = $obrigacoes[$d->registro_id] ?? collect();
+            $obrigacao = $contas->first();
+            $doPago = $contas->flatMap(fn (ObrigacaoFinanceira $o) => $pagas[$o->id] ?? collect());
             if ($doPago->isEmpty()) {
                 continue;
             }
@@ -169,14 +171,16 @@ class DesfeitosDosPagos
         }
 
         $obrigacoes = ObrigacaoFinanceira::with($this->relacoesDaObrigacao())->where('fazenda_id', $fazendaId)
-            ->whereIn('compra_insumo_id', $desfeitas->pluck('compra_insumo_id')->all())->get()->keyBy('compra_insumo_id');
+            ->whereIn('compra_insumo_id', $desfeitas->pluck('compra_insumo_id')->all())->orderBy('id')->get()->groupBy('compra_insumo_id');
         $voltas = ObrigacaoFinanceira::where('fazenda_id', $fazendaId)->whereIn('compra_insumo_desfeita_id', $desfeitas->pluck('id')->all())->get()->keyBy('compra_insumo_desfeita_id');
-        $pagas = $this->pagasDe($obrigacoes->pluck('id')->merge($voltas->pluck('id'))->all());
+        $pagas = $this->pagasDe($obrigacoes->flatten()->pluck('id')->merge($voltas->pluck('id'))->all());
 
         $linhas = [];
         foreach ($desfeitas as $d) {
-            $obrigacao = $obrigacoes[$d->compra_insumo_id] ?? null;
-            $doPago = $obrigacao === null ? collect() : ($pagas[$obrigacao->id] ?? collect());
+            // A conta da compra e a do imposto (DQ11) saem numa linha só, com a origem da primeira.
+            $contas = $obrigacoes[$d->compra_insumo_id] ?? collect();
+            $obrigacao = $contas->first();
+            $doPago = $contas->flatMap(fn (ObrigacaoFinanceira $o) => $pagas[$o->id] ?? collect());
             if ($doPago->isEmpty()) {
                 continue;
             }

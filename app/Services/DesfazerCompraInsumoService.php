@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\RecusaPorFato;
 use App\Models\CompraInsumo;
 use App\Models\CompraInsumoDesfeita;
 use App\Models\CompraInsumoItem;
@@ -9,8 +10,11 @@ use App\Models\FormaPagamento;
 use App\Models\Insumo;
 use App\Models\ObrigacaoFinanceira;
 use App\Services\Concerns\RegistraEventoDominio;
+use App\Support\Fiscal\ImpostoNaCompra;
 use App\Support\HojeDaFazenda;
 use App\Support\Insumo\ConversoesDoInsumo;
+use App\Support\Rebanho\FatoQueSegura;
+use App\Support\Rebanho\FraseDoFato;
 use App\Support\UnidadeDoInsumo;
 use DomainException;
 use Illuminate\Database\QueryException;
@@ -22,8 +26,10 @@ use Illuminate\Support\Facades\DB;
  * Desfaz a compra inteira; a compra original não muda (INV-026): o desfazer é
  * um fato novo. O valor volta como recebido na data da compra (P2).
  *
+ * A parcela do imposto (DQ11) segue a DF1: pendente, é cancelada; paga no dia da compra, volta junto; paga noutro dia, segura.
+ *
  * Ordem das travas: a compra (a primeira consulta), depois os insumos dela em
- * ordem de id.
+ * ordem de id, depois as parcelas do imposto em ordem de id.
  */
 class DesfazerCompraInsumoService
 {
@@ -109,6 +115,14 @@ class DesfazerCompraInsumoService
                     $insumo->save();
                 }
 
+                $diaDaCompra = $compra->data_compra->format('Y-m-d');
+                $contasDoImposto = ObrigacaoFinanceira::where('compra_insumo_id', $compra->id)->where('imposto', true)->pluck('id')->all();
+                $impostos = $contasDoImposto === [] ? collect()
+                    : DB::table('formas_pagamento')->whereIn('obrigacao_financeira_id', $contasDoImposto)->orderBy('id')->lockForUpdate()->get();
+                if ($segura = FatoQueSegura::parcelaQueSegura($contasDoImposto, $diaDaCompra)) {
+                    throw new RecusaPorFato(FraseDoFato::de($segura, 'compra'), $segura);
+                }
+
                 $desfeita = CompraInsumoDesfeita::create([
                     'fazenda_id' => $fazendaId,
                     'compra_insumo_id' => $compra->id,
@@ -116,7 +130,11 @@ class DesfazerCompraInsumoService
                     'chave_idempotencia' => $chaveIdempotencia,
                 ]);
 
-                $valor = (float) $compra->valor_total;
+                $valor = round((float) $compra->valor_total + (float) $impostos->whereNotNull('pago_em')->sum('valor_liquidado_reais'), 2);
+                $pendentes = $impostos->filter(fn ($p) => $p->pago_em === null && $p->cancelada_em === null)->pluck('id')->all();
+                if ($pendentes !== []) {
+                    DB::table('formas_pagamento')->whereIn('id', $pendentes)->update(['cancelada_em' => now(), 'updated_at' => now()]);
+                }
                 $obrigacao = ObrigacaoFinanceira::create([
                     'fazenda_id' => $fazendaId,
                     'compra_insumo_desfeita_id' => $desfeita->id,
@@ -124,7 +142,7 @@ class DesfazerCompraInsumoService
                     'valor' => $valor,
                 ]);
 
-                $this->criarFormaPagamentoAVista($obrigacao, $valor, $compra->data_compra->format('Y-m-d'), $usuarioId);
+                $this->criarFormaPagamentoAVista($obrigacao, $valor, $diaDaCompra, $usuarioId);
 
                 $this->registrarEvento('compra_insumo_desfeita', $fazendaId, $chaveIdempotencia, [
                     'tipo' => 'compra_insumo_desfeita', 'compra_insumo_id' => $compra->id,
@@ -166,14 +184,14 @@ class DesfazerCompraInsumoService
             ->whereNull('d.id')
             ->orderByDesc('c.data_compra')
             ->orderByDesc('c.id')
-            ->first(['i.id', 'i.quantidade', 'i.valor_unitario', 'i.quantidade_embalagens', 'i.preco_embalagem']);
+            ->first(['i.id', 'i.compra_insumo_id', 'c.imposto_pago', 'i.quantidade', 'i.valor_unitario', 'i.quantidade_embalagens', 'i.preco_embalagem']);
 
         if ($item === null) {
             return ['valor' => 0.0, 'preco_embalagem' => null];
         }
 
         $fator = $conversoes->fator('item', (int) $item->id);
-        $valor = round((float) $item->valor_unitario / $fator, 2);
+        $valor = round($this->custoPorUnidade($item) / $fator, 2);
         $porEmbalagem = $insumo->quantidade_por_embalagem === null ? null : (float) $insumo->quantidade_por_embalagem;
 
         $preco = null;
@@ -187,6 +205,20 @@ class DesfazerCompraInsumoService
         }
 
         return ['valor' => $valor, 'preco_embalagem' => $preco];
+    }
+
+    /** O custo por unidade daquela compra, na unidade dela: com imposto (IM3), o mesmo cálculo do registro. */
+    private function custoPorUnidade(object $item): float
+    {
+        if ($item->imposto_pago === null) {
+            return (float) $item->valor_unitario;
+        }
+
+        $itens = DB::table('compra_insumo_itens')->where('compra_insumo_id', $item->compra_insumo_id)->orderBy('id')->get();
+        $parte = ImpostoNaCompra::partesDosItens($item->imposto_pago, $itens)[(int) $item->id];
+        $centavos = ImpostoNaCompra::centavosDoItem($item->quantidade_embalagens, $item->preco_embalagem, $item->quantidade, $item->valor_unitario);
+
+        return round(($centavos + $parte) / 100 / (float) $item->quantidade, 2);
     }
 
     // Mesmo caminho da compra: à vista nasce já paga e emite forma_pagamento_liquidada.

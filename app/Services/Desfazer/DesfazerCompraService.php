@@ -79,8 +79,9 @@ class DesfazerCompraService
                 // Depois dos animais, a linha da sessão de chegada (LP37: a ordem do desfazer da pesagem).
                 $chegada = $sessaoDaChegada === null ? null : app(Travas::class)->sessaoPesagem($sessaoDaChegada);
 
-                $obrigacao = ObrigacaoFinanceira::where('compra_id', $compra->id)->first();
-                $parcelas = DB::table('formas_pagamento')->where('obrigacao_financeira_id', $obrigacao->id)->orderBy('id')->lockForUpdate()->get();
+                // A conta da compra e, se houver, a do imposto (DQ11): as parcelas das duas seguem a mesma regra.
+                $contas = ObrigacaoFinanceira::where('compra_id', $compra->id)->orderBy('id')->pluck('id')->all();
+                $parcelas = DB::table('formas_pagamento')->whereIn('obrigacao_financeira_id', $contas)->orderBy('id')->lockForUpdate()->get();
 
                 // Com a compra travada, ninguém mais a desfaz: as leituras comuns daqui em diante já veem o último commit.
                 if ($jaDesfeita = Desfazer::where('tipo', 'compra')->where('registro_id', $compra->id)->first()) {
@@ -91,7 +92,7 @@ class DesfazerCompraService
                 $this->recusarSeFeitaNoMarketplace($compra);
 
                 $diaDaCompra = $compra->data_compra->format('Y-m-d');
-                $this->conferirFatos($animalIds, $diaDaCompra, $obrigacao->id, $chegada === null ? null : ['tipo' => 'sessao_pesagem', 'id' => (int) $chegada->id]);
+                $this->conferirFatos($animalIds, $diaDaCompra, $contas, $chegada === null ? null : ['tipo' => 'sessao_pesagem', 'id' => (int) $chegada->id]);
 
                 // Os animais, com a cria ao pé, saem do rebanho no dia do desfazer (DE4).
                 $diaDoDesfazer = $hoje->data();
@@ -158,11 +159,12 @@ class DesfazerCompraService
      * diferente da data da compra. A frase e o fato vão na recusa.
      *
      * @param  array<int, int>  $animalIds
+     * @param  array<int, int>  $contas  as obrigações da compra
      * @param  array{tipo: string, id: int}|null  $exceto  a sessão de chegada da compra, que sai junto e não segura (LP7)
      */
-    private function conferirFatos(array $animalIds, string $diaDaCompra, int $obrigacaoId, ?array $exceto = null): void
+    private function conferirFatos(array $animalIds, string $diaDaCompra, array $contas, ?array $exceto = null): void
     {
-        $parcela = FatoQueSegura::parcelaQueSegura([$obrigacaoId], $diaDaCompra);
+        $parcela = FatoQueSegura::parcelaQueSegura($contas, $diaDaCompra);
         $fato = FatoQueSegura::primeiro($animalIds, $diaDaCompra, $parcela === null ? [] : [$parcela], null, [], $exceto);
         if ($fato !== null) {
             throw new RecusaPorFato(FraseDoFato::de($fato, 'compra'), $fato);
